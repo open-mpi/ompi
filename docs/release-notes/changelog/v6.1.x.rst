@@ -155,8 +155,22 @@ Open MPI version v6.1.0
 
 - **Build System**: Open MPI now requires Autoconf 2.69 or later for
   developers building from Git or modifying the build system. Released
-  tarballs remain unaffected. This update enables adoption of modern
-  Fortran compiler detection macros in subsequent changes.
+  tarballs remain unaffected. The Fortran configuration now uses
+  Autoconf 2.69 standard macros (``AC_FC_MODULE_EXTENSION``,
+  ``AC_FC_IMPLICIT_NONE``, ``AC_FC_PP_SRCEXT``,
+  ``AC_FC_MODULE_FLAG``, ``AC_FC_MODULE_OUTPUT_FLAG``) for improved
+  portability across diverse Fortran compilers. The custom macros
+  ``OMPI_FORTRAN_CHECK_PREPROCESS_F90`` and
+  ``OMPI_FORTRAN_FIND_MODULE_INCLUDE_FLAG`` have been replaced with
+  their Autoconf 2.69 equivalents.
+
+  **Developer Impact**: Custom build systems or scripts that referenced
+  the ``OMPI_FC_MODULE_FLAG`` variable should now use the standard
+  ``FC_MODINC`` variable set by ``AC_FC_MODULE_FLAG``. The custom M4
+  macros ``OMPI_FORTRAN_FIND_MODULE_INCLUDE_FLAG`` and
+  ``OMPI_FORTRAN_CHECK_PREPROCESS_F90`` have been removed. Module file
+  cleanup in configuration tests now uses the detected extension
+  (``$FC_MODEXT``) instead of hardcoded ``.mod``. Fixes #139.
 
 - Removed the PERUSE interface, which has been superseded by the MPI_T
   events implementation. The ``--enable-peruse`` configure option is no

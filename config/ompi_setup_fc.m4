@@ -255,6 +255,15 @@ AC_DEFUN([OMPI_SETUP_FC],[
           [OPAL_CHECK_COMPILER_WORKS([Fortran], [], [], [],
               [AC_MSG_ERROR([Could not run a simple Fortran program.  Aborting.])])])
 
+    # Detect Fortran module file extension early (e.g., .mod or .MOD)
+    # This must be done before any other macros that use $FC_MODEXT
+    # for cleanup (e.g., OMPI_FORTRAN_GET_ALIGNMENT called from
+    # OMPI_SETUP_MPI_FORTRAN)
+    AS_IF([test $ompi_fc_happy -eq 1],
+          [AC_FC_MODULE_EXTENSION
+           AS_IF([test -z "$FC_MODEXT"], [FC_MODEXT="mod"])
+           AC_SUBST([FC_MODEXT])])
+
     # OS X before 10.3 (deployment target) does not allow undefined common
     # symbols in shared libraries.  Because we can't figure out how to
     # implement MPI_STATUSES_IGNORE and friends without common symbols, on
@@ -315,10 +324,57 @@ AC_DEFUN([OMPI_SETUP_FC],[
            [AC_FC_SRCEXT(f)
             AC_FC_SRCEXT(f90)])
 
-    # Check to see if we need additional compiler flags for
-    # preprocessing .F90 files.
+    # Use Autoconf 2.69 Fortran detection macros for improved portability
     AS_IF([test $ompi_fc_happy -eq 1],
-          [OMPI_FORTRAN_CHECK_PREPROCESS_F90])
+          [# Detect preprocessor define flag (usually -D)
+           AC_FC_PP_DEFINE
+
+           # Detect flag for module output directory (e.g., "-module " for Intel,
+           # "-J" for gfortran).  Used by the Fortran Makefile.am files to send
+           # generated .mod files explicitly to the build directory, which is
+           # more robust for VPATH builds.
+           #
+           # Pass an explicit non-fatal ACTION-IF-FAILURE: the default is
+           # AC_MSG_FAILURE, which would abort configure for any otherwise
+           # usable compiler whose module-output flag is not on Autoconf's
+           # probe list.  Leave FC_MODOUT empty in that case; the build then
+           # falls back to the compiler's default of writing .mod files into
+           # the current directory.
+           AC_FC_MODULE_OUTPUT_FLAG([],
+                 [AC_MSG_WARN([Could not determine Fortran module output flag])])
+           AS_IF([test -n "$FC_MODOUT"],
+                 [AC_MSG_NOTICE([Fortran module output flag: $FC_MODOUT])])
+           # Derive a ready-to-use flag that directs .mod output to the current
+           # build directory ("."), or an empty string when the compiler has no
+           # such flag.  Computing it here keeps the Makefile.am files from
+           # emitting a stray "." argument when FC_MODOUT is empty.
+           AS_IF([test -n "$FC_MODOUT"],
+                 [FC_MODOUT_CURDIR="${FC_MODOUT}."],
+                 [FC_MODOUT_CURDIR=])
+           AC_SUBST([FC_MODOUT])
+           AC_SUBST([FC_MODOUT_CURDIR])])
+
+    # Use Autoconf 2.69 macro to detect .F90 preprocessing support
+    # This tests if the compiler can preprocess .F90 files and sets
+    # FCFLAGS_F90 with the required flag. We also copy the flag to FCFLAGS
+    # to ensure it's always available and not overwritten by later calls.
+    # Save and restore ac_fc_srcext/ac_fcflags_srcext to prevent this check
+    # from affecting later Fortran tests (which should use non-preprocessed .f90).
+    AS_IF([test $ompi_fc_happy -eq 1],
+          [ompi_ac_fc_srcext_save=$ac_fc_srcext
+           ompi_ac_fcflags_srcext_save=$ac_fcflags_srcext
+           AC_FC_PP_SRCEXT([F90])
+           AS_IF([test "$ac_cv_fc_pp_srcext_F90" = "unknown"],
+                 [AC_MSG_ERROR([Fortran compiler cannot preprocess .F90 files])],
+                 [# Copy preprocessing flag to FCFLAGS to ensure it's always available
+                  # and not overwritten by later AC_FC_SRCEXT calls (similar to old
+                  # OMPI_FORTRAN_CHECK_PREPROCESS_F90 behavior)
+                  AS_IF([test "$ac_cv_fc_pp_srcext_F90" != "none"],
+                        [FCFLAGS="$FCFLAGS $ac_cv_fc_pp_srcext_F90"])])
+           # Restore to non-preprocessed .f90 extension for later Fortran tests,
+           # not to the saved value which may have been .F (preprocessed) from AC_FC_PP_DEFINE
+           ac_fc_srcext=f90
+           ac_fcflags_srcext=])
 
     # Per trac #1982, on OS X, we may need some esoteric linker flags
     # in the wrapper compilers.  However, per
