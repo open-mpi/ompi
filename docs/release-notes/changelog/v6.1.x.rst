@@ -97,6 +97,43 @@ Open MPI version v6.1.0
   on every communicator.  See :ref:`label-coll-ucc-sharp` for the
   rules.
 
+- Added ``MPIX_Op_create_x``, a C-only MPI extension that creates
+  user-defined reduction operations with extra state and a destructor
+  callback. This is part of the new ``xcallbacks`` extension, which
+  provides APIs compatible with MPICH's extended callback support. The
+  ``extra_state`` pointer is passed to the user reduction function on
+  every invocation, and the destructor is called when the operation is
+  freed with ``MPI_Op_free``, enabling deterministic cleanup of
+  per-operation resources. This feature is built into both ``libmpi``
+  (Open MPI ABI) and ``libmpi_abi`` (MPI Forum standard ABI).
+
+- Added ``MPIX_Comm_create_errhandler_x``,
+  ``MPIX_Win_create_errhandler_x``, ``MPIX_File_create_errhandler_x``,
+  and ``MPIX_Session_create_errhandler_x``, C-only MPI extensions that
+  create error handlers with extra state and a destructor callback. These
+  are part of the ``xcallbacks`` extension, compatible with MPICH's
+  extended callback support. The ``extra_state`` pointer is passed to the
+  error handler on every invocation, and the destructor is called when
+  the error handler is freed with ``MPI_Errhandler_free``. The extended
+  error handler callbacks receive the MPI object (communicator, window,
+  file, or session) by value rather than as a pointer, and receive
+  ``extra_state`` instead of a message string. This feature is built into
+  both ``libmpi`` (Open MPI ABI) and ``libmpi_abi`` (MPI Forum standard
+  ABI).
+
+- Added ``MPIX_Comm_create_keyval_x``, ``MPIX_Type_create_keyval_x``, and
+  ``MPIX_Win_create_keyval_x``, C-only MPI extensions that create attribute
+  keyvals with extra state and a destructor callback. These are part of the
+  ``xcallbacks`` extension, compatible with MPICH's extended callback
+  support. The ``extra_state`` pointer is passed to the copy and delete
+  attribute callbacks through the standard MPI attribute callback mechanism,
+  and the destructor is called when the keyval is freed (e.g., with
+  ``MPI_Comm_free_keyval``). The destructor is invoked exactly once when the
+  keyval's reference count drops to zero, enabling external bindings to
+  attach per-keyval state and clean it up deterministically. This feature is
+  built into both ``libmpi`` (Open MPI ABI) and ``libmpi_abi`` (MPI Forum
+  standard ABI).
+
 - Updated the embedded hwloc to v2.15.0.
 
 - ``ompi_info`` and ``oshmem_info`` now show, for each of OpenPMIx,
