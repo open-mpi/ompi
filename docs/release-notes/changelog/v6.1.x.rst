@@ -436,3 +436,11 @@ Open MPI version v6.1.0
   including an option to enable registration of CXI counters as MPI_T
   performance variables without affecting collection or reporting (it
   requires ``hook_hwpc_cxi_counter_report`` of ``1`` or higher).
+
+- Fixed ``MPI_Comm_idup`` hanging when several ``MPI_Comm_idup`` calls
+  on the same intercommunicator were outstanding at once, and crashing
+  when the intercommunicator was freed before the ``MPI_Comm_idup``
+  completed.  As for intracommunicators, the context-id negotiation of a
+  nonblocking duplicate of an intercommunicator now runs over
+  point-to-point messages with tags reserved when ``MPI_Comm_idup`` is
+  called.
