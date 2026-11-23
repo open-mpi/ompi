@@ -98,7 +98,8 @@ int MPI_Request_get_status(MPI_Request request, int *flag,
         }
         /* Report the error as MPI_Test does, without freeing the request */
         if (MPI_SUCCESS != request->req_status.MPI_ERROR) {
-            return ompi_errhandler_request_invoke(1, &request, FUNC_NAME, false);
+            return ompi_errhandler_request_invoke(1, &request, FUNC_NAME,
+                                                  request->req_status.MPI_ERROR, false);
         }
         return MPI_SUCCESS;
     }
