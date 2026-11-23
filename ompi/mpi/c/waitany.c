@@ -85,5 +85,5 @@ int MPI_Waitany(int count, MPI_Request requests[], int *indx, MPI_Status *status
         return MPI_SUCCESS;
     }
 
-    return ompi_errhandler_request_invoke(count, requests, FUNC_NAME);
+    return ompi_errhandler_request_invoke(count, requests, FUNC_NAME, true);
 }
