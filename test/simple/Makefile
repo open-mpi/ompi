@@ -6,7 +6,7 @@ PROGS = mpi_no_op mpi_barrier hello hello_nodename abort multi_abort comm_abort 
 		debugger singleton_client_server intercomm_create spawn_tree init-exit77 mpi_info \
 		info_spawn server client ring binding badcoll attach xlib \
 		no-disconnect nonzero interlib pinterlib add_host \
-		osc_ucx_bottom_accumulate
+		osc_ucx_bottom_accumulate request_errors
 
 all: $(PROGS)
 
