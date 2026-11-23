@@ -49,6 +49,8 @@ int MPI_Waitsome(int incount, MPI_Request requests[],
                  int *outcount, int indices[],
                  MPI_Status statuses[])
 {
+    int ret;
+
     SPC_RECORD(OMPI_SPC_WAITSOME, 1);
 
     MEMCHECKER(
@@ -80,13 +82,13 @@ int MPI_Waitsome(int incount, MPI_Request requests[],
         return MPI_SUCCESS;
     }
 
-    if (OMPI_SUCCESS == ompi_request_wait_some( incount, requests,
-                                                outcount, indices, statuses )) {
+    ret = ompi_request_wait_some(incount, requests, outcount, indices, statuses);
+    if (OMPI_SUCCESS == ret) {
         return MPI_SUCCESS;
     }
 
     if (MPI_SUCCESS !=
-        ompi_errhandler_request_invoke(incount, requests, FUNC_NAME, true)) {
+        ompi_errhandler_request_invoke(incount, requests, FUNC_NAME, ret, true)) {
         return MPI_ERR_IN_STATUS;
     }
 
