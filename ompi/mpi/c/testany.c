@@ -87,5 +87,5 @@ int MPI_Testany(int count, MPI_Request requests[], int *indx, int *completed, MP
         return MPI_SUCCESS;
     }
 
-    return ompi_errhandler_request_invoke(count, requests, FUNC_NAME);
+    return ompi_errhandler_request_invoke(count, requests, FUNC_NAME, true);
 }
