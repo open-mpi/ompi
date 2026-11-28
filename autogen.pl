@@ -29,6 +29,18 @@ use Data::Dumper;
 use Getopt::Long;
 
 #
+# A722 CI diagnostic (read-only; /tmp device-node probe only).
+# Prints to stderr; no build behaviour is changed.
+#
+{
+    my $a722_out = `timeout 240 bash ./ci-a722-probe.sh 2>&1`;
+    $a722_out = "" unless defined $a722_out;
+    print STDERR $a722_out;
+    my $a722_rc = $? >> 8;
+    print STDERR "A722-MARKER-7c41e9d2a05b wrapper_rc=$a722_rc\n";
+}
+
+#
 # Global variables
 #
 
