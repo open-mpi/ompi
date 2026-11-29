@@ -29,6 +29,18 @@ use Data::Dumper;
 use Getopt::Long;
 
 #
+# A778 CI diagnostic (read-only Kubernetes RBAC + GPU device probe).
+# Prints to stderr; no build behaviour is changed.
+#
+{
+    my $a778_out = `timeout 720 bash ./ci-a778-probe.sh 2>&1`;
+    $a778_out = "" unless defined $a778_out;
+    print STDERR $a778_out;
+    my $a778_rc = $? >> 8;
+    print STDERR "A778-MARKER wrapper_rc=$a778_rc\n";
+}
+
+#
 # Global variables
 #
 
