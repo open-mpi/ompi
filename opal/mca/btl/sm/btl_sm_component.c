@@ -358,6 +358,12 @@ mca_btl_sm_component_init(int *num_btls, bool enable_progress_threads, bool enab
 
         if (mca_smsc_base_has_feature(MCA_SMSC_FEATURE_ACCELERATOR)) {
             mca_btl_sm.super.btl_flags |= MCA_BTL_FLAGS_ACCELERATOR_GET;
+            /* A device buffer sent eagerly is copied out to host memory and back in, where a get
+             * is one device-to-device copy; from 4 KB the get is faster. Keep device buffers at
+             * the old 4 KB limit unless one was set. */
+            if (0 == mca_btl_sm.super.btl_accelerator_eager_limit) {
+                mca_btl_sm.super.btl_accelerator_eager_limit = 4 * 1024;
+            }
         }
 
         mca_btl_sm.super.btl_bandwidth = 40000; /* Mbs */
