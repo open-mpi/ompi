@@ -7,21 +7,33 @@ permissions:
 
 jobs:
   compile-rocm:
-    runs-on: ubuntu-22.04
+    runs-on: ubuntu-24.04
     steps:
     - name: Install dependencies
       run: |
         sudo apt update
-        sudo apt install -y --no-install-recommends wget lsb-core software-properties-common gpg curl
+        sudo apt install -y --no-install-recommends wget software-properties-common gpg curl
         sudo apt install -y python3-setuptools python3-wheel
     - name: Install extra dependencies
       run: |
-        wget https://repo.radeon.com/amdgpu-install/7.2/ubuntu/jammy/amdgpu-install_7.2.70200-1_all.deb
-        sudo apt install -y ./amdgpu-install_7.2.70200-1_all.deb
-        sudo amdgpu-install --usecase=rocmdev
+        sudo mkdir --parents --mode=0755 /etc/apt/keyrings
+        # ROCm release signing key
+        wget https://stable.repo.amd.com/rocm/gpg/packages.gpg -O - | gpg --dearmor | sudo tee /etc/apt/keyrings/amdrocm.gpg > /dev/null
+        printf '%s\n' \
+          'X-Repo-Id: amdrocm-stable' \
+          'Types: deb' \
+          'URIs: https://stable.repo.amd.com/rocm/core/packages/ubuntu2404/' \
+          'Suites: stable' \
+          'Components: main' \
+          'Architectures: amd64' \
+          'Signed-By: /etc/apt/keyrings/amdrocm.gpg' \
+          'Enabled: yes' | sudo tee /etc/apt/sources.list.d/amdrocm-stable.sources
+
+        sudo apt update
+        sudo apt install -y amdrocm-core-dev10.2-gfx1201
     - uses: actions/checkout@v6
       with:
-            submodules: recursive
+        submodules: recursive
     - name: Build Open MPI
       run: |
         export AUTOMAKE_JOBS=$(nproc)
