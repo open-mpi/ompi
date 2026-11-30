@@ -83,7 +83,7 @@ ompi_coll_base_gather_intra_binomial(const void *sbuf, size_t scount,
         } else {
             /* root is not on 0, allocate temp buffer for recv,
              * rotate data at the end */
-            tempbuf = (char *) malloc(rsize);
+            tempbuf = (char *) ompi_coll_base_scratch_get(module, 0, rsize);
             if (NULL == tempbuf) {
                 err= OMPI_ERR_OUT_OF_RESOURCE; line = __LINE__; goto err_hndl;
             }
@@ -112,7 +112,7 @@ ompi_coll_base_gather_intra_binomial(const void *sbuf, size_t scount,
         }
         ompi_datatype_type_extent(sdtype, &sextent);
         ssize = opal_datatype_span(&sdtype->super, (int64_t)scount * subtree, &sgap);
-        tempbuf = (char *) malloc(ssize);
+        tempbuf = (char *) ompi_coll_base_scratch_get(module, 0, ssize);
         if (NULL == tempbuf) {
             err= OMPI_ERR_OUT_OF_RESOURCE; line = __LINE__; goto err_hndl;
         }
@@ -186,17 +186,17 @@ ompi_coll_base_gather_intra_binomial(const void *sbuf, size_t scount,
                                                       (char *) rbuf, ptmp + rextent * (ptrdiff_t)rcount * (ptrdiff_t)(size-root));
             if (MPI_SUCCESS != err) { line = __LINE__; goto err_hndl; }
 
-            free(tempbuf);
+            ompi_coll_base_scratch_put(module, 0, tempbuf);
         }
     } else if (!(vrank % 2)) {
         /* other non-leaf nodes */
-        free(tempbuf);
+        ompi_coll_base_scratch_put(module, 0, tempbuf);
     }
     return MPI_SUCCESS;
 
  err_hndl:
     if (NULL != tempbuf)
-        free(tempbuf);
+        ompi_coll_base_scratch_put(module, 0, tempbuf);
 
     OPAL_OUTPUT((ompi_coll_base_framework.framework_output,  "%s:%4d\tError occurred %d, rank %2d",
                  __FILE__, line, err, rank));
