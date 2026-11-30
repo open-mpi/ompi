@@ -69,6 +69,7 @@ mca_coll_accelerator_reduce_scatter_block(const void *sbuf, void *rbuf, size_t r
     }
     rc = mca_coll_accelerator_check_buf(rbuf, &rbuf_dev);
     if (rc < 0) {
+        free(sbuf1);
         return rc;
     }
     if (rc > 0) {
