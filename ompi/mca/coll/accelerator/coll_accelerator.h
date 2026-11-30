@@ -39,6 +39,7 @@ BEGIN_C_DECLS
 extern int mca_coll_accelerator_bcast_thresh;
 extern int mca_coll_accelerator_allgather_thresh;
 extern int mca_coll_accelerator_alltoall_thresh;
+extern size_t mca_coll_accelerator_staging_max;
 
 int mca_coll_accelerator_init_query(bool enable_progress_threads,
                              bool enable_mpi_threads);
@@ -158,9 +159,52 @@ typedef struct mca_coll_accelerator_module_t {
 
     /* Pointers to all the "real" collective functions */
     mca_coll_base_comm_coll_t c_coll;
+
+    /* Host staging buffers for device data, kept across calls (grow only, up to
+     * mca_coll_accelerator_staging_max). Allocating them per call hands the network fresh
+     * memory every time, so registration caches can never hit. The blocking collectives of
+     * one communicator do not run concurrently, so two slots suffice; reduce_local is local
+     * and can run from several threads at once, so it does not use them. */
+    void *staging[2];
+    size_t staging_size[2];
 } mca_coll_accelerator_module_t;
 
 OBJ_CLASS_DECLARATION(mca_coll_accelerator_module_t);
+
+/* Host buffer of at least size bytes for staging slot 0 or 1. Release it with
+ * mca_coll_accelerator_release_host_buf() when the collective is done with it. */
+static inline void *mca_coll_accelerator_get_host_buf(mca_coll_base_module_t *module, int slot,
+                                                 size_t size)
+{
+    mca_coll_accelerator_module_t *s = (mca_coll_accelerator_module_t *) module;
+
+    /* A buffer larger than the coll_accelerator_staging_max parameter is allocated for the
+     * call and freed by mca_coll_accelerator_release_host_buf(), so one big collective does
+     * not hold that much host memory for the life of the communicator; 0 keeps none. */
+    if (0 == mca_coll_accelerator_staging_max || size > mca_coll_accelerator_staging_max) {
+        return malloc(0 < size ? size : 1);
+    }
+    /* a rank may contribute nothing (a zero count in a v-collective): it still gets a valid
+     * buffer, as malloc(0) gave it before */
+    if (NULL == s->staging[slot] || s->staging_size[slot] < size) {
+        free(s->staging[slot]);
+        s->staging[slot] = malloc(0 < size ? size : 1);
+        s->staging_size[slot] = (NULL == s->staging[slot]) ? 0 : size;
+    }
+    return s->staging[slot];
+}
+
+/* Give back a buffer from mca_coll_accelerator_get_host_buf(): the kept buffer stays with the
+ * module, anything else is freed. NULL is accepted. */
+static inline void mca_coll_accelerator_release_host_buf(mca_coll_base_module_t *module, int slot,
+                                                    void *buf)
+{
+    mca_coll_accelerator_module_t *s = (mca_coll_accelerator_module_t *) module;
+
+    if (NULL != buf && buf != s->staging[slot]) {
+        free(buf);
+    }
+}
 
 /* Component */
 

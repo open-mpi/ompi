@@ -27,6 +27,7 @@
 int mca_coll_accelerator_bcast_thresh = 256;
 int mca_coll_accelerator_allgather_thresh = 65536;
 int mca_coll_accelerator_alltoall_thresh = 65536;
+size_t mca_coll_accelerator_staging_max = 32 * 1024 * 1024;
 
 /*
  * Public string showing the coll ompi_accelerator component version number
@@ -121,6 +122,17 @@ static int accelerator_register(void)
                                            OPAL_INFO_LVL_9,
                                            MCA_BASE_VAR_SCOPE_READONLY,
                                            &mca_coll_accelerator_alltoall_thresh);
+
+    mca_coll_accelerator_staging_max = 32 * 1024 * 1024;
+    (void) mca_base_component_var_register(&mca_coll_accelerator_component.super.collm_version,
+                                           "staging_max",
+                                           "Largest host buffer, in bytes, that a communicator keeps between "
+                                           "collectives for staging accelerator buffers; larger ones are "
+                                           "allocated for the call only (0: keep none)",
+                                           MCA_BASE_VAR_TYPE_SIZE_T, NULL, 0, 0,
+                                           OPAL_INFO_LVL_9,
+                                           MCA_BASE_VAR_SCOPE_READONLY,
+                                           &mca_coll_accelerator_staging_max);
 
     return OMPI_SUCCESS;
 }

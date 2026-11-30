@@ -50,7 +50,7 @@ mca_coll_accelerator_alltoall(const void *sbuf, size_t scount,
     }
     if ((MPI_IN_PLACE != sbuf) && (rc > 0) &&
         (sbufsize <= (size_t)mca_coll_accelerator_alltoall_thresh)) {
-        sbuf1 = (char*)malloc(sbufsize * comm_size);
+        sbuf1 = (char*)mca_coll_accelerator_get_host_buf(module, 0, sbufsize * comm_size);
         if (NULL == sbuf1) {
             return OMPI_ERR_OUT_OF_RESOURCE;
         }
@@ -68,7 +68,7 @@ mca_coll_accelerator_alltoall(const void *sbuf, size_t scount,
        CPU buffers. The two buffer sizes are expected to be the same for pre-defined datatypes,
        but could vary due to layout issues/gaps for derived datatypes */
     if ((rc > 0) && (sbufsize <= (size_t)mca_coll_accelerator_alltoall_thresh)) {
-        rbuf1 = (char*)malloc(rbufsize * comm_size);
+        rbuf1 = (char*)mca_coll_accelerator_get_host_buf(module, 1, rbufsize * comm_size);
         if (NULL == rbuf1) {
             rc = OMPI_ERR_OUT_OF_RESOURCE;
             goto exit;
@@ -90,10 +90,10 @@ mca_coll_accelerator_alltoall(const void *sbuf, size_t scount,
 
  exit:
     if (NULL != sbuf1) {
-        free(sbuf1);
+        mca_coll_accelerator_release_host_buf(module, 0, sbuf1);
     }
     if (NULL != rbuf1) {
-        free(rbuf1);
+        mca_coll_accelerator_release_host_buf(module, 1, rbuf1);
     }
 
     return rc;
