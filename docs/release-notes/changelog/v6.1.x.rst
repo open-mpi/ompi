@@ -8,6 +8,14 @@ Open MPI version v6.1.0
 --------------------------
 :Date: ...fill me in...
 
+- The base reduce_scatter, reduce_scatter_block and binomial gather
+  algorithms now keep their large temporary buffers between calls,
+  instead of allocating and freeing them on every call.  Each process
+  keeps at most two such buffers, each up to the new
+  ``coll_base_scratch_max`` MCA parameter (32 MiB by default), so up to
+  twice that amount of memory per process can stay allocated after a
+  large collective.  Set ``coll_base_scratch_max`` to 0 to keep none.
+
 - ``MPI_T_pvar_handle_alloc``, ``MPI_T_pvar_start``,
   ``MPI_T_pvar_stop``, and ``MPI_T_pvar_reset`` no longer crash when
   given ``MPI_T_PVAR_SESSION_NULL`` or ``MPI_T_PVAR_HANDLE_NULL``.  They

@@ -27,6 +27,7 @@
 
 #include "ompi_config.h"
 
+#include <stddef.h>
 #include <string.h>
 
 #include "mpi.h"
@@ -37,6 +38,7 @@
 #include "ompi/mca/coll/base/coll_base_functions.h"
 #include "ompi/mca/topo/base/base.h"
 #include "ompi/mca/pml/pml.h"
+#include "opal/sys/atomic.h"
 #include "coll_base_util.h"
 #include "coll_base_functions.h"
 #include <ctype.h>
@@ -815,4 +817,65 @@ const char* mca_coll_base_colltype_to_str(int collid)
         return NULL;
     }
     return colltype_translation_table[collid];
+}
+
+size_t ompi_coll_base_scratch_max = 32 * 1024 * 1024;
+
+/* Every scratch buffer starts with a header that records its capacity, padded so that the
+ * memory handed out keeps malloc's alignment. */
+typedef union {
+    size_t capacity;
+    max_align_t align;
+} ompi_coll_base_scratch_header_t;
+
+/* The process's kept buffers, one per slot, or 0 while a slot is empty: never filled, or its
+ * buffer is in use. Swapping a buffer out of a slot is what reserves it. */
+static opal_atomic_intptr_t ompi_coll_base_scratch[2];
+
+void *ompi_coll_base_scratch_get(int slot, size_t size)
+{
+    ompi_coll_base_scratch_header_t *hdr = NULL;
+
+    assert(0 <= slot && slot < 2);
+    if (0 != ompi_coll_base_scratch_max && size <= ompi_coll_base_scratch_max) {
+        hdr = (ompi_coll_base_scratch_header_t *) opal_atomic_swap_ptr(&ompi_coll_base_scratch[slot],
+                                                                       0);
+        if (NULL != hdr && hdr->capacity < size) {
+            free(hdr);
+            hdr = NULL;
+        }
+    }
+    if (NULL == hdr) {
+        hdr = malloc(sizeof(*hdr) + size);
+        if (NULL == hdr) {
+            return NULL;
+        }
+        hdr->capacity = size;
+    }
+    return hdr + 1;
+}
+
+void ompi_coll_base_scratch_put(int slot, void *buf)
+{
+    ompi_coll_base_scratch_header_t *hdr;
+
+    assert(0 <= slot && slot < 2);
+    if (NULL == buf) {
+        return;
+    }
+    hdr = (ompi_coll_base_scratch_header_t *) buf - 1;
+    /* Keep the buffer if it is not too large; a buffer it displaces, returned by a caller on
+     * another communicator at the same time, is freed. */
+    if (0 != ompi_coll_base_scratch_max && hdr->capacity <= ompi_coll_base_scratch_max) {
+        hdr = (ompi_coll_base_scratch_header_t *) opal_atomic_swap_ptr(&ompi_coll_base_scratch[slot],
+                                                                       (intptr_t) hdr);
+    }
+    free(hdr);
+}
+
+void ompi_coll_base_scratch_release(void)
+{
+    for (int i = 0; i < 2; ++i) {
+        free((void *) opal_atomic_swap_ptr(&ompi_coll_base_scratch[i], 0));
+    }
 }

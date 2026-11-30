@@ -237,6 +237,30 @@ int ompi_coll_base_file_peek_next_char_is(FILE *fptr, int *fileline, int expecte
 int ompi_coll_base_file_peek_next_char_isdigit(FILE *fptr);
 
 /* Miscellaneous function */
+/**
+ * Scratch memory for the temporaries of a collective.
+ *
+ * A temporary buffer malloc'ed and freed on every call is handed back to the system once it is
+ * large enough (glibc unmaps it, or trims the heap top), and the next call then faults it in
+ * again and has its memory registered again by the network. Instead, the process keeps one
+ * buffer per slot (two slots) between calls, each up to ompi_coll_base_scratch_max bytes (the
+ * coll_base_scratch_max parameter; 0 keeps none). At most 2 x coll_base_scratch_max bytes per
+ * process stay allocated between calls, however many communicators there are.
+ *
+ * ompi_coll_base_scratch_get() takes the slot's buffer if it is there and large enough, and
+ * otherwise allocates one. ompi_coll_base_scratch_put() puts a buffer back into its slot if it
+ * is no larger than the maximum, freeing the one it displaces, or frees it. Taking and putting
+ * back are atomic swaps, so collectives that run at the same time on different communicators,
+ * from different threads, are safe: one of them gets the kept buffer and the others allocate.
+ * Every buffer from ompi_coll_base_scratch_get() must be released with
+ * ompi_coll_base_scratch_put(), never with free(); the slot only chooses which buffer is
+ * reused. ompi_coll_base_scratch_release() frees the kept buffers.
+ */
+OMPI_DECLSPEC extern size_t ompi_coll_base_scratch_max;
+OMPI_DECLSPEC void *ompi_coll_base_scratch_get(int slot, size_t size);
+OMPI_DECLSPEC void ompi_coll_base_scratch_put(int slot, void *buf);
+OMPI_DECLSPEC void ompi_coll_base_scratch_release(void);
+
 const char* mca_coll_base_colltype_to_str(int collid);
 int mca_coll_base_name_to_colltype(const char* name);
 

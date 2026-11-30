@@ -36,6 +36,7 @@
 #include "ompi/mca/coll/coll.h"
 #include "ompi/mca/coll/base/base.h"
 #include "ompi/mca/coll/base/coll_base_functions.h"
+#include "ompi/mca/coll/base/coll_base_util.h"
 
 /*
  * The following file was created by configure.  It contains extern
@@ -134,9 +135,27 @@ ompi_request_t** ompi_coll_base_comm_get_reqs(mca_coll_base_comm_t* data, int nr
 static int mca_coll_base_register(mca_base_register_flag_t flags)
 {
     (void) mca_base_alias_register("ompi", "coll", "accelerator", "cuda", MCA_BASE_ALIAS_FLAG_DEPRECATED);
+
+    ompi_coll_base_scratch_max = 32 * 1024 * 1024;
+    (void) mca_base_framework_var_register(&ompi_coll_base_framework, "scratch_max",
+                                           "Largest temporary buffer, in bytes, that the "
+                                           "process keeps between collectives of the base "
+                                           "algorithms; larger ones are allocated for the call "
+                                           "only. The process keeps two such buffers, so up to "
+                                           "twice this much memory stays allocated after a "
+                                           "large reduce_scatter, reduce_scatter_block or "
+                                           "gather (0: keep none)",
+                                           MCA_BASE_VAR_TYPE_SIZE_T, NULL, 0, 0, OPAL_INFO_LVL_9,
+                                           MCA_BASE_VAR_SCOPE_READONLY, &ompi_coll_base_scratch_max);
     return OMPI_SUCCESS;
 }
 
 
-MCA_BASE_FRAMEWORK_DECLARE(ompi, coll, "Collectives", mca_coll_base_register, NULL, NULL,
+static int mca_coll_base_close(void)
+{
+    ompi_coll_base_scratch_release();
+    return mca_base_framework_components_close(&ompi_coll_base_framework, NULL);
+}
+
+MCA_BASE_FRAMEWORK_DECLARE(ompi, coll, "Collectives", mca_coll_base_register, NULL, mca_coll_base_close,
                            mca_coll_base_static_components, 0);
