@@ -529,12 +529,22 @@ static inline int ompi_request_complete(ompi_request_t* request, bool with_signa
 
     if (0 == rc) {
         if (OPAL_LIKELY(with_signal)) {
-            /* make sure everything in the request is visible before we mark it complete */
-            opal_atomic_wmb();
+            /* The barriers order this completion against a waiter on another
+             * thread: the request contents must be visible before it is
+             * marked complete, and the waiter's sync object must be visible
+             * before it is used. Without threads the waiter, if any, is this
+             * thread, and the barriers are not free on weakly-ordered CPUs. */
+            bool threads = opal_using_threads();
+            ompi_wait_sync_t *tmp_sync;
 
-            ompi_wait_sync_t *tmp_sync = (ompi_wait_sync_t *) OPAL_ATOMIC_SWAP_PTR(&request->req_complete,
-                                                                                    REQUEST_COMPLETED);
-            opal_atomic_rmb();  /* acquire: pair with wmb before CAS to see sync struct contents */
+            if (threads) {
+                opal_atomic_wmb();
+            }
+            tmp_sync = (ompi_wait_sync_t *) OPAL_ATOMIC_SWAP_PTR(&request->req_complete,
+                                                                 REQUEST_COMPLETED);
+            if (threads) {
+                opal_atomic_rmb();
+            }
             if( REQUEST_PENDING != tmp_sync ) {
                 wait_sync_update(tmp_sync, 1, request->req_status.MPI_ERROR);
             }
