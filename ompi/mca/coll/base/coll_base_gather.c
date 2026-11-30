@@ -104,10 +104,14 @@ ompi_coll_base_gather_intra_binomial(const void *sbuf, size_t scount,
         total_recv = rcount;
     } else if (!(vrank % 2)) {
         /* other non-leaf nodes, allocate temp buffer for data received from
-         * children, the most we need is half of the total data elements due
-         * to the property of binimoal tree */
+         * children: the subtree of vrank holds the blocks vrank to
+         * vrank + lowbit(vrank) - 1, cut at the end of the communicator */
+        int subtree = vrank & -vrank;
+        if (subtree > size - vrank) {
+            subtree = size - vrank;
+        }
         ompi_datatype_type_extent(sdtype, &sextent);
-        ssize = opal_datatype_span(&sdtype->super, (int64_t)scount * size, &sgap);
+        ssize = opal_datatype_span(&sdtype->super, (int64_t)scount * subtree, &sgap);
         tempbuf = (char *) malloc(ssize);
         if (NULL == tempbuf) {
             err= OMPI_ERR_OUT_OF_RESOURCE; line = __LINE__; goto err_hndl;
@@ -135,19 +139,20 @@ ompi_coll_base_gather_intra_binomial(const void *sbuf, size_t scount,
     if (!(vrank % 2)) {
         /* all non-leaf nodes recv from children */
         for (i = 0; i < bmtree->tree_nextsize; i++) {
-            int mycount = 0, vkid;
+            size_t mycount = 0;
+            int vkid;
             /* figure out how much data I have to send to this child */
             vkid = (bmtree->tree_next[i] - root + size) % size;
             mycount = vkid - vrank;
-            if (mycount > (size - vkid))
+            if (mycount > (size_t) (size - vkid))
                 mycount = size - vkid;
             mycount *= rcount;
 
             OPAL_OUTPUT((ompi_coll_base_framework.framework_output,
-                         "ompi_coll_base_gather_intra_binomial rank %d recv %d mycount = %d",
+                         "ompi_coll_base_gather_intra_binomial rank %d recv %d mycount = %zu",
                          rank, bmtree->tree_next[i], mycount));
 
-            err = MCA_PML_CALL(recv(ptmp + total_recv*rextent, (ptrdiff_t)rcount * size - total_recv, rdtype,
+            err = MCA_PML_CALL(recv(ptmp + total_recv*rextent, mycount, rdtype,
                                     bmtree->tree_next[i], MCA_COLL_BASE_TAG_GATHER,
                                     comm, &status));
             if (MPI_SUCCESS != err) { line = __LINE__; goto err_hndl; }
