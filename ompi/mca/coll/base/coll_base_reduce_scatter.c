@@ -190,6 +190,10 @@ ompi_coll_base_reduce_scatter_intra_basic_recursivehalving( const void *sbuf,
 
     /* allocate temporary buffer for results */
     result_buf_free = (char*) malloc(buf_size);
+    if (NULL == result_buf_free) {
+        err = OMPI_ERR_OUT_OF_RESOURCE;
+        goto cleanup;
+    }
     result_buf = result_buf_free - gap;
 
     /* copy local buffer into the temporary results */
