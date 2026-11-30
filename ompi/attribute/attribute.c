@@ -511,6 +511,7 @@ ompi_attribute_keyval_construct(ompi_attribute_keyval_t *keyval)
 {
     keyval->attr_type = UNUSED_ATTR;
     keyval->attr_flag = 0;
+    keyval->was_freed = false;
     keyval->copy_attr_fn.attr_communicator_copy_fn = NULL;
     keyval->delete_attr_fn.attr_communicator_copy_fn = NULL;
     keyval->extra_state.c_ptr = NULL;
@@ -756,6 +757,7 @@ int ompi_attr_free_keyval(ompi_attribute_type_t type, int *key,
                           bool predefined)
 {
     int ret;
+    bool release_instance = false;
     ompi_attribute_keyval_t *keyval;
 
     /* Find the key-value pair */
@@ -775,7 +777,11 @@ int ompi_attr_free_keyval(ompi_attribute_type_t type, int *key,
     /* This will delete the key only when no attributes are associated
        with it, else it will just decrement the reference count, so that when
        the last attribute is deleted, this object gets deleted too */
-    OBJ_RELEASE(keyval);
+    if (!keyval->was_freed) {
+        keyval->was_freed = true;
+        release_instance = !predefined;
+        OBJ_RELEASE(keyval);
+    }
 
     opal_atomic_wmb();
     OPAL_THREAD_UNLOCK(&attribute_lock);
@@ -783,7 +789,7 @@ int ompi_attr_free_keyval(ompi_attribute_type_t type, int *key,
     /* balance out retain in keyval_create
      * predefined attributes do not retain the instance so do not release it either
      */
-    if (!predefined) {
+    if (release_instance) {
         ompi_mpi_instance_release ();
     }
 
