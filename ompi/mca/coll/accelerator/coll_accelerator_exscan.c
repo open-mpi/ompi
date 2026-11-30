@@ -52,6 +52,7 @@ int mca_coll_accelerator_exscan(const void *sbuf, void *rbuf, size_t count,
     }
     rc = mca_coll_accelerator_check_buf(rbuf, &rbuf_dev);
     if (rc < 0) {
+        free(sbuf1);
         return rc;
     }
     if (rc > 0) {
