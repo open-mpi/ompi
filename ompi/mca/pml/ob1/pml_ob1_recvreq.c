@@ -727,11 +727,12 @@ void mca_pml_ob1_recv_request_progress_rget( mca_pml_ob1_recv_request_t* recvreq
 
     MCA_PML_OB1_RECV_REQUEST_MATCHED(recvreq, &hdr->hdr_rndv.hdr_match);
 
-    /* if receive buffer is not contiguous we can't just RDMA read into it, so
-     * fall back to copy in/out protocol. It is a pity because buffer on the
-     * sender side is already registered. We need to be smarter here, perhaps
-     * do couple of RDMA reads */
-    if (opal_convertor_need_buffers(&recvreq->req_recv.req_base.req_convertor) == true) {
+    /* if receive buffer is not contiguous or the selected BTL cannot directly
+     * access the accelerator buffer, fall back to the copy in/out protocol.
+     * It is a pity because buffer on the sender side is already registered. 
+     * We need to be smarter here, perhaps do couple of RDMA reads */
+    if (opal_convertor_need_buffers(&recvreq->req_recv.req_base.req_convertor) == true ||
+            (recvreq->req_recv.req_base.req_convertor.flags & CONVERTOR_ACCELERATOR)) {
         if (mca_pml_ob1_accelerator_need_buffers(recvreq, btl))
         {
             mca_pml_ob1_recv_request_ack(recvreq, btl, &hdr->hdr_rndv, 0);
