@@ -437,8 +437,53 @@ static void evhandler_dereg_callbk(pmix_status_t status,
     lock->status = status;
 
     OPAL_PMIX_WAKEUP_THREAD(lock);
-}       
+}
 
+/* Each registration gets its own lock: re-constructing a lock that the PMIx
+ * progress thread has already signaled resets "active" outside the mutex,
+ * which races with that thread's last access to it. */
+static pmix_status_t register_evhandler(pmix_status_t codes[], size_t ncodes,
+                                        pmix_info_t info[], size_t ninfo,
+                                        size_t *evhandler_ref)
+{
+    opal_pmix_lock_t lock;
+    pmix_status_t rc;
+
+    *evhandler_ref = SIZE_MAX;
+
+    OPAL_PMIX_CONSTRUCT_LOCK(&lock);
+    rc = PMIx_Register_event_handler(codes, ncodes, info, ninfo, ompi_errhandler_callback,
+                                     evhandler_reg_callbk, (void*)&lock);
+    /* on an immediate error PMIx does not invoke the callback */
+    if (PMIX_SUCCESS == rc) {
+        OPAL_PMIX_WAIT_THREAD(&lock);
+        rc = lock.status;
+        if (PMIX_SUCCESS == rc) {
+            *evhandler_ref = lock.errhandler_ref;
+        }
+    }
+    OPAL_PMIX_DESTRUCT_LOCK(&lock);
+
+    return rc;
+}
+
+static void deregister_evhandler(size_t *evhandler_ref)
+{
+    opal_pmix_lock_t lock;
+
+    if (SIZE_MAX == *evhandler_ref) {
+        return;
+    }
+
+    OPAL_PMIX_CONSTRUCT_LOCK(&lock);
+    if (PMIX_SUCCESS == PMIx_Deregister_event_handler(*evhandler_ref, evhandler_dereg_callbk,
+                                                      (void*)&lock)) {
+        OPAL_PMIX_WAIT_THREAD(&lock);
+    }
+    OPAL_PMIX_DESTRUCT_LOCK(&lock);
+
+    *evhandler_ref = SIZE_MAX;
+}
 
 
 /**
@@ -454,7 +499,6 @@ static int ompi_mpi_instance_init_common (int argc, char **argv)
     bool eager_add_procs;
     pmix_info_t info[2];
     pmix_status_t rc;
-    opal_pmix_lock_t mylock;
     OMPI_TIMING_INIT(64);
 
     // We intentionally don't use the OPAL timer framework here.  See
@@ -516,15 +560,9 @@ static int ompi_mpi_instance_init_common (int argc, char **argv)
     /* Register the default errhandler callback  */
     /* give it a name so we can distinguish it */
     PMIX_INFO_LOAD(&info[0], PMIX_EVENT_HDLR_NAME, "MPI-Default", PMIX_STRING);
-    OPAL_PMIX_CONSTRUCT_LOCK(&mylock);
-    PMIx_Register_event_handler(NULL, 0, info, 1, ompi_errhandler_callback, evhandler_reg_callbk, (void*)&mylock);
-    OPAL_PMIX_WAIT_THREAD(&mylock);
-    rc = mylock.status;
-    ompi_default_pmix_err_handler = mylock.errhandler_ref;
-    OPAL_PMIX_DESTRUCT_LOCK(&mylock);
+    rc = register_evhandler(NULL, 0, info, 1, &ompi_default_pmix_err_handler);
     PMIX_INFO_DESTRUCT(&info[0]);
     if (PMIX_SUCCESS != rc) {
-        ompi_default_pmix_err_handler = SIZE_MAX;
         ret = opal_pmix_convert_status(rc);
         return ret;
     }
@@ -534,21 +572,15 @@ static int ompi_mpi_instance_init_common (int argc, char **argv)
     PMIX_INFO_LOAD(&info[0], PMIX_EVENT_HDLR_PREPEND, NULL, PMIX_BOOL);
     /* give it a name so we can distinguish it */
     PMIX_INFO_LOAD(&info[1], PMIX_EVENT_HDLR_NAME, "ULFM-Event-handler", PMIX_STRING);
-    OPAL_PMIX_CONSTRUCT_LOCK(&mylock);
     pmix_status_t codes[3] = {
         PMIX_ERR_PROC_TERM_WO_SYNC,
         PMIX_ERR_PROC_ABORTED_BY_SIG,
         PMIX_ERR_PROC_ABORTED
     };
-    PMIx_Register_event_handler(codes, 3, info, 2, ompi_errhandler_callback, evhandler_reg_callbk, (void*)&mylock);
-    OPAL_PMIX_WAIT_THREAD(&mylock);
-    rc = mylock.status;
-    ompi_ulfm_pmix_err_handler = mylock.errhandler_ref;
-    OPAL_PMIX_DESTRUCT_LOCK(&mylock);
+    rc = register_evhandler(codes, 3, info, 2, &ompi_ulfm_pmix_err_handler);
     PMIX_INFO_DESTRUCT(&info[0]);
     PMIX_INFO_DESTRUCT(&info[1]);
     if (PMIX_SUCCESS != rc) {
-        ompi_ulfm_pmix_err_handler = SIZE_MAX;
         ret = opal_pmix_convert_status(rc);
         return ret;
     }
@@ -1133,7 +1165,6 @@ static int ompi_mpi_instance_finalize_common (void)
     uint32_t key;
     ompi_datatype_t *datatype;
     int ret;
-    opal_pmix_lock_t mylock;
 
     /* As finalize is the last legal MPI call, we are allowed to force the release
      * of the user buffer used for bsend, before going anywhere further.
@@ -1172,21 +1203,8 @@ static int ompi_mpi_instance_finalize_common (void)
         ompi_mpi_main_thread = NULL;
     }
 
-    if (SIZE_MAX != ompi_default_pmix_err_handler) {
-        OPAL_PMIX_CONSTRUCT_LOCK(&mylock);
-        PMIx_Deregister_event_handler(ompi_default_pmix_err_handler, evhandler_dereg_callbk, &mylock);
-        OPAL_PMIX_WAIT_THREAD(&mylock);
-        OPAL_PMIX_DESTRUCT_LOCK(&mylock);
-        ompi_default_pmix_err_handler = SIZE_MAX;
-    }
-
-    if (SIZE_MAX != ompi_ulfm_pmix_err_handler) {
-        OPAL_PMIX_CONSTRUCT_LOCK(&mylock);
-        PMIx_Deregister_event_handler(ompi_ulfm_pmix_err_handler, evhandler_dereg_callbk, &mylock);
-        OPAL_PMIX_WAIT_THREAD(&mylock);
-        OPAL_PMIX_DESTRUCT_LOCK(&mylock);
-        ompi_ulfm_pmix_err_handler = SIZE_MAX;
-    }
+    deregister_evhandler(&ompi_default_pmix_err_handler);
+    deregister_evhandler(&ompi_ulfm_pmix_err_handler);
 
     /* Close our frameworks before leaving the RTE.  ompi_rte_finalize() calls
      * opal_finalize(), and the BML opens the *OPAL* BTL framework on our
