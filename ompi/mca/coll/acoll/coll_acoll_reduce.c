@@ -210,7 +210,8 @@ static inline int mca_coll_acoll_reduce_smsc(const void *sbuf, void *rbuf, size_
     }
     coll_acoll_data_t *data = subc->data;
     if (NULL == data) {
-        return -1;
+        return ompi_coll_base_reduce_intra_binomial(sbuf, rbuf, count, dtype, op, root, comm,
+                                                    module, 0, 0);
     }
 
     size = ompi_comm_size(comm);
@@ -395,7 +396,7 @@ int mca_coll_acoll_reduce_intra(const void *sbuf, void *rbuf, size_t count,
 
     /* Obtain the subcomms structure */
     coll_acoll_subcomms_t *subc = NULL;
-    ret = check_and_create_subc(comm, acoll_module, &subc);
+    check_and_create_subc(comm, acoll_module, &subc);
 
     /* Fallback to knomial if subc is not obtained */
     if (NULL == subc) {

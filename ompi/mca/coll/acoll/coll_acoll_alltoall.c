@@ -463,7 +463,7 @@ int mca_coll_acoll_alltoall
     coll_acoll_subcomms_t *subc = NULL;
 
     /* Obtain the subcomms structure */
-    error = check_and_create_subc(comm, acoll_module, &subc);
+    check_and_create_subc(comm, acoll_module, &subc);
     /* Fallback to knomial if subcomms is not obtained */
     if ((NULL == subc) || (size < 4)) {
         return mca_coll_acoll_base_alltoall_dispatcher

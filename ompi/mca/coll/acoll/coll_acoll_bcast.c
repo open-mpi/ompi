@@ -405,7 +405,11 @@ static int mca_coll_acoll_bcast_intra_node(void *buff, size_t count, struct ompi
     size = ompi_comm_size(comm);
 
     if (use_shm && subc_roots[MCA_COLL_ACOLL_INTRA] == 0 && !use_socket) {
-        return mca_coll_acoll_bcast_shm(buff, count, datatype, 0, comm, module);
+        err = mca_coll_acoll_bcast_shm(buff, count, datatype, 0, comm, module);
+        /* Shared memory unavailable on this comm: use the non-shm bcast below */
+        if (OMPI_ERR_NOT_AVAILABLE != err) {
+            return err;
+        }
     }
     reqs = ompi_coll_base_comm_get_reqs(module->base_data, size);
     if (NULL == reqs) {
@@ -499,7 +503,10 @@ int mca_coll_acoll_bcast_shm(void *buff, size_t count, struct ompi_datatype_t *d
     mca_coll_acoll_module_t *acoll_module = (mca_coll_acoll_module_t *) module;
     coll_acoll_subcomms_t *subc = NULL;
 
-    err = check_and_create_subc(comm, acoll_module, &subc);
+    check_and_create_subc(comm, acoll_module, &subc);
+    if (NULL == subc) {
+        return OMPI_ERR_NOT_AVAILABLE;
+    }
     if (!subc->initialized || (root != subc->prev_init_root)) {
        err = mca_coll_acoll_comm_split_init(comm, acoll_module, subc, root);
         if (MPI_SUCCESS != err) {
@@ -510,7 +517,7 @@ int mca_coll_acoll_bcast_shm(void *buff, size_t count, struct ompi_datatype_t *d
     coll_acoll_data_t *data = subc->data;
 
     if (NULL == data) {
-        return -1;
+        return OMPI_ERR_NOT_AVAILABLE;
     }
     ompi_datatype_type_size(dtype, &dsize);
 
@@ -683,7 +690,7 @@ int mca_coll_acoll_bcast(void *buff, size_t count, struct ompi_datatype_t *datat
     }
 
     /* Obtain the subcomms structure */
-    err = check_and_create_subc(comm, acoll_module, &subc);
+    check_and_create_subc(comm, acoll_module, &subc);
     /* Fallback to knomial if subcomms is not obtained */
     if (NULL == subc) {
         return ompi_coll_base_bcast_intra_knomial(buff, count, datatype, root, comm, module, 0, 4);

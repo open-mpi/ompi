@@ -1,6 +1,6 @@
 /* -*- Mode: C; c-acoll-offset:4 ; indent-tabs-mode:nil -*- */
 /*
- * Copyright (c) 2024 - 2025 Advanced Micro Devices, Inc. All rights reserved.
+ * Copyright (c) 2024 - 2026 Advanced Micro Devices, Inc. All rights reserved.
  * Copyright (c) 2026        NVIDIA Corporation.  All rights reserved.
  * $COPYRIGHT$
  *
@@ -284,66 +284,8 @@ static void mca_coll_acoll_module_construct(mca_coll_acoll_module_t *module)
  */
 static void mca_coll_acoll_module_destruct(mca_coll_acoll_module_t *module)
 {
-    for (int i = 0; i < module->num_subc; i++) {
-        coll_acoll_subcomms_t *subc = module->subc[i];
-        if (subc->initialized_data) {
-            if (subc->initialized_shm_data) {
-                if (subc->orig_comm != NULL) {
-                    opal_shmem_unlink(
-                        &((subc->data)->allshmseg_id[ompi_comm_rank(subc->orig_comm)]));
-                    opal_shmem_segment_detach(
-                        &((subc->data)->allshmseg_id[ompi_comm_rank(subc->orig_comm)]));
-                }
-            }
-            coll_acoll_data_t *data = subc->data;
-            if (NULL != data) {
-                free(data->smsc_info.sreg);
-                data->smsc_info.sreg = NULL;
-                free(data->smsc_info.rreg);
-                data->smsc_info.rreg = NULL;
-                free(data->smsc_saddr);
-                data->smsc_saddr = NULL;
-                free(data->smsc_raddr);
-                data->smsc_raddr = NULL;
-                free(data->allshm_sbuf);
-                data->allshm_sbuf = NULL;
-                free(data->allshm_rbuf);
-                data->allshm_rbuf = NULL;
-                free(data->scratch);
-                data->scratch = NULL;
-                free(data->allshmseg_id);
-                data->allshmseg_id = NULL;
-                free(data->allshmmmap_sbuf);
-                data->allshmmmap_sbuf = NULL;
-                free(data->l1_gp);
-                data->l1_gp = NULL;
-                free(data->l2_gp);
-                data->l2_gp = NULL;
-                free(data);
-                data = NULL;
-            }
-        }
-
-        coll_acoll_subcomm_free(&(subc->local_comm));
-        coll_acoll_subcomm_free(&(subc->local_r_comm));
-        coll_acoll_subcomm_free(&(subc->leader_comm));
-        coll_acoll_subcomm_free(&(subc->subgrp_comm));
-        coll_acoll_subcomm_free(&(subc->socket_comm));
-        coll_acoll_subcomm_free(&(subc->socket_ldr_comm));
-        coll_acoll_subcomm_free(&(subc->numa_comm));
-        coll_acoll_subcomm_free(&(subc->numa_comm_ldrs));
-        for (int k = 0; k < MCA_COLL_ACOLL_NUM_BASE_LYRS; k++) {
-            for (int j = 0; j < MCA_COLL_ACOLL_NUM_LAYERS; j++) {
-                coll_acoll_subcomm_free(&(subc->base_comm[k][j]));
-            }
-        }
-
-        for (int k = 0; k < MCA_COLL_ACOLL_SPLIT_FACTOR_LIST_LEN; ++k) {
-            coll_acoll_subcomm_free(&(subc->split_comm[k]));
-        }
-        subc->initialized = 0;
-        free(subc);
-        module->subc[i] = NULL;
+    while (0 < module->num_subc) {
+        coll_acoll_subc_destroy(module, module->subc[module->num_subc - 1]);
     }
 
     module->num_subc = 0;
