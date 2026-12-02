@@ -94,10 +94,8 @@ def break_param_lines_fortran(start, params, end):
     This is often necessary to avoid going over the max line length of 132
     characters.
     """
-    assert len(params) > 0, 'expected at least one parameter'
-#
-#   handle special case of just one parameter and return
-#
+    if len(params) == 0:
+        return [f'{start}{end}']
     if len(params) == 1:
         result_lines = [f'{start}{params[0]}{end}']
         return result_lines    
@@ -249,6 +247,10 @@ BIGCOUNT_AINT_TYPE_NAMES = [
 # Fortran preprocessor condition for MPI_COUNT_KIND and MPI_ADDRESS_KIND
 # being different kinds (see configure-fortran-output.h).
 DISTINCT_COUNT_ADDRESS_KINDS = 'OMPI_MPI_COUNT_KIND != OMPI_MPI_ADDRESS_KIND'
+
+# Fortran preprocessor condition for the mpi_types module (TYPE(MPI_Status)
+# for the use mpi module) being built (see configure-fortran-output.h).
+HAVE_MPI_TYPES_MODULE = 'OMPI_FORTRAN_HAVE_TYPE_MPI_STATUS'
 
 def prototype_bigcount_needs_distinct_kinds(prototype):
     """Does the Fortran bigcount version only exist if MPI_COUNT_KIND and
