@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 #
 # Copyright (c) 2026      Jeffrey M. Squyres.  All rights reserved.
+# Copyright (c) 2026      Triad National Security, LLC. All rights
+#                         reserved.
 # $COPYRIGHT$
 #
 # Additional copyrights may follow
@@ -43,6 +45,7 @@ _TEST_DIR = Path(os.path.dirname(os.path.abspath(__file__)))
 _TOP_SRCDIR = _TEST_DIR.parent.parent.parent
 _BINDINGS_DIR = _TOP_SRCDIR / 'ompi' / 'mpi' / 'bindings'
 _C_TEMPLATE_DIR = _TOP_SRCDIR / 'ompi' / 'mpi' / 'c'
+_F08_TEMPLATE_DIR = _TOP_SRCDIR / 'ompi' / 'mpi' / 'fortran' / 'use-mpi-f08'
 _MPI_H_IN = _TOP_SRCDIR / 'ompi' / 'include' / 'mpi.h.in'
 
 sys.path.insert(0, str(_BINDINGS_DIR))
@@ -52,8 +55,9 @@ sys.path.insert(0, str(_BINDINGS_DIR))
 # has a main() guard, so importing it here runs no work and needs neither
 # pympistandard nor any command-line arguments.
 import c_header                                         # noqa: E402
-from ompi_bindings import c, consts, util               # noqa: E402
+from ompi_bindings import c, consts, fortran, util      # noqa: E402
 from ompi_bindings.c_type import Type                   # noqa: E402
+from ompi_bindings.fortran_type import FortranType      # noqa: E402
 from ompi_bindings.parser import Parameter, Prototype, ReturnType, SourceTemplate  # noqa: E402
 
 
@@ -85,6 +89,20 @@ def render(template_name, abi_type):
         c.ompi_abi(base_name, template, out)
     else:
         c.standard_abi(base_name, template, out)
+    return buf.getvalue()
+
+
+def render_fortran(template_name, lang):
+    """Render a real mpi_f08 template; return the Fortran or C text.
+
+    lang is 'fortran' for the Fortran procedure (api_f08_generated.F90), or
+    'c' for the C wrapper that it calls (base/api_f08_generated.c).
+    """
+    template = SourceTemplate.load(str(_F08_TEMPLATE_DIR / template_name),
+                                   type_constructor=FortranType.construct)
+    buf = io.StringIO()
+    fortran.print_binding(template.prototype, lang, util.OutputFile(buf),
+                          template=template)
     return buf.getvalue()
 
 
@@ -217,6 +235,169 @@ class TestPrototypeClassification(unittest.TestCase):
     def test_does_not_need_callback_wrappers(self):
         self.assertFalse(util.prototype_needs_callback_wrappers(
             make_prototype('send', 'BUFFER_CONST buf', 'COUNT count', 'COMM comm')))
+
+
+class TestFortranProcedureKind(unittest.TestCase):
+    """The return type of an mpi_f08 template gives the kind of procedure."""
+
+    @staticmethod
+    def prototype(return_type):
+        return Prototype('x', ReturnType(return_type, type_constructor=FortranType.construct), [])
+
+    def test_void_is_a_subroutine_with_ierror(self):
+        self.assertFalse(util.prototype_is_function(self.prototype('VOID')))
+        self.assertTrue(util.prototype_has_ierror(self.prototype('VOID')))
+
+    def test_void_no_ierror_is_a_subroutine_without_ierror(self):
+        self.assertFalse(util.prototype_is_function(self.prototype('VOID_NO_IERROR')))
+        self.assertFalse(util.prototype_has_ierror(self.prototype('VOID_NO_IERROR')))
+
+    def test_other_types_are_functions_without_ierror(self):
+        self.assertTrue(util.prototype_is_function(self.prototype('AINT')))
+        self.assertFalse(util.prototype_has_ierror(self.prototype('AINT')))
+
+    def test_every_template_uses_a_known_return_type(self):
+        # Anything but VOID or VOID_NO_IERROR is taken as the type of a
+        # function, so a misspelling (e.g. "void") would not be noticed
+        # until the generator failed to find that type.
+        for path in sorted(_F08_TEMPLATE_DIR.glob('*.c.in*')):
+            with self.subTest(template=path.name):
+                template = SourceTemplate.load(str(path),
+                                               type_constructor=FortranType.construct)
+                name = template.prototype.return_type.type_name
+                self.assertTrue(name in (util.IERROR_RETURN_TYPE_NAME,
+                                         util.NO_IERROR_RETURN_TYPE_NAME)
+                                or name in FortranType.TYPES, name)
+
+
+class TestFortranRendering(unittest.TestCase):
+    """Real mpi_f08 templates render as subroutines or functions."""
+
+    def test_subroutine(self):
+        text = render_fortran('comm_rank.c.in', 'fortran')
+        self.assertIn('subroutine MPI_Comm_rank_f08(', text)
+        self.assertIn('end subroutine MPI_Comm_rank_f08', text)
+        self.assertIn('INTEGER, OPTIONAL, INTENT(OUT) :: ierror', text)
+        self.assertIn('call ompi_comm_rank_wrapper_f08(', text)
+        self.assertIn('void ompi_comm_rank_wrapper_f08(',
+                      render_fortran('comm_rank.c.in', 'c'))
+
+    def test_function(self):
+        text = render_fortran('aint_add.c.in', 'fortran')
+        self.assertIn('function MPI_Aint_add_f08(', text)
+        self.assertIn('end function MPI_Aint_add_f08', text)
+        self.assertIn('INTEGER(MPI_ADDRESS_KIND) :: MPI_Aint_add_f08', text)
+        # The interface of the C wrapper is a function too
+        self.assertIn('function ompi_aint_add_wrapper_f08(', text)
+        self.assertIn('INTEGER(MPI_ADDRESS_KIND) :: ompi_aint_add_wrapper_f08', text)
+        self.assertIn('MPI_Aint_add_f08 = ompi_aint_add_wrapper_f08(', text)
+        self.assertNotIn('subroutine', text)
+        self.assertNotIn('ierror', text)
+        text = render_fortran('aint_add.c.in', 'c')
+        self.assertIn('MPI_Aint ompi_aint_add_wrapper_f08(MPI_Aint *base, MPI_Aint *', text)
+        self.assertNotIn('ierr', text)
+
+
+class TestLogicalArrayCartdim(unittest.TestCase):
+    """remain_dims of MPI_Cart_sub, whose length is the comm's ndims."""
+
+    @staticmethod
+    def interface(template_name, gen_f90=False):
+        """Return the mpi_f08 (or use mpi) interface of a template."""
+        template = SourceTemplate.load(str(_F08_TEMPLATE_DIR / template_name),
+                                       type_constructor=FortranType.construct)
+        buf = io.StringIO()
+        fortran.FortranBinding(template.prototype, util.OutputFile(buf),
+                               template=template, gen_f90=gen_f90).print_interface()
+        return buf.getvalue()
+
+    @staticmethod
+    def renamed(template_name, param_names):
+        """Return the Fortran procedure with the dummy arguments renamed."""
+        template = SourceTemplate.load(str(_F08_TEMPLATE_DIR / template_name),
+                                       type_constructor=FortranType.construct)
+        buf = io.StringIO()
+        fortran.print_binding(template.prototype, 'fortran', util.OutputFile(buf),
+                              template=template, param_names=param_names)
+        return buf.getvalue()
+
+    def test_fortran_converts_to_a_c_int_copy_sized_from_the_topology(self):
+        text = render_fortran('cart_sub.c.in', 'fortran')
+        self.assertIn('LOGICAL, INTENT(IN) :: remain_dims(*)', text)
+        self.assertIn('INTEGER(c_int), ALLOCATABLE :: c_remain_dims(:)', text)
+        self.assertIn('call ompi_topo_test_wrapper_f08(comm%MPI_VAL,', text)
+        self.assertIn('call ompi_cartdim_get_wrapper_f08(comm%MPI_VAL,', text)
+        self.assertIn('allocate(c_remain_dims(remain_dims_ndims))', text)
+        self.assertIn('c_remain_dims = merge(1_c_int, 0_c_int, '
+                      'remain_dims(1:remain_dims_ndims))', text)
+        self.assertRegex(text, r'call ompi_cart_sub_wrapper_f08\(comm%MPI_VAL, *&\n *c_remain_dims,')
+        # Without an explicit interface, this would be the mpif.h binding
+        self.assertNotIn('PMPI_Cartdim_get', text)
+
+    def test_c_binding_interface_takes_a_c_int_array(self):
+        text = render_fortran('cart_sub.c.in', 'fortran')
+        # (*), not (:): an assumed-shape dummy would pass C a descriptor
+        self.assertIn('            INTEGER(c_int), INTENT(IN) :: remain_dims(*)', text)
+        self.assertNotRegex(text, r'INTENT\(IN\) :: \w+\(:\)')
+        # The bindings called to size the copy are in the same interface block
+        self.assertEqual(text.count('    interface\n'), 1)
+        for name in ('ompi_cart_sub_wrapper_f08', 'ompi_cartdim_get_wrapper_f08',
+                     'ompi_topo_test_wrapper_f08'):
+            self.assertIn(f'BIND(C, name="{name}")', text)
+            self.assertIn(f'end subroutine {name}', text)
+        self.assertIn('void ompi_cart_sub_wrapper_f08(MPI_Fint *comm, int *remain_dims, '
+                      'MPI_Fint *newcomm, MPI_Fint *ierr)',
+                      render_fortran('cart_sub.c.in', 'c'))
+
+    def test_interfaces_declare_only_the_dummy_arguments(self):
+        for gen_f90 in (False, True):
+            with self.subTest(gen_f90=gen_f90):
+                text = self.interface('cart_sub.c.in', gen_f90=gen_f90)
+                self.assertIn('LOGICAL, INTENT(IN) :: remain_dims(*)', text)
+                self.assertNotIn('c_int', text)
+                self.assertNotIn('MPI_CART', text)
+                self.assertNotIn('ompi_topo_test_wrapper_f08', text)
+
+    def test_count_param_follows_renamed_parameters(self):
+        text = self.renamed('cart_sub.c.in', ['c', 'rd', 'nc'])
+        self.assertIn('call ompi_topo_test_wrapper_f08(c%MPI_VAL,', text)
+        self.assertIn('merge(1_c_int, 0_c_int, rd(1:rd_ndims))', text)
+        # The same for LOGICAL_ARRAY periods:ndims
+        text = self.renamed('cart_create.c.in', ['co', 'n', 'd', 'p', 'r', 'cc'])
+        self.assertIn('LOGICAL, INTENT(IN) :: p(n)', text)
+        self.assertIn('INTEGER :: c_p(n)', text)
+
+    def test_needs_a_communicator(self):
+        param = FortranType.construct('LOGICAL_ARRAY_CARTDIM', name='remain_dims',
+                                      fn_name='cart_sub')
+        with self.assertRaises(util.BindingError):
+            param.pre_c_call()
+
+
+class TestLogicalTemplateComments(unittest.TestCase):
+    """Templates with LOGICAL arguments say how their C code receives them."""
+
+    def test_every_logical_argument_is_described(self):
+        # The generated Fortran converts LOGICAL arguments to integers, which
+        # is easy to miss when looking only at a template, so each template
+        # with one has a comment before its PROTOTYPE naming each LOGICAL
+        # argument and its type, and pointing to docs/developers/bindings.rst.
+        found = False
+        for path in sorted(_F08_TEMPLATE_DIR.glob('*.c.in*')):
+            template = SourceTemplate.load(str(path),
+                                           type_constructor=FortranType.construct)
+            params = [param for param in template.prototype.params
+                      if param.type_name.startswith('LOGICAL')]
+            if not params:
+                continue
+            found = True
+            header = ' '.join(line.lstrip(' */') for line in template.header)
+            with self.subTest(template=path.name):
+                self.assertIn('docs/developers/bindings.rst', header)
+                for param in params:
+                    self.assertRegex(header, r'\b{}\b'.format(param.name))
+                    self.assertRegex(header, r'\({}[:)]'.format(param.type_name))
+        self.assertTrue(found)
 
 
 class TestGenerateReplacements(unittest.TestCase):
