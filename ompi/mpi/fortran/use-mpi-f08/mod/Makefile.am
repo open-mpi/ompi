@@ -66,10 +66,7 @@ libforce_usempif08_internal_modules_to_be_built_la_SOURCES = \
         pmpi-f08-interfaces.F90 \
         mpi-f08-interfaces-callbacks.F90
 
-nodist_noinst_HEADERS = mpi-f08-interfaces.h
-
 noinst_HEADERS = \
-	mpi-f08-rename.h \
         mpi-f08-interfaces-generated.h
 
 libforce_usempi_internal_modules_to_be_built.la: libusempif08_internal_modules.la
@@ -111,14 +108,15 @@ endif
 # explicit interfaces, generated separately from the implementations -- use
 # the parameter names, types, and intents mandated by the MPI standard (via
 # the pympistandard submodule).  Run during "make check"; fails on any
-# drift.  Both headers are generated in the build directory (built by
-# "all", on which "check" depends).
-check-local:
+# drift.  The generated header is a prerequisite so that make resolves it
+# via VPATH (distcheck copies it into the distribution and does not create
+# it in the build directory).
+check-local: mpi-f08-interfaces-generated.h
 	@$(PYTHON) $(top_srcdir)/ompi/mpi/bindings/check_fortran_param_names.py \
 	    --label "mpi_f08 interface specifications" \
 	    --lang f08 \
 	    --pympistd-dir $(abs_top_srcdir)/3rd-party/pympistandard \
-	    mpi-f08-interfaces-generated.h mpi-f08-interfaces.h
+	    $<
 
 #
 # Automake doesn't do Fortran dependency analysis, so must list them
@@ -140,7 +138,6 @@ mpi-f08-types.lo: $(top_srcdir)/ompi/include/mpif-io-constants.h
 mpi-f08-interfaces.lo: $(config_h)
 mpi-f08-interfaces.lo: mpi-f08-interfaces.F90
 mpi-f08-interfaces.lo: mpi-f08-interfaces-callbacks.lo
-mpi-f08-interfaces.lo: mpi-f08-interfaces.h
 mpi-f08-interfaces.lo: mpi-f08-interfaces-generated.h
 mpi-f08-interfaces-callbacks.lo: $(config_h)
 mpi-f08-interfaces-callbacks.lo: mpi-f08-interfaces-callbacks.F90
@@ -151,8 +148,6 @@ mpi-f08-callbacks.lo: mpi-f08-types.lo
 pmpi-f08-interfaces.lo: $(config_h)
 pmpi-f08-interfaces.lo: pmpi-f08-interfaces.F90
 pmpi-f08-interfaces.lo: mpi-f08-interfaces-callbacks.lo
-pmpi-f08-interfaces.lo: mpi-f08-interfaces.h
-pmpi-f08-interfaces.lo: mpi-f08-rename.h
 pmpi-f08-interfaces.lo: mpi-f08-interfaces-generated.h
 
 ###########################################################################

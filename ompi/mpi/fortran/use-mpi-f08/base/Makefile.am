@@ -37,10 +37,7 @@ libusempif08_ccode_la_SOURCES = \
         bigcount.h \
         datarep_f08.h \
         datarep_f08.c \
-        api_f08_generated.c \
-	ompi_type_get_extent_f_c.c \
-	ompi_type_get_envelope_f_c.c \
-        ompi_type_get_contents_f_c.c
+        api_f08_generated.c
 
 #
 # api_f08_generated.c should work with all compilers, supporting CFI or TS 29113 support
