@@ -72,7 +72,11 @@ noinst_HEADERS = \
 	mpi-f08-rename.h \
         mpi-f08-interfaces-generated.h
 
-libforce_usempi_internal_modules_to_be_built.la: libusempif08_internal_modules.la
+# Build this library after the support modules.  Use the EXTRA_
+# variable: a rule with the library as its target would override
+# Automake's rule that links it.
+EXTRA_libforce_usempif08_internal_modules_to_be_built_la_DEPENDENCIES = \
+        libusempif08_internal_modules.la
 
 config_h = \
     $(top_builddir)/ompi/mpi/fortran/configure-fortran-output.h \
@@ -96,8 +100,8 @@ mpi-f08-interfaces-generated.h: $(template_files) $(OMPI_BINDINGS_GENERATOR)
 	    fortran \
 	    $(gen_ts) \
 	    --pympistd-dir $(abs_top_srcdir)/3rd-party/pympistandard \
-	    --fort-std f08 \
 	    interface \
+	    --fort-std f08 \
 	    --prototype-files $(template_files)
 
 # Delete generated file on maintainer-clean
