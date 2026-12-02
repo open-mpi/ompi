@@ -23,6 +23,12 @@
  * SPDX-License-Identifier: BSD-3-Clause-Open-MPI
  */
 
+/*
+ * LOGICAL arguments reach this C code as integers, converted by the
+ * generated Fortran: flag (LOGICAL_OUT) is an MPI_Fint * to set to nonzero
+ * or 0.  See "LOGICAL Arguments in use mpi_f08 Templates" in
+ * docs/developers/bindings.rst.
+ */
 PROTOTYPE VOID testany(INT count, REQUEST_ARRAY_INOUT array_of_requests:count, INDEX_OUT indx,
                        LOGICAL_OUT flag, STATUS_OUT status)
 {
@@ -36,7 +42,13 @@ PROTOTYPE VOID testany(INT count, REQUEST_ARRAY_INOUT array_of_requests:count, I
     if (OPAL_UNLIKELY(0 == OMPI_FINT_2_INT(*count))) {
         *flag = OMPI_FORTRAN_VALUE_TRUE;
         *indx = OMPI_INT_2_FINT(MPI_UNDEFINED);
-        PMPI_Status_c2f(&ompi_status_empty, status);
+        /* An empty status */
+        c_status.MPI_SOURCE = MPI_ANY_SOURCE;
+        c_status.MPI_TAG = MPI_ANY_TAG;
+        c_status.MPI_ERROR = MPI_SUCCESS;
+        PMPI_Status_set_elements(&c_status, MPI_BYTE, 0);
+        PMPI_Status_set_cancelled(&c_status, 0);
+        PMPI_Status_c2f(&c_status, status);
         *ierr = OMPI_INT_2_FINT(MPI_SUCCESS);
         return;
     }
@@ -66,12 +78,17 @@ PROTOTYPE VOID testany(INT count, REQUEST_ARRAY_INOUT array_of_requests:count, I
            all Fortran compilers have FALSE==0; we just need to check
            for any nonzero value (because TRUE is not always 1) */
 
-        if (c_flag &&
-            MPI_UNDEFINED != tmp_indx) {
-            array_of_requests[tmp_indx] =
-                c_req[tmp_indx]->req_f_to_c_index;
-            *indx = OMPI_INT_2_FINT(tmp_indx+1);
-            *flag = OMPI_INT_2_FINT(c_flag);
+        *flag = OMPI_INT_2_FINT(c_flag);
+        if (c_flag) {
+            if (MPI_UNDEFINED != tmp_indx) {
+                array_of_requests[tmp_indx] =
+                    PMPI_Request_c2f(c_req[tmp_indx]);
+                *indx = OMPI_INT_2_FINT(tmp_indx+1);
+            } else {
+                *indx = OMPI_INT_2_FINT(MPI_UNDEFINED);
+            }
+        } else {
+            *indx = OMPI_INT_2_FINT(MPI_UNDEFINED);
         }
         if (!OMPI_IS_FORTRAN_STATUS_IGNORE(status)) {
             PMPI_Status_c2f(&c_status, status);

@@ -54,6 +54,10 @@ int ompi_fortran_neighbor_count(MPI_Comm comm, int *indegree, int *outdegree)
             break;
         case MPI_UNDEFINED:
         default:
+            /* No topology (e.g. an intercommunicator): there are no
+               neighbors to convert counts for, and the neighborhood
+               collective itself reports MPI_ERR_TOPOLOGY. */
+            *outdegree = *indegree = 0;
             break;
     }
 

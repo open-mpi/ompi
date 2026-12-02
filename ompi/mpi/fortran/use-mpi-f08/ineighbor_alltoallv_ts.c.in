@@ -58,8 +58,8 @@ PROTOTYPE VOID ineighbor_alltoallv(BUFFER_ASYNC x1, COUNT_ARRAY sendcounts, DISP
 
     c_ierr = ompi_fortran_neighbor_count(c_comm, &indegree, &outdegree);
     if (MPI_SUCCESS != c_ierr) {
+        /* The PMPI call that failed has invoked the error handler */
         if (NULL != ierr) *ierr = OMPI_INT_2_FINT(c_ierr);
-        OMPI_ERRHANDLER_INVOKE(c_comm, c_ierr, FUNC_NAME);
         return;
     }
 
