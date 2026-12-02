@@ -156,7 +156,9 @@ void ompi_register_datarep_f(char *datarep,
        track these extra resources in a global list so that they can
        be freed during MPI_FINALIZE (so that memory-tracking debuggers
        won't show MPI as leaking memory). */
+    OPAL_THREAD_LOCK(&ompi_registered_datareps_lock);
     opal_list_append(&ompi_registered_datareps, &(intercept->base));
+    OPAL_THREAD_UNLOCK(&ompi_registered_datareps_lock);
 
     /* Convert the fortran string */
     if (OMPI_SUCCESS != (ret = ompi_fortran_string_f2c(datarep, datarep_len,

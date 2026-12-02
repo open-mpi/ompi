@@ -12,6 +12,8 @@
  * Copyright (c) 2006-2012 Cisco Systems, Inc.  All rights reserved.
  * Copyright (c) 2015      Research Organization for Information Science
  *                         and Technology (RIST). All rights reserved.
+ * Copyright (c) 2026      Triad National Security, LLC. All rights
+ *                         reserved.
  * $COPYRIGHT$
  *
  * Additional copyrights may follow
@@ -83,6 +85,13 @@ void ompi_grequest_start_f(MPI_F_Grequest_query_function* query_fn,
            grequest to indicate that these are Fortran functions */
         ompi_grequest_t *g = (ompi_grequest_t*) c_req;
         g->greq_funcs_are_c = false;
+
+        /* The Fortran callbacks take extra_state by reference.  Give them
+           the address of a copy kept in the request: the caller's variable
+           (or the temporary holding an expression) need not outlive this
+           call. */
+        g->greq_fortran_state = *extra_state;
+        g->greq_state = &g->greq_fortran_state;
 
         *request = PMPI_Request_c2f(c_req);
     }
