@@ -79,6 +79,7 @@ nodist_lib@OMPI_LIBMPI_NAME@_usempi_ignore_tkr_la_SOURCES += \
 endif
 
 api_f90_generated_libs =
+api_f90_wrapper_libs =
 if OMPI_FORTRAN_HAVE_TS
 noinst_LTLIBRARIES = \
         libusempi_ignore_tkr_api.la \
@@ -94,10 +95,17 @@ libusempi_ignore_tkr_api_profile_la_FCFLAGS = \
         $(AM_FCFLAGS) \
         -DOMPI_BUILD_MPI_PROFILING=1
 
+# The C wrappers in base/ are linked into libmpi_mpifh rather than into
+# this archive: on macOS this library is static, and a static archive
+# does not carry the libopen-pal dependency those wrappers need.
 api_f90_generated_libs += \
         libusempi_ignore_tkr_api.la \
-        libusempi_ignore_tkr_api_profile.la \
-        base/libusempi_ignore_tkr_ccode.la
+        libusempi_ignore_tkr_api_profile.la
+
+# The Fortran procedures in api_f90_generated.F90 call those wrappers,
+# so link against the library that defines them.
+api_f90_wrapper_libs += \
+        $(top_builddir)/ompi/mpi/fortran/mpif-h/lib@OMPI_LIBMPI_NAME@_mpifh.la
 endif
 
 libusempi_internal_modules =
@@ -112,6 +120,7 @@ endif
 lib@OMPI_LIBMPI_NAME@_usempi_ignore_tkr_la_LIBADD = \
         $(api_f90_generated_libs) \
         $(libusempi_internal_modules) \
+        $(api_f90_wrapper_libs) \
         $(top_builddir)/ompi/lib@OMPI_LIBMPI_NAME@.la \
         $(OMPI_TOP_BUILDDIR)/opal/lib@OPAL_LIB_NAME@.la
 EXTRA_lib@OMPI_LIBMPI_NAME@_usempi_ignore_tkr_la_DEPENDENCIES = $(api_f90_generated_libs)
