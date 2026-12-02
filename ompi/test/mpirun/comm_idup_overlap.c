@@ -36,8 +36,10 @@
  * immediately.  That is what puts the rounds at different positions on
  * different ranks, which is the whole point.
  *
- * The concurrent and orphan cases run again on an intercommunicator,
- * whose cid rounds also use the local communicator of each group.
+ * The concurrent, blocking and orphan cases run again on an
+ * intercommunicator, whose cid rounds also use the local communicator of
+ * each group, and the concurrent case once more on intercommunicators
+ * made by an earlier idup and by MPI_Intercomm_create_from_groups.
  */
 
 #include <mpi.h>
@@ -232,6 +234,92 @@ static int test_inter_orphan(MPI_Comm inter)
     return 0;
 }
 
+/* A blocking dup and merge of an intercommunicator with idups of it in flight. */
+static int test_inter_blocking(MPI_Comm inter)
+{
+    for (int i = 0; i < ROUNDS; ++i) {
+        MPI_Comm child[INTER_IDUPS], dup, merged;
+        MPI_Request reqs[INTER_IDUPS];
+        int merged_size;
+
+        for (int j = 0; j < INTER_IDUPS; ++j) {
+            MPI_Comm_idup(inter, &child[j], &reqs[j]);
+        }
+        skew(&reqs[0]);
+
+        MPI_Comm_dup(inter, &dup);
+        MPI_Intercomm_merge(inter, rank & 1, &merged);
+        MPI_Waitall(INTER_IDUPS, reqs, MPI_STATUSES_IGNORE);
+
+        MPI_Comm_size(merged, &merged_size);
+        if (merged_size != size) {
+            fprintf(stderr, "ERROR: inter blocking: rank %d merged into %d ranks, expected %d\n",
+                    rank, merged_size, size);
+            return 1;
+        }
+        if (checked_iallreduce(dup, "inter blocking, dup") ||
+            checked_iallreduce(merged, "inter blocking, merge")) {
+            return 1;
+        }
+        MPI_Comm_free(&dup);
+        MPI_Comm_free(&merged);
+
+        for (int j = 0; j < INTER_IDUPS; ++j) {
+            if (checked_iallreduce(child[j], "inter blocking, child")) {
+                return 1;
+            }
+            MPI_Comm_free(&child[j]);
+        }
+    }
+    return 0;
+}
+
+/* Idups of intercommunicators made by an earlier idup and from Sessions groups. */
+static int test_inter_parents(MPI_Comm inter)
+{
+    MPI_Session session;
+    MPI_Group world_group, local_group, remote_group;
+    MPI_Comm parent;
+    MPI_Request req;
+    int *ranks, nlocal = 0, nremote = 0, failed;
+
+    MPI_Comm_idup(inter, &parent, &req);
+    MPI_Wait(&req, MPI_STATUS_IGNORE);
+    failed = test_inter_concurrent(parent);
+    MPI_Comm_free(&parent);
+    if (failed) {
+        return 1;
+    }
+
+    /* the same two groups as inter: even and odd ranks of mpi://WORLD */
+    ranks = malloc(2 * size * sizeof(int));
+    if (NULL == ranks) {
+        return 1;
+    }
+    for (int r = 0; r < size; ++r) {
+        if ((r & 1) == (rank & 1)) {
+            ranks[nlocal++] = r;
+        } else {
+            ranks[size + nremote++] = r;
+        }
+    }
+    MPI_Session_init(MPI_INFO_NULL, MPI_ERRORS_ARE_FATAL, &session);
+    MPI_Group_from_session_pset(session, "mpi://WORLD", &world_group);
+    MPI_Group_incl(world_group, nlocal, ranks, &local_group);
+    MPI_Group_incl(world_group, nremote, ranks + size, &remote_group);
+    MPI_Intercomm_create_from_groups(local_group, 0, remote_group, 0, "comm_idup_overlap",
+                                     MPI_INFO_NULL, MPI_ERRORS_ARE_FATAL, &parent);
+    MPI_Group_free(&world_group);
+    MPI_Group_free(&local_group);
+    MPI_Group_free(&remote_group);
+    free(ranks);
+
+    failed = test_inter_concurrent(parent);
+    MPI_Comm_free(&parent);
+    MPI_Session_finalize(&session);
+    return failed;
+}
+
 int main(int argc, char *argv[])
 {
     MPI_Comm local, inter;
@@ -263,7 +351,8 @@ int main(int argc, char *argv[])
     }
 
     failed = test_overlap() || test_blocking() || test_concurrent() || test_orphan() ||
-             test_inter_concurrent(inter) || test_inter_orphan(inter);
+             test_inter_concurrent(inter) || test_inter_blocking(inter) ||
+             test_inter_orphan(inter) || test_inter_parents(inter);
 
     if (failed) {
         MPI_Abort(MPI_COMM_WORLD, 1);
