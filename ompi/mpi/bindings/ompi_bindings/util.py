@@ -114,6 +114,32 @@ def break_param_lines_fortran(start, params, end):
     return result_lines
 
 
+def break_use_lines_fortran(indent, mod, names, max_len=132):
+    """Break a Fortran use statement onto multiple lines.
+
+    The names are packed greedily; each continued line ends with ' &' and
+    the continuation lines are aligned under the first name.  This keeps
+    every line within max_len, the free-form limit of older gfortran.
+    """
+    head = f'{indent}use :: {mod}, only: '
+    cont = ' ' * len(head)
+    lines = []
+    line = head
+    count = 0
+    for i, name in enumerate(names):
+        item = name if i == len(names) - 1 else f'{name},'
+        sep = ' ' if count > 0 else ''
+        # Reserve two columns for the ' &' a continued line needs.
+        if count > 0 and len(line) + len(sep) + len(item) > max_len - 2:
+            lines.append(f'{line} &')
+            line = cont
+            sep = ''
+        line = f'{line}{sep}{item}'
+        count += 1
+    lines.append(line)
+    return lines
+
+
 def indent_lines(lines, tab, start=0):
     """Crude pretty-printing function."""
     new_lines = []
