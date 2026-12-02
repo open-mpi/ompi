@@ -174,19 +174,22 @@ class FortranBinding:
         """Do the dummy arguments of the procedure need module mod?"""
         return mod in self._use()
 
-    def _use_stmts(self, kind=None):
-        """Return a list of required use statments; kind is passed to _use()."""
+    def _use_stmts(self, indent, kind=None):
+        """Return the lines of the required use statements, indented by indent.
+
+        Long statements are continued so no line exceeds the Fortran limit.
+        kind is passed to _use().
+        """
         use = self._use(kind)
-        stmts = []
+        lines = []
         # Sort both the modules and the names within each module so the
         # generated code is identical between builds.  Sorting the names
         # is required: set iteration order depends on PYTHONHASHSEED.
         # The module order already follows the parameter order, but
         # sorting it too keeps the output stable if that ever changes.
         for mod, names in sorted(use.items()):
-            names = ', '.join(sorted(names))
-            stmts.append(f'use :: {mod}, only: {names}')
-        return stmts
+            lines.extend(util.break_use_lines_fortran(indent, mod, sorted(names)))
+        return lines
 
     def _include_stmts(self):
         """Return a list of required includes needed."""
@@ -217,9 +220,8 @@ class FortranBinding:
             self.dump(line)
         self.dump(f'            BIND(C, name="{name}")')
 
-        use_stmts = self._use_stmts(kind='cbinding')
-        for stmt in use_stmts:
-            self.dump(f'            {stmt}')
+        for line in self._use_stmts(indent='            ', kind='cbinding'):
+            self.dump(line)
         self.dump('            implicit none')
         include_stmts = self._include_stmts()
         for stmt in include_stmts:
@@ -248,9 +250,8 @@ class FortranBinding:
         This does not include the subroutine line.
         """
         # Use statements
-        use_stmts = self._use_stmts(kind=None if is_interface else 'tmp')
-        for stmt in use_stmts:
-            self.dump(f'    {stmt}')
+        for line in self._use_stmts(indent='    ', kind=None if is_interface else 'tmp'):
+            self.dump(line)
         self.dump('    implicit none')
         # Include statements
         include_stmts = self._include_stmts()
