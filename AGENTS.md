@@ -439,6 +439,11 @@ Open MPI builds and installs multiple shared libraries with different purposes:
 * ABI wrapper `mpicc_abi` links **only** `-lmpi_abi`. The `libmpi_abi.so`
   library itself has `libopen_mpi` as a link-time dependency, so
   applications don't need to explicitly link it.
+* `libmpi_usempi_ignore_tkr` is a **static archive on macOS** (`-static`
+  in `config/ompi_setup_fc.m4`), and a static archive does not record the
+  libraries it depends on. Code in that archive must not reference OPAL or
+  internal OMPI symbols directly. Put such code in a shared library, such
+  as `libmpi_mpifh`, which resolves its own dependencies at link time.
 
 **pkg-config files:**
 
