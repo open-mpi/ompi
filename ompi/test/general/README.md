@@ -162,6 +162,48 @@ for most of the uncovered lines above.
   translation (`translate_to_fint`/`_aint`/`_c`).  The residual is
   error/out-of-resource/`abort()` paths only (not reachable in a passing
   single-process test).
+- **mpi_f08 template bindings**: `error_class_f08`, `strings_f08`,
+  `info_f08`, `session_f08`, `attr_errors_f08`, and `edge_args_f08` are self-checking
+  mpi_f08 programs for bindings generated from the
+  `ompi/mpi/fortran/use-mpi-f08/*.c.in` templates (built only when the mpi_f08 bindings are configured).
+  `strings_f08` focuses on character arguments: string results must be
+  blank-padded (no `\0`), must not overrun the Fortran buffer (each
+  output is followed by guard characters, and names of exactly
+  `MPI_MAX_OBJECT_NAME` characters are tested because the C bound is one
+  larger), and blank-padded input strings must behave as if trimmed.
+  `info_f08` covers the `valuelen`/`buflen` semantics of `MPI_Info_get`
+  and `MPI_Info_get_string`, and `session_f08` the `pset_len` semantics
+  of `MPI_Session_get_nth_pset` (the Fortran length has no `\0`) and
+  `MPI_Session_get_pset_info`.  `MPI_Publish_name` needs a name server,
+  which a singleton lacks, so only the failing-lookup path of
+  `MPI_Lookup_name` is tested.  `attr_errors_f08` checks that
+  `MPI_{Comm,Win,Type}_{get,set}_attr` report invalid handles and
+  keyvals, and the code of a failing delete callback, as MPI error
+  codes, and call the error handler of the object (or of
+  `MPI_COMM_SELF`) once for each error.  `edge_args_f08` covers edge
+  cases of arguments: `MPI_Startall` with a count of 0 or less,
+  `MPI_Comm_test_inter` of `MPI_COMM_NULL` (reported like the other
+  errors without a handle), `MPI_Graph_create` with no nodes,
+  `MPI_Comm_idup`, `MPI_Type_create_resized` with
+  `MPI_COUNT_KIND` arguments, `MPI_Allgatherv_init` with
+  `MPI_IN_PLACE`, scatters with `MPI_BOTTOM` buffers, and
+  `MPI_Cart_sub` without a Cartesian topology (one error, from
+  `MPI_Cart_sub` itself), and `MPI_Dist_graph_neighbors` with
+  `MPI_UNWEIGHTED` for both weights.  Many invalid arguments are rejected only
+  by MPI parameter checking, so `error_class_f08`, `attr_errors_f08`
+  and `edge_args_f08` skip those checks when it is off (at configure
+  time, or with `mpi_param_check=0`); `param_check_f08.c` tells them
+  whether it is on, through MPI_T.  Some of the `mpi_f08` tests in
+  `../mpirun` use it too.  `no_ierror_usempi` (built when the
+  `use mpi` bindings are configured) checks that `MPI_Pcontrol` and
+  `MPI_F_sync_reg`, which the standard defines without an `ierror`
+  argument, can be called that way through `use mpi`.
+  `buffers_usempi` (also `use mpi`) sends data through a sample of
+  the procedures with choice buffers: point-to-point (including array
+  sections that are not contiguous and `MPI_BOTTOM`), blocking,
+  nonblocking and persistent collectives, pack/unpack, and one-sided
+  communication.  With TS 29113 support these go to the generated
+  `_FTS` procedures and their own C wrappers.
 - **debuggers**: `ompi_debuggers.c`, `ompi_common_dll.c`, and
   `ompi_msgq_dll.c` are the TotalView message-queue DLL, driven by
   debugger-supplied memory-read callbacks (`mqs_*`).  They cannot be
