@@ -1659,7 +1659,10 @@ static int ompi_comm_allreduce_group_leader_exchange (ompi_comm_request_t *reque
     rc = MCA_PML_CALL(isend(context->outbuf, context->count, MPI_INT, 0, cid_context->pml_tag,
                             MCA_PML_BASE_SEND_STANDARD, cid_context->comm, subreq + 1));
     if (OMPI_SUCCESS != rc) {
-        return rc;
+        /* tmpbuf must outlive the receive: cancel it and fail once it is done */
+        ompi_request_cancel (subreq[0]);
+        request->super.req_status.MPI_ERROR = rc;
+        return ompi_comm_request_schedule_append (request, ompi_comm_allreduce_group_leader_reduce, subreq, 1);
     }
 
     return ompi_comm_request_schedule_append (request, ompi_comm_allreduce_group_leader_reduce, subreq, 2);
