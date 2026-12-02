@@ -1997,6 +1997,8 @@ static int ompi_comm_idup_internal (ompi_communicator_t *comm, ompi_group_t *gro
 
     /* reserved at the call, so every rank hands these tags to the same creation */
     context->tag[0] = ompi_coll_base_nbc_reserve_tags (comm, 1);
+    /* the same on both groups of an intercommunicator: every process makes the
+     * same nonblocking collective calls on comm, and each reserves one tag */
     if (OMPI_COMM_IS_INTER (comm)) {
         context->local_comm = comm->c_local_comm;
         OBJ_RETAIN(context->local_comm);    /* freeing the parent releases its c_local_comm at once */
