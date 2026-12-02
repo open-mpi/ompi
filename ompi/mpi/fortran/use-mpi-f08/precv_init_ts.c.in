@@ -25,7 +25,7 @@
  * SPDX-License-Identifier: BSD-3-Clause-Open-MPI
  */
 
-PROTOTYPE VOID precv_init(BUFFER_ASYNC_OUT x, INT partitions, PARTITIONED_COUNT count, DATATYPE datatype,
+PROTOTYPE VOID precv_init(BUFFER_ASYNC_OUT x, INT partitions, COUNT_ONLY count, DATATYPE datatype,
                           RANK source, TAG tag, COMM comm, INFO info, REQUEST_OUT request)
 {
     int c_ierr;

@@ -1,3 +1,4 @@
+#
 # Copyright (c) 2024-2026 Triad National Security, LLC. All rights
 #                         reserved.
 #
@@ -26,6 +27,9 @@ class FortranType(ABC):
         # Generate the bigcount interface version?
         self.bigcount = bigcount
         self.count_param = count_param
+        # The parameter named by count_param, if it is one; set by
+        # FortranBinding once all parameters of the procedure are known.
+        self.count_ref = None
         self.gen_f90 = gen_f90
         self.used_counters = 0
 
@@ -77,6 +81,14 @@ class FortranType(ABC):
     def declare(self):
         """Return a declaration for the type."""
 
+    def declare_dummy(self):
+        """Return the declaration of the dummy argument in the procedure body.
+
+        This is declare(), which the mpi_f08 and use mpi interfaces use,
+        unless the body needs to declare the dummy differently.
+        """
+        return self.declare()
+
     def declare_tmp(self):
         """Declare temporaries on in the subroutine."""
         return ''
@@ -89,9 +101,33 @@ class FortranType(ABC):
         """Return the value to pass as an argument."""
         return self.name
 
+    def cbinding_params(self):
+        """Return the dummy argument names of the C binding as seen from Fortran."""
+        return [self.name]
+
+    def cbinding_arguments(self):
+        """Return the values to pass to the C binding."""
+        return [self.argument()]
+
     def use(self):
         """Return list of (module, name) for a Fortran use-statement."""
         return []
+
+    def use_tmp(self):
+        """Return list of (module, name) needed only by the procedure body.
+
+        Unlike use(), these are not added to the mpi_f08 and use mpi
+        interfaces, which declare just the dummy arguments.
+        """
+        return []
+
+    def use_cbinding(self):
+        """Return list of (module, name) needed only by the C binding interface."""
+        return []
+
+    def extra_interfaces(self):
+        """Return {name: interface body} of other C bindings called by pre_c_call()."""
+        return {}
 
     def include(self):
         """Return an include file name needed for a Fortran datatype."""
@@ -108,6 +144,25 @@ class FortranType(ABC):
     @abstractmethod
     def c_parameter(self):
         """Return the parameter expression to be used in the C function."""
+
+    def declare_result(self, name):
+        """Return the declaration of the result of a function of this type."""
+        raise util.BindingError(f'{type(self).__name__} cannot be the type of a function')
+
+    def c_return_type(self):
+        """Return the C type of the result of a function of this type."""
+        raise util.BindingError(f'{type(self).__name__} cannot be the type of a function')
+
+    @property
+    def init_code(self):
+        """Return the initialization code needed for an ABI wrapper."""
+        return []
+        
+    @property
+    def final_code(self):
+        """Return the finalization code needed for an ABI wrapper."""
+        return []
+
 
 #
 # Definitions of generic types in Fortran and how these can be converted
@@ -231,7 +286,7 @@ class CountTypeInOut(CountType):
             return f'INTEGER, INTENT(INOUT) :: {self.name}'
 
 @FortranType.add('COUNT_OUT')
-class CountTypeInOut(CountType):
+class CountTypeOut(CountType):
     """COUNT type with OUT INTENT"""
     def declare(self):
         if self.bigcount:
@@ -240,20 +295,20 @@ class CountTypeInOut(CountType):
             return f'INTEGER, INTENT(OUT) :: {self.name}'
 
 
-@FortranType.add('PARTITIONED_COUNT')
-class PartitionedCountType(FortranType):
+@FortranType.add('COUNT_ONLY')
+class CountTypeOnly(CountType):
+    """COUNT type only"""
     def declare(self):
             return f'INTEGER(KIND=MPI_COUNT_KIND), INTENT(IN) :: {self.name}'
-
-    def use(self):
-        if self.gen_f90 == False:
-            return [('mpi_f08_types', 'MPI_COUNT_KIND')]
-        else:
-            return []
 
     def c_parameter(self):
         return f'MPI_Count *{self.name}'
 
+@FortranType.add('COUNT_ONLY_OUT')
+class CountTypeOnlyOut(CountTypeOnly):
+    """COUNT type only with intent OUT"""
+    def declare(self):
+            return f'INTEGER(KIND=MPI_COUNT_KIND), INTENT(OUT) :: {self.name}'
 
 @FortranType.add('DATATYPE')
 class DatatypeType(FortranType):
@@ -321,6 +376,22 @@ class DatatypeArrayType(FortranType):
         return f'MPI_Fint *{self.name}'
 
 
+@FortranType.add('DATATYPE_ARRAY_OUT')
+class DatatypeArrayOutType(DatatypeArrayType):
+    """Array of datatype handles set by the procedure.
+
+    As for DATATYPE_ARRAY, C sees the MPI_VAL members as an array of
+    MPI_Fint.
+    """
+
+    def declare(self):
+        size = '*' if self.count_param == None else self.count_param
+        if self.gen_f90 == False:
+            return f'TYPE(MPI_Datatype), INTENT(OUT) :: {self.name}({size})'
+        else:
+            return f'INTEGER, INTENT(OUT) :: {self.name}({size})'
+
+
 @FortranType.add('INT')
 class IntType(FortranType):
     def declare(self):
@@ -338,7 +409,7 @@ class IntOutType(FortranType):
         return f'MPI_Fint *{self.name}'
 
 @FortranType.add('INT_INOUT')
-class IntOutType(FortranType):
+class IntInOutType(FortranType):
     def declare(self):
         return f'INTEGER, INTENT(INOUT) :: {self.name}'
 
@@ -350,7 +421,7 @@ class RankType(IntType):
     pass
 
 @FortranType.add('RANK_OUT')
-class RankType(IntOutType):
+class RankOutType(IntOutType):
     pass
 
 @FortranType.add('TAG')
@@ -371,13 +442,16 @@ class LogicalType(IntType):
     NOTE: Since the logical type causes difficulties when passed to C code,
     this code uses a temporary integer in Fortran to pass to the C code. The 
     logical type is set based on C's true/false rules prior.
-    """ 
-        
+
+    The temporary must not be initialized in its declaration: that would
+    give it the SAVE attribute, making it shared between threads.
+    """
+
     def declare(self):
         return f'LOGICAL, INTENT(IN) :: {self.name}'
-            
+
     def declare_tmp(self):
-        return f'INTEGER :: {self.tmp_name} = 0'
+        return f'INTEGER :: {self.tmp_name}'
     
     def declare_cbinding_fortran(self):
         return f'INTEGER, INTENT(IN) :: {self.name}'
@@ -469,20 +543,26 @@ class LogicalOutType(IntType):
 
     NOTE: Since the logical type causes difficulties when passed to C code,
     this code uses a temporary integer in Fortran to pass to the C code. On
-    completion the logical type is set based on C's true/false rules.
+    completion the logical type is set based on C's true/false rules.  The
+    temporary is zeroed before each call, not in its declaration, which
+    would give it the SAVE attribute: a value left by an earlier call (or
+    by another thread) would then be returned if C does not set it.
     """
 
     def declare(self):
         return f'LOGICAL, INTENT(OUT) :: {self.name}'
 
     def declare_tmp(self):
-        return f'INTEGER :: {self.tmp_name} = 0'
+        return f'INTEGER :: {self.tmp_name}'
 
     def declare_cbinding_fortran(self):
         return f'INTEGER, INTENT(OUT) :: {self.name}'
 
     def argument(self):
         return self.tmp_name
+
+    def pre_c_call(self):
+        return f'{self.tmp_name} = 0'
 
     def post(self):
         return f'{self.name} = {self.tmp_name} /= 0'
@@ -511,13 +591,14 @@ class LogicalPtrOutType(LogicalPtrType):
         return f'{self.name} = {self.tmp_name}'
 
 @FortranType.add('LOGICAL_ARRAY_OUT')
-class LogicalArrayType(IntType):
-    """Logical array type.
+class LogicalArrayOutType(IntType):
+    """Logical array out type.
 
     NOTE: Since the logical type causes difficulties when passed to C code,
-    this code uses a temporary integer array in Fortran to pass to the C code. The
-    logical type is set based on C's true/false rules prior using fortran merge intrinsic
-    procedure.
+    this code uses a temporary integer array in Fortran to pass to the C code.
+    On completion the logical array is set based on C's true/false rules.  The
+    temporary is zeroed first so that elements C does not set (e.g. beyond
+    ndims in MPI_Cart_get) are not read uninitialized.
     """
 
     def declare(self):
@@ -533,11 +614,84 @@ class LogicalArrayType(IntType):
         return self.tmp_name
 
     def pre_c_call(self):
-        return f'{self.tmp_name} = merge(1,0,{self.name})'
+        return f'{self.tmp_name} = 0'
+
+    def post(self):
+        return f'{self.name} = {self.tmp_name} /= 0'
    
     def c_parameter(self):
         return f'MPI_Fint *{self.name}'
         
+@FortranType.add('LOGICAL_ARRAY_CARTDIM')
+class LogicalArrayCartdimType(FortranType):
+    """Logical array whose length is the dimension of a Cartesian topology.
+
+    remain_dims of MPI_Cart_sub has no length argument: its length is the
+    number of dimensions of the Cartesian topology of the communicator
+    named by count_param.  As LOGICAL_ARRAY does, this type converts the
+    array to integers in Fortran, sizing the temporary from the topology
+    with ompi_f08_cart_sub_ndims() (use-mpi-f08/base/cart_sub_f08.c).  The
+    temporary is INTEGER(c_int), so the C wrapper receives int * and
+    passes it on unchanged.  If the communicator is not valid or has no
+    Cartesian topology, the temporary is empty, and MPI_Cart_sub reports
+    the error: ompi_f08_cart_sub_ndims() invokes no error handler, so the
+    error is reported once, by the procedure the program called.
+    """
+
+    @property
+    def ndims_name(self):
+        return f'{self.name}_ndims'
+
+    def declare(self):
+        return f'LOGICAL, INTENT(IN) :: {self.name}(*)'
+
+    def use_tmp(self):
+        return [('iso_c_binding', 'c_int')]
+
+    def use_cbinding(self):
+        return [('iso_c_binding', 'c_int')]
+
+    def declare_tmp(self):
+        return '\n'.join([
+            f'INTEGER(c_int), ALLOCATABLE :: {self.tmp_name}(:)',
+            f'INTEGER :: {self.ndims_name}',
+        ])
+
+    def declare_cbinding_fortran(self):
+        return f'INTEGER(c_int), INTENT(IN) :: {self.name}(*)'
+
+    def extra_interfaces(self):
+        return {
+            'ompi_f08_cart_sub_ndims': '\n'.join([
+                'subroutine ompi_f08_cart_sub_ndims(comm,  &',
+                '                                   ndims) &',
+                '    BIND(C, name="ompi_f08_cart_sub_ndims")',
+                '    implicit none',
+                '    INTEGER, INTENT(IN) :: comm',
+                '    INTEGER, INTENT(OUT) :: ndims',
+                'end subroutine ompi_f08_cart_sub_ndims',
+            ]),
+        }
+
+    def argument(self):
+        return self.tmp_name
+
+    def pre_c_call(self):
+        if self.count_ref is None:
+            raise util.BindingError(f'{type(self).__name__} {self.name} needs the name of '
+                                    f'a communicator parameter, e.g. {self.name}:comm')
+        comm = self.count_ref.argument()
+        return '\n'.join([
+            f'! Size the copy of {self.name} from the Cartesian topology of {self.count_ref.name}.',
+            '! Without one, pass an empty array and let MPI_Cart_sub report the error.',
+            f'call ompi_f08_cart_sub_ndims({comm}, {self.ndims_name})',
+            f'allocate({self.tmp_name}({self.ndims_name}))',
+            f'{self.tmp_name} = merge(1_c_int, 0_c_int, {self.name}(1:{self.ndims_name}))',
+        ])
+
+    def c_parameter(self):
+        return f'int *{self.name}'
+
 @FortranType.add('COMM')
 class CommType(FortranType):
     def declare(self):
@@ -575,18 +729,53 @@ class CommOutType(CommType):
     def declare_cbinding_fortran(self):
         return f'INTEGER, INTENT(OUT) :: {self.name}'
         
+@FortranType.add('COMM_ASYNC_OUT')
+class CommAsyncOutType(CommOutType):
+    """Communicator OUT argument that is ASYNCHRONOUS in mpi_f08, like the
+    newcomm of MPI_Comm_idup: the communicator is complete only when the
+    request is."""
+    def declare(self):
+        if self.gen_f90 == False:
+            return f'TYPE(MPI_Comm), INTENT(OUT) OMPI_ASYNCHRONOUS :: {self.name}'
+        else:
+            return f'INTEGER, INTENT(OUT) :: {self.name}'
 
 @FortranType.add('COMM_INOUT')
 class CommInOutType(CommType):
+
     def declare(self):
         if self.gen_f90 == False:
             return f'TYPE(MPI_Comm), INTENT(INOUT) :: {self.name}'
         else:
             return f'INTEGER, INTENT(INOUT) :: {self.name}'
+
+    def argument(self):
+        if self.gen_f90 == False:
+            return f'{self.name}%MPI_VAL'
+        else:
+            return f'{self.name}'
     
+    def use(self):
+        if self.gen_f90 == False:
+            return [('mpi_f08_types', 'MPI_Comm')]
+        else:
+            return []
+
+    def c_parameter(self):
+        return f'MPI_Fint *{self.name}'
+
     def declare_cbinding_fortran(self):
         return f'INTEGER, INTENT(INOUT) :: {self.name}'
             
+    def argument(self):
+        return f'{self.name}%MPI_VAL'
+    
+    def use(self):
+        return [('mpi_f08_types', 'MPI_Comm')]
+
+    def c_parameter(self):
+        return f'MPI_Fint *{self.name}'
+
 @FortranType.add('GROUP')
 class GroupType(FortranType):
     def declare(self):
@@ -594,7 +783,7 @@ class GroupType(FortranType):
             return f'TYPE(MPI_Group), INTENT(IN) :: {self.name}'
         else:
             return f'INTEGER, INTENT(IN) :: {self.name}'
-    
+
     def declare_cbinding_fortran(self):
         return f'INTEGER, INTENT(IN) :: {self.name}'
             
@@ -604,15 +793,15 @@ class GroupType(FortranType):
         else:
             return f'{self.name}'
 
+    def c_parameter(self):
+        return f'MPI_Fint *{self.name}'
+    
     def use(self):
         if self.gen_f90 == False:
             return [('mpi_f08_types', 'MPI_Group')]
         else:
             return []
-        
-    def c_parameter(self):
-        return f'MPI_Fint *{self.name}'
-    
+
 @FortranType.add('GROUP_OUT')
 class GroupOutType(GroupType):
     def declare(self):
@@ -657,7 +846,7 @@ class SessionType(FortranType):
             return [('mpi_f08_types', 'MPI_Session')]
         else:
             return []
-            
+
     def c_parameter(self):
         return f'MPI_Fint *{self.name}'
 
@@ -731,6 +920,7 @@ class StatusInOutType(StatusType):
         # TODO: Is this correct? (I've listed it as TYPE(MPI_Status) in the binding)
         return f'MPI_Fint *{self.name}'
 
+
 @FortranType.add('REQUEST')
 class RequestType(FortranType):
     def declare(self):
@@ -768,14 +958,31 @@ class RequestTypeOut(RequestType):
     def declare_cbinding_fortran(self):
         return f'INTEGER, INTENT(OUT) :: {self.name}'
 
+    def argument(self):
+        if self.gen_f90 == False:
+            return f'{self.name}%MPI_VAL'
+        else:
+            return f'{self.name}'
+
+    def use(self):
+        if self.gen_f90 == False:
+            return [('mpi_f08_types', 'MPI_Request')]
+        else:
+            return []
+
+    def c_parameter(self):
+        return f'MPI_Fint *{self.name}'
+
 @FortranType.add('REQUEST_INOUT')
 class RequestTypeInOut(RequestType):
     def declare(self):
-        return f'TYPE(MPI_Request), INTENT(INOUT) :: {self.name}'
+        if self.gen_f90 == False:
+            return f'TYPE(MPI_Request), INTENT(INOUT) :: {self.name}'
+        else:
+            return f'INTEGER, INTENT(INOUT) :: {self.name}'
         
     def declare_cbinding_fortran(self):
         return f'INTEGER, INTENT(INOUT) :: {self.name}'
-
 
 @FortranType.add('REQUEST_ARRAY')
 class RequestArrayType(FortranType):
@@ -806,7 +1013,7 @@ class RequestArrayType(FortranType):
     def c_parameter(self):
         return f'MPI_Fint *{self.name}'
 
-@FortranType.add('REQUEST_ARRAY_INOUT')
+@FortranType.add('REQUEST_ARRAY_INOUT') 
 class RequestArrayTypeInOut(RequestArrayType):
     def declare(self):
         if self.gen_f90 == False:
@@ -871,6 +1078,33 @@ class IntArrayOut(IntArray):
     def c_parameter(self):
         return f'MPI_Fint *{self.name}'
 
+@FortranType.add('ERRCODES_ARRAY')
+class ErrcodesArray(IntArray):
+    """array_of_errcodes of MPI_Comm_spawn and MPI_Comm_spawn_multiple.
+
+    The standard gives it no INTENT, since the actual argument may be the
+    MPI_ERRCODES_IGNORE sentinel; the C wrapper must check for that with
+    OMPI_IS_FORTRAN_ERRCODES_IGNORE() before converting.
+    """
+
+    def declare(self):
+        size = '*' if self.count_param == None else self.count_param
+        return f'INTEGER :: {self.name}({size})'
+
+@FortranType.add('WEIGHTS_ARRAY_OUT')
+class WeightsArrayOut(IntArrayOut):
+    """sourceweights and destweights of MPI_Dist_graph_neighbors.
+
+    The standard gives them no INTENT, since the actual argument may be
+    the MPI_UNWEIGHTED sentinel, possibly for both arguments in one call;
+    the C wrapper must check for that with OMPI_IS_FORTRAN_UNWEIGHTED()
+    before converting or copying out.
+    """
+
+    def declare(self):
+        size = '*' if self.count_param == None else self.count_param
+        return f'INTEGER :: {self.name}({size})'
+
 @FortranType.add('INT_ARRAY_INOUT')
 class IntArrayInOut(IntArray):
     """Integer out array as used for MPI_*v() variable length functions."""
@@ -898,9 +1132,28 @@ class CountArray(IntArray):
         count_type = 'MPI_Count' if self.bigcount else 'MPI_Fint'
         return f'{count_type} *{self.name}'
 
+@FortranType.add('COUNT_ARRAY_OUT')
+class CountArrayOut(IntArray):
+    """Array of MPI_Count or int set by the procedure."""
+
+    def declare(self):
+        kind = '(KIND=MPI_COUNT_KIND)' if self.bigcount else ''
+        size = '*' if self.count_param == None else self.count_param
+        return f'INTEGER{kind}, INTENT(OUT) :: {self.name}({size})'
+
+    def use(self):
+        if self.bigcount:
+            return [('mpi_f08_types', 'MPI_COUNT_KIND')]
+        return []
+
+    def c_parameter(self):
+        count_type = 'MPI_Count' if self.bigcount else 'MPI_Fint'
+        return f'{count_type} *{self.name}'
+
+
 @FortranType.add('AINT_COUNT_ARRAY')
-class CountArray(IntArray):
-    """Array of MPI_Count or int."""
+class AintCountArray(IntArray):
+    """Array of MPI_Count or MPI_Aint."""
 
     def declare(self):
         kind = '(KIND=MPI_COUNT_KIND)' if self.bigcount else '(KIND=MPI_ADDRESS_KIND)'
@@ -946,6 +1199,12 @@ class Aint(FortranType):
 
     def c_parameter(self):
         return f'MPI_Aint *{self.name}'
+
+    def declare_result(self, name):
+        return f'INTEGER(MPI_ADDRESS_KIND) :: {name}'
+
+    def c_return_type(self):
+        return 'MPI_Aint'
 
 
 @FortranType.add('AINT_OUT')
@@ -1041,6 +1300,15 @@ class AintArrayType(FortranType):
         return f'MPI_Aint *{self.name}'
 
 
+@FortranType.add('AINT_ARRAY_OUT')
+class AintArrayOutType(AintArrayType):
+    """Array of MPI_Aint set by the procedure."""
+
+    def declare(self):
+        size = '*' if self.count_param == None else self.count_param
+        return f'INTEGER(KIND=MPI_ADDRESS_KIND), INTENT(OUT) :: {self.name}({size})'
+
+
 @FortranType.add('DISP')
 class Disp(FortranType):
     """Displacecment type."""
@@ -1126,13 +1394,124 @@ class Op(FortranType):
 @FortranType.add('OP_INOUT')
 class OpInOut(Op):
     """MPI_Op INOUT type."""
-    
     def declare(self):
         if self.gen_f90 == False:
             return f'TYPE(MPI_Op), INTENT(INOUT) :: {self.name}'
         else:
             return f'INTEGER, INTENT(INOUT) :: {self.name}'
-    
+
+@FortranType.add('OP_OUT')
+class OpOut(Op):
+    """MPI_Op OUT type."""
+    def declare(self):
+        if self.gen_f90 == False:
+            return f'TYPE(MPI_Op), INTENT(OUT) :: {self.name}'
+        else:
+            return f'INTEGER, INTENT(OUT) :: {self.name}'
+
+    def declare_cbinding_fortran(self):
+        return f'INTEGER, INTENT(OUT) :: {self.name}'
+
+@FortranType.add('USER_FUNCTION')
+class UserFunctionType(FortranType):
+    """MPI_User_function (MPI_User_function_c for bigcount) of MPI_Op_create.
+
+    The procedure is passed to C with c_funloc(), as for the error handler
+    and attribute callbacks.  The C wrapper receives it typed as the
+    function the PMPI_Op_create{_c} call takes, but it must mark the new op
+    as a Fortran one (OMPI_OP_FLAGS_FORTRAN_FUNC), after which Open MPI
+    calls it as an ompi_op_fortran_handler{_bc}_fn_t: (void *invec,
+    void *inoutvec, MPI_Fint *len or size_t *len, MPI_Fint *datatype).
+    That matches the mpi_f08 interfaces, where invec and inoutvec are
+    TYPE(C_PTR), VALUE, and len and the TYPE(MPI_Datatype) datatype are
+    passed by reference.
+    """
+
+    @property
+    def interface_name(self):
+        return 'MPI_User_function_c' if self.bigcount else 'MPI_User_function'
+
+    def declare(self):
+        if self.gen_f90 == False:
+            return f'PROCEDURE({self.interface_name}) :: {self.name}'
+        else:
+            return f'EXTERNAL {self.name}'
+
+    def declare_cbinding_fortran(self):
+        return f'type(c_funptr), value :: {self.name}'
+
+    def argument(self):
+        return f'{self.tmp_name}'
+
+    def declare_tmp(self):
+        return f'type(c_funptr) :: {self.tmp_name}'
+
+    def use(self):
+        if self.gen_f90 == False:
+            return [('mpi_f08_interfaces_callbacks', self.interface_name), ('iso_c_binding', 'c_funloc'), ('iso_c_binding', 'c_funptr')]
+        else:
+            return []
+
+    def c_parameter(self):
+        type_ = 'MPI_User_function_c' if self.bigcount else 'MPI_User_function'
+        return f'{type_} *{self.name}'
+
+    def pre_c_call(self):
+        return f'{self.tmp_name} = c_funloc({self.name})'
+
+@FortranType.add('GREQUEST_QUERY_FN')
+class GrequestQueryFnType(FortranType):
+    """MPI_Grequest_query_function of MPI_Grequest_start.
+
+    The procedure is passed to C with c_funloc(), as for the other
+    callbacks.  The C wrapper receives it typed as the function
+    PMPI_Grequest_start takes, but it must mark the request as having
+    Fortran callbacks (greq_funcs_are_c = false), after which Open MPI
+    calls them with Fortran arguments: extra_state, the status, and
+    complete by reference, and an MPI_Fint *ierror.
+    """
+
+    interface_name = 'MPI_Grequest_query_function'
+
+    def declare(self):
+        if self.gen_f90 == False:
+            return f'PROCEDURE({self.interface_name}) :: {self.name}'
+        else:
+            return f'EXTERNAL {self.name}'
+
+    def declare_cbinding_fortran(self):
+        return f'type(c_funptr), value :: {self.name}'
+
+    def argument(self):
+        return f'{self.tmp_name}'
+
+    def declare_tmp(self):
+        return f'type(c_funptr) :: {self.tmp_name}'
+
+    def use(self):
+        if self.gen_f90 == False:
+            return [('mpi_f08_interfaces_callbacks', self.interface_name), ('iso_c_binding', 'c_funloc'), ('iso_c_binding', 'c_funptr')]
+        else:
+            return []
+
+    def c_parameter(self):
+        return f'{self.interface_name} *{self.name}'
+
+    def pre_c_call(self):
+        return f'{self.tmp_name} = c_funloc({self.name})'
+
+@FortranType.add('GREQUEST_FREE_FN')
+class GrequestFreeFnType(GrequestQueryFnType):
+    """MPI_Grequest_free_function of MPI_Grequest_start."""
+
+    interface_name = 'MPI_Grequest_free_function'
+
+@FortranType.add('GREQUEST_CANCEL_FN')
+class GrequestCancelFnType(GrequestQueryFnType):
+    """MPI_Grequest_cancel_function of MPI_Grequest_start."""
+
+    interface_name = 'MPI_Grequest_cancel_function'
+
 @FortranType.add('WIN')
 class Win(FortranType):
     """MPI_Win type."""
@@ -1203,8 +1582,30 @@ class File(FortranType):
         else:
             return []
 
+    def argument(self):
+        if self.gen_f90 == False:
+            return f'{self.name}%MPI_VAL'
+        else:
+            return f'{self.name}'
+
+    def declare_cbinding_fortran(self):
+        return f'INTEGER, INTENT(IN) :: {self.name}'
+
     def c_parameter(self):
         return f'MPI_Fint *{self.name}'
+
+@FortranType.add('FILE_INOUT')
+class FileInOut(File):
+    """MPI_File INOUT type."""
+        
+    def declare(self):
+        if self.gen_f90 == False:
+           return f'TYPE(MPI_File), INTENT(INOUT) :: {self.name}'
+        else:
+           return f'INTEGER, INTENT(INOUT) :: {self.name}'
+        
+    def declare_cbinding_fortran(self):
+        return f'INTEGER, INTENT(INOUT) :: {self.name}'
 
 @FortranType.add('FILE_OUT')
 class FileOut(File):
@@ -1228,6 +1629,30 @@ class Info(FortranType):
             return f'TYPE(MPI_Info), INTENT(IN) :: {self.name}'
         else:
             return f'INTEGER, INTENT(IN) :: {self.name}'
+
+    def use(self):
+        if self.gen_f90 == False:
+            return [('mpi_f08_types', 'MPI_Info')]
+        else:
+            return []
+
+    def c_parameter(self):
+        return f'MPI_Fint *{self.name}'
+
+@FortranType.add('INFO_ARRAY')
+class InfoArray(FortranType):
+    """Array of MPI_Info handles, e.g. array_of_info of MPI_Comm_spawn_multiple.
+
+    Like DATATYPE_ARRAY, the array of derived types is passed as is; C sees
+    the MPI_VAL members as an array of MPI_Fint.
+    """
+
+    def declare(self):
+        size = '*' if self.count_param == None else self.count_param
+        if self.gen_f90 == False:
+            return f'TYPE(MPI_Info), INTENT(IN) :: {self.name}({size})'
+        else:
+            return f'INTEGER, INTENT(IN) :: {self.name}({size})'
 
     def use(self):
         if self.gen_f90 == False:
@@ -1302,7 +1727,10 @@ class CharArray(FortranType):
         return f'CHARACTER(KIND=C_CHAR), INTENT(IN) :: {self.name}(*)'
 
     def argument(self):
-        return f'{self.name}//c_null_char'
+        # Leading and trailing blanks of Fortran string arguments are not
+        # significant (see e.g. MPI_INFO_SET), so strip them before adding
+        # the C terminator, as ompi_fortran_string_f2c() does for mpif-h.
+        return f'trim(adjustl({self.name}))//c_null_char'
 
     def c_parameter(self):
         return f'char *{self.name}'
@@ -1310,33 +1738,110 @@ class CharArray(FortranType):
 @FortranType.add('CHAR_ARRAY_OUT')
 class CharArrayOut(FortranType):
     """Fortran CHAR OUT type."""
-            
+
     def declare(self):
-        size = '*' if self.count_param == None else self.count_param
+        # The mpi_f08 interfaces have the standard's LEN=MPI_MAX_*, the mpi
+        # module's interfaces CHARACTER*(*).
+        if self.count_param == None or self.gen_f90:
+            size = '*'
+        else:
+            size = self.count_param
         return f'CHARACTER(LEN={size}), INTENT(OUT) :: {self.name}'
-    
+
+    def declare_dummy(self):
+        # LEN=*, so that len() passes the length of the caller's string:
+        # ompi_fortran_string_c2f() must blank-pad all of it and write no
+        # further, whatever MPI_MAX_* says.
+        return f'CHARACTER(LEN=*), INTENT(OUT) :: {self.name}'
+
     def use(self):
 #       print("self COUNT count_param" + str(self.count_param))
         if self.count_param == 'MPI_MAX_OBJECT_NAME':
-            return [('iso_c_binding', 'c_char'), ('mpi_f08_types', 'MPI_MAX_OBJECT_NAME')]
+            return [('iso_c_binding', 'c_char'), ('iso_c_binding', 'c_int'), ('mpi_f08_types', 'MPI_MAX_OBJECT_NAME')]
         elif self.count_param == 'MPI_MAX_PORT_NAME':
-            return [('iso_c_binding', 'c_char'), ('mpi_f08_types', 'MPI_MAX_PORT_NAME')]
+            return [('iso_c_binding', 'c_char'), ('iso_c_binding', 'c_int'), ('mpi_f08_types', 'MPI_MAX_PORT_NAME')]
         elif self.count_param == 'MPI_MAX_ERROR_STRING':
-            return [('iso_c_binding', 'c_char'), ('mpi_f08_types', 'MPI_MAX_ERROR_STRING')]
+            return [('iso_c_binding', 'c_char'), ('iso_c_binding', 'c_int'), ('mpi_f08_types', 'MPI_MAX_ERROR_STRING')]
         elif self.count_param == 'MPI_MAX_PROCESSOR_NAME':
-            return [('iso_c_binding', 'c_char'), ('mpi_f08_types', 'MPI_MAX_PROCESSOR_NAME')]
+            return [('iso_c_binding', 'c_char'), ('iso_c_binding', 'c_int'), ('mpi_f08_types', 'MPI_MAX_PROCESSOR_NAME')]
         elif self.count_param == 'MPI_MAX_LIBRARY_VERSION_STRING':
-            return [('iso_c_binding', 'c_char'), ('mpi_f08_types', 'MPI_MAX_LIBRARY_VERSION_STRING')]
+            return [('iso_c_binding', 'c_char'), ('iso_c_binding', 'c_int'), ('mpi_f08_types', 'MPI_MAX_LIBRARY_VERSION_STRING')]
         elif self.count_param == 'MPI_STATUS_SIZE':
-            return [('iso_c_binding', 'c_char'), ('mpi_f08_types', 'MPI_STATUS_SIZE')]
+            return [('iso_c_binding', 'c_char'), ('iso_c_binding', 'c_int'), ('mpi_f08_types', 'MPI_STATUS_SIZE')]
         else:
-            return [('iso_c_binding', 'c_char')]
+            return [('iso_c_binding', 'c_char'), ('iso_c_binding', 'c_int')]
+
+    # The C wrapper also receives the length of the Fortran string as
+    # {name}_len: C writes '\0'-terminated strings whose MPI_MAX_* bound
+    # is one larger than the Fortran value, while Fortran expects the
+    # result blank-padded, so templates fetch into a C buffer and copy it
+    # out with ompi_fortran_string_c2f({c_buffer}, {name}, {name}_len).
+    @property
+    def len_name(self):
+        return f'{self.name}_len'
+
+    def cbinding_params(self):
+        return [self.name, self.len_name]
+
+    def cbinding_arguments(self):
+        return [self.name, f'len({self.name}, KIND=C_INT)']
 
     def declare_cbinding_fortran(self):
-        return f'CHARACTER(KIND=C_CHAR), INTENT(OUT) :: {self.name}(*)'
-        
+        return (f'CHARACTER(KIND=C_CHAR), INTENT(OUT) :: {self.name}(*)\n'
+                f'INTEGER(KIND=C_INT), VALUE, INTENT(IN) :: {self.len_name}')
+
     def c_parameter(self):
-        return f'char *{self.name}'
+        return f'char *{self.name}, int {self.len_name}'
+
+
+@FortranType.add('STRING_ARRAY')
+class StringArray(FortranType):
+    """Array of Fortran strings, e.g. argv of MPI_Comm_spawn.
+
+    The array is passed to C as laid out in Fortran memory, and the length
+    of each string -- the hidden length argument, which a BIND(C) interface
+    does not provide -- as {name}_len.  The C wrapper converts it with the
+    ompi_fortran_argv_*_f2c() functions.  Passing the array itself, rather
+    than a copy, keeps sentinels such as MPI_ARGV_NULL recognizable by
+    address.
+    """
+
+    def declare(self):
+        size = '*' if self.count_param == None else self.count_param
+        return f'CHARACTER(LEN=*), INTENT(IN) :: {self.name}({size})'
+
+    def use(self):
+        return [('iso_c_binding', 'c_char'), ('iso_c_binding', 'c_int')]
+
+    @property
+    def len_name(self):
+        return f'{self.name}_len'
+
+    def cbinding_params(self):
+        return [self.name, self.len_name]
+
+    def cbinding_arguments(self):
+        return [self.name, f'len({self.name}, KIND=C_INT)']
+
+    def declare_cbinding_fortran(self):
+        return (f'CHARACTER(KIND=C_CHAR), INTENT(IN) :: {self.name}(*)\n'
+                f'INTEGER(KIND=C_INT), VALUE, INTENT(IN) :: {self.len_name}')
+
+    def c_parameter(self):
+        return f'char *{self.name}, int {self.len_name}'
+
+
+@FortranType.add('STRING_ARRAY_2D')
+class StringArray2D(StringArray):
+    """Two-dimensional array of Fortran strings, (count_param, *).
+
+    Used for array_of_argv of MPI_Comm_spawn_multiple: column i holds the
+    arguments of command i, so in memory the strings of the different argv
+    vectors are interleaved.
+    """
+
+    def declare(self):
+        return f'CHARACTER(LEN=*), INTENT(IN) :: {self.name}({self.count_param},*)'
 
 
 @FortranType.add('MESSAGE_OUT')
@@ -1357,7 +1862,6 @@ class MessageOut(FortranType):
 
     def c_parameter(self):
         return f'MPI_Fint *{self.name}'
-    
 
 @FortranType.add('MESSAGE_INOUT')
 class MessageInOut(MessageOut):
@@ -1408,48 +1912,16 @@ class ErrhandlerOutType(ErrhandlerType):
         return f'INTEGER, INTENT(OUT) :: {self.name}'
     
 @FortranType.add('ERRHANDLER_INOUT')
-class ErrhandlerOutType(ErrhandlerOutType):
+class ErrhandlerInOutType(ErrhandlerOutType):
     def declare(self):
         if self.gen_f90 == False:
             return f'TYPE(MPI_Errhandler), INTENT(INOUT) :: {self.name}'
         else:
             return f'INTEGER, INTENT(INOUT) :: {self.name}'
-        
+
     def declare_cbinding_fortran(self):
         return f'INTEGER, INTENT(INOUT) :: {self.name}'
    
-@FortranType.add('COMM_ERRHANDLER_FN')
-class CommErrhandlerFnType(FortranType):
-    def declare(self):
-        if self.gen_f90 == False:
-            return f'PROCEDURE(MPI_Comm_copy_errhandler_function) :: {self.name}'
-        else:
-            return f'EXTERNAL {self.name}'
-
-    def declare_cbinding_fortran(self):
-        return f'INTEGER, INTENT(IN) :: {self.name}'
-
-    def argument(self):
-        if self.gen_f90 == False:
-            return f'{self.name}%MPI_VAL'
-        else:
-            return f'{self.name}'
-
-    def use(self):
-        if self.gen_f90 == False:
-           return [('mpi_f08_interfaces_callbacks', 'MPI_Comm_errhandler_function'), ('iso_c_binding', 'c_funloc'), ('iso_c_binding', 'c_funptr')]
-        else:
-           return []
-
-    def declare_tmp(self):
-        return f'type(c_funptr) :: {self.tmp_name}'
-
-    def c_parameter(self):
-        return f'type(c_funptr) :: {self.tmp_name}'
-
-    def pre_c_call(self): 
-        return f'{self.tmp_name} = c_funloc({self.name})'
-
 @FortranType.add('COMM_COPY_ATTR_FN')
 class CommCopyAttrFnType(FortranType):
     def declare(self):
@@ -1459,7 +1931,7 @@ class CommCopyAttrFnType(FortranType):
             return f'EXTERNAL {self.name}'
         
     def declare_cbinding_fortran(self):
-        return f'type(c_funptr) :: {self.name}'
+        return f'type(c_funptr), value :: {self.name}'
     
     def argument(self):
         return f'{self.tmp_name}'
@@ -1492,7 +1964,7 @@ class TypeCopyAttrFnType(CommCopyAttrFnType):
             return [('mpi_f08_interfaces_callbacks', 'MPI_Type_copy_attr_function'), ('iso_c_binding', 'c_funloc'), ('iso_c_binding', 'c_funptr')]
         else:
             return []
-
+        
 @FortranType.add('WIN_COPY_ATTR_FN')
 class WinCopyAttrFnType(CommCopyAttrFnType):
     def declare(self):
@@ -1516,7 +1988,7 @@ class CommDeleteAttrFnType(FortranType):
             return f'EXTERNAL {self.name}'
 
     def declare_cbinding_fortran(self):
-        return f'type(c_funptr) :: {self.name}'
+        return f'type(c_funptr), value :: {self.name}'
 
     def argument(self):
         return f'{self.tmp_name}'
@@ -1574,7 +2046,7 @@ class CommErrhandlerFnType(FortranType):
             return f'EXTERNAL {self.name}'
         
     def declare_cbinding_fortran(self):
-        return f'type(c_funptr) :: {self.name}'
+        return f'type(c_funptr), value :: {self.name}'
 
     def argument(self):
         return f'{self.tmp_name}'
@@ -1618,7 +2090,10 @@ class SessionErrhandlerFnType(CommErrhandlerFnType):
             return f'EXTERNAL {self.name}'
 
     def use(self):
-        return [('mpi_f08_interfaces_callbacks', 'MPI_Session_errhandler_function'), ('iso_c_binding', 'c_funloc'), ('iso_c_binding', 'c_funptr')]
+        if self.gen_f90 == False:
+            return [('mpi_f08_interfaces_callbacks', 'MPI_Session_errhandler_function'), ('iso_c_binding', 'c_funloc'), ('iso_c_binding', 'c_funptr')]
+        else:
+            return []
 
 @FortranType.add('WIN_ERRHANDLER_FN')
 class WinErrhandlerFnType(CommErrhandlerFnType):
@@ -1636,14 +2111,32 @@ class WinErrhandlerFnType(CommErrhandlerFnType):
 
 @FortranType.add('DATAREP_CONVERSION_FN')
 class DataRepConversionFnType(FortranType):
+    """MPI_Datarep_conversion_function{_c} of MPI_Register_datarep{_c}.
+
+    The procedure is passed to C with c_funloc().  The mpi_f08
+    MPI_CONVERSION_FN_NULL{_C} is a procedure of the mpi_f08_callbacks
+    module, which the C side cannot recognize, so it is passed as a null
+    pointer, the C MPI_CONVERSION_FN_NULL{_C}.
+    """
+
+    @property
+    def interface_name(self):
+        suffix = '_c' if self.bigcount else ''
+        return f'MPI_Datarep_conversion_function{suffix}'
+
+    @property
+    def null_fn_name(self):
+        suffix = '_C' if self.bigcount else ''
+        return f'MPI_CONVERSION_FN_NULL{suffix}'
+
     def declare(self):
         if self.gen_f90 == False:
-            return f'PROCEDURE(MPI_Datarep_conversion_function) :: {self.name}'
+            return f'PROCEDURE({self.interface_name}) :: {self.name}'
         else:
             return f'EXTERNAL {self.name}'
 
     def declare_cbinding_fortran(self):
-        return f'type(c_funptr) :: {self.name}'
+        return f'type(c_funptr), value :: {self.name}'
 
     def argument(self):
         return f'{self.tmp_name}'
@@ -1653,15 +2146,30 @@ class DataRepConversionFnType(FortranType):
 
     def use(self):
         if self.gen_f90 == False:
-            return [('mpi_f08_interfaces_callbacks', 'MPI_Datarep_conversion_function'), ('iso_c_binding', 'c_funloc'), ('iso_c_binding', 'c_funptr')]
+            return [('mpi_f08_interfaces_callbacks', self.interface_name),
+                    ('iso_c_binding', 'c_funloc'), ('iso_c_binding', 'c_funptr')]
+        else:
+            return []
+
+    def use_tmp(self):
+        # Only pre_c_call() needs these: in use(), the mpi_f08 interface
+        # would use mpi_f08_callbacks, which the interface modules are not
+        # built after.
+        if self.gen_f90 == False:
+            return [('mpi_f08_callbacks', self.null_fn_name),
+                    ('iso_c_binding', 'c_associated'), ('iso_c_binding', 'c_null_funptr')]
         else:
             return []
 
     def c_parameter(self):
-        return f'ompi_mpi2_fortran_datarep_conversion_fn_t  {self.name}'
+        suffix = '_c' if self.bigcount else ''
+        return f'ompi_f08_datarep_conversion{suffix}_fn_t *{self.name}'
 
     def pre_c_call(self):
-        return f'{self.tmp_name} = c_funloc({self.name})'
+        return (f'{self.tmp_name} = c_funloc({self.name})\n'
+                f'if (c_associated({self.tmp_name}, c_funloc({self.null_fn_name}))) then\n'
+                f'    {self.tmp_name} = c_null_funptr\n'
+                f'end if')
 
 @FortranType.add('DATAREP_EXTENT_FN')
 class DataRepExtentFnType(DataRepConversionFnType):
@@ -1677,5 +2185,23 @@ class DataRepExtentFnType(DataRepConversionFnType):
         else:
             return []
 
+    def use_tmp(self):
+        return []
+
     def c_parameter(self):
-        return f'ompi_mpi2_fortran_datarep_extent_fn_t  {self.name}'
+        return f'ompi_f08_datarep_extent_fn_t *{self.name}'
+
+    def pre_c_call(self):
+        return f'{self.tmp_name} = c_funloc({self.name})'
+
+
+@FortranType.add('RANGE_ARRAY')
+class RangeArray(FortranType):
+    """Range as used for MPI_Group_range_incl/excl functions."""
+
+    def declare(self):
+        size = '*' if self.count_param == None else self.count_param
+        return f'INTEGER, INTENT(IN) :: {self.name}(3,{size})'
+
+    def c_parameter(self):
+        return f'MPI_Fint {self.name}[][3]'
