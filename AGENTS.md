@@ -164,6 +164,13 @@ you need to change a binding's behavior, change the **generator,
 templates, or the back-end implementation** — never the emitted `.c`/`.h`
 files.
 
+Before adding or changing a binding template, read
+[`docs/developers/bindings.rst`](docs/developers/bindings.rst). In
+particular, the C code of a `use mpi_f08` template
+(`ompi/mpi/fortran/use-mpi-f08/*.c.in`) never sees a Fortran `LOGICAL`:
+the generated Fortran converts `LOGICAL` arguments to integers first, so
+do not apply the `mpif.h` `OMPI_LOGICAL_2_INT()`-style macros there.
+
 When you edit the generator itself (any file under
 `ompi/mpi/bindings/`), the generated bindings will automatically be
 regenerated on the next `make`. You do not need to manually delete or
