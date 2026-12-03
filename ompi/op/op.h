@@ -18,7 +18,7 @@
  * Copyright (c) 2018      Amazon.com, Inc. or its affiliates.  All Rights reserved.
  * Copyright (c) 2019      Research Organization for Information Science
  *                         and Technology (RIST).  All rights reserved.
- * Copyright (c) 2018-2025 Triad National Security, LLC. All rights
+ * Copyright (c) 2018-2026 Triad National Security, LLC. All rights
  *                         reserved.
  * Copyright (c) 2021      IBM Corporation.  All rights reserved.
  * Copyright (c) 2026      Jeffrey M. Squyres.  All rights reserved.
@@ -73,6 +73,22 @@ typedef void (ompi_op_fortran_handler_fn_t)(const void *, void *,
                                             MPI_Fint *, MPI_Fint *);
 typedef void (ompi_op_fortran_handler_bc_fn_t)(const void *, void *,
                                                size_t *, MPI_Fint *);
+
+/**
+ * Typedefs for the Fortran routines through which mpi_f08 user-defined
+ * MPI_Ops are called.  The mpi_f08 MPI_User_function{_c} interfaces are
+ * not BIND(C), and their invec and inoutvec are TYPE(C_PTR), VALUE: how
+ * such arguments are passed is up to the Fortran compiler (some pass
+ * the address of a copy), so C cannot call these functions directly.
+ * The mpi_f08 binding supplies a BIND(C) Fortran routine that makes the
+ * call from Fortran, and sets it in the op's o_f08_invoke.
+ */
+typedef void (ompi_op_f08_invoke_fn_t)(ompi_op_fortran_handler_fn_t *,
+                                       const void *, void *,
+                                       MPI_Fint *, MPI_Fint *);
+typedef void (ompi_op_f08_invoke_c_fn_t)(ompi_op_fortran_handler_bc_fn_t *,
+                                         const void *, void *,
+                                         size_t *, MPI_Fint *);
 
 /*
  * MPI-5 ABI: Typedef for MPI-5 ABI datatype converter function to use
@@ -167,6 +183,14 @@ struct ompi_op_t {
         for the C/C++/Fortran user-defined functions. */
     ompi_op_base_op_3buff_fns_t o_3buff_intrinsic;
     ompi_op_type_convert_to_abi_fn_t o_datatype_converter;
+
+    /** For mpi_f08 user-defined ops: the Fortran routine that calls
+        o_func.fort_fn (fn) or o_func.fort_fn_bc (fn_c).  NULL for all
+        other ops. */
+    union {
+        ompi_op_f08_invoke_fn_t *fn;
+        ompi_op_f08_invoke_c_fn_t *fn_c;
+    } o_f08_invoke;
 };
 
 /**
@@ -569,14 +593,25 @@ static inline void ompi_op_reduce(ompi_op_t * op, const void *source,
         return;
     }
 
-    /* User-defined function */
+    /* User-defined function.  An mpi_f08 one is called from Fortran,
+       through o_f08_invoke. */
     if (0 != (op->o_flags & OMPI_OP_FLAGS_FORTRAN_FUNC)) {
         f_dtype = OMPI_INT_2_FINT(dtype->d_f_to_c_index);
         if (0 == (op->o_flags & OMPI_OP_FLAGS_BIGCOUNT)) {
             f_count = OMPI_INT_2_FINT(count);
-            op->o_func.fort_fn(source, target, &f_count, &f_dtype);
+            if (NULL != op->o_f08_invoke.fn) {
+                op->o_f08_invoke.fn(op->o_func.fort_fn, source, target,
+                                    &f_count, &f_dtype);
+            } else {
+                op->o_func.fort_fn(source, target, &f_count, &f_dtype);
+            }
         } else {
-            op->o_func.fort_fn_bc(source, target, &full_count, &f_dtype);
+            if (NULL != op->o_f08_invoke.fn_c) {
+                op->o_f08_invoke.fn_c(op->o_func.fort_fn_bc, source, target,
+                                      &full_count, &f_dtype);
+            } else {
+                op->o_func.fort_fn_bc(source, target, &full_count, &f_dtype);
+            }
         }
         return;
     }

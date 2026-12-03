@@ -17,7 +17,7 @@
  * Copyright (c) 2015      Research Organization for Information Science
  *                         and Technology (RIST). All rights reserved.
  * Copyright (c) 2018      FUJITSU LIMITED.  All rights reserved.
- * Copyright (c) 2018-2025 Triad National Security, LLC. All rights
+ * Copyright (c) 2018-2026 Triad National Security, LLC. All rights
  *                         reserved.
  * Copyright (c) 2026      NVIDIA Corporation.  All rights reserved.
  * Copyright (c) 2026      Jeffrey M. Squyres.  All rights reserved.
@@ -448,6 +448,7 @@ static void ompi_op_construct(ompi_op_t *new_op)
     new_op->o_flags = 0;
     new_op->o_name[0] = '\0';
     new_op->o_datatype_converter = NULL;
+    new_op->o_f08_invoke.fn = NULL;
 
     /* assign entry in fortran <-> c translation array */
 
