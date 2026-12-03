@@ -30,6 +30,7 @@
 #include "ompi/communicator/communicator.h"
 #include "opal/mca/accelerator/accelerator.h"
 #include "opal/mca/accelerator/base/base.h"
+#include "opal/util/sys_limits.h"
 
 BEGIN_C_DECLS
 
@@ -167,9 +168,23 @@ typedef struct mca_coll_accelerator_module_t {
      * and can run from several threads at once, so it does not use them. */
     void *staging[2];
     size_t staging_size[2];
+    /* whether staging[i] is registered (page-locked) with the accelerator */
+    bool staging_registered[2];
 } mca_coll_accelerator_module_t;
 
 OBJ_CLASS_DECLARATION(mca_coll_accelerator_module_t);
+
+/* Unregister and free the buffer kept in a staging slot */
+static inline void mca_coll_accelerator_free_staging(mca_coll_accelerator_module_t *s, int slot)
+{
+    if (s->staging_registered[slot]) {
+        (void) opal_accelerator.host_unregister(MCA_ACCELERATOR_NO_DEVICE_ID, s->staging[slot]);
+        s->staging_registered[slot] = false;
+    }
+    free(s->staging[slot]);
+    s->staging[slot] = NULL;
+    s->staging_size[slot] = 0;
+}
 
 /* Host buffer of at least size bytes for staging slot 0 or 1. Release it with
  * mca_coll_accelerator_release_host_buf() when the collective is done with it. */
@@ -187,9 +202,26 @@ static inline void *mca_coll_accelerator_get_host_buf(mca_coll_base_module_t *mo
     /* a rank may contribute nothing (a zero count in a v-collective): it still gets a valid
      * buffer, as malloc(0) gave it before */
     if (NULL == s->staging[slot] || s->staging_size[slot] < size) {
-        free(s->staging[slot]);
-        s->staging[slot] = malloc(0 < size ? size : 1);
-        s->staging_size[slot] = (NULL == s->staging[slot]) ? 0 : size;
+        /* Whole pages, so that registering the buffer below never touches a page that
+         * belongs to some other allocation; this also covers a zero size. */
+        size_t pagesize = (size_t) opal_getpagesize();
+        size_t len = (size + pagesize - 1) / pagesize * pagesize;
+        void *buf = NULL;
+
+        mca_coll_accelerator_free_staging(s, slot);
+        if (0 == len) {
+            len = pagesize;
+        }
+        if (0 == posix_memalign(&buf, pagesize, len)) {
+            s->staging[slot] = buf;
+            s->staging_size[slot] = len;
+            /* Page-lock the kept buffer with the accelerator, so that the copies between it
+             * and device memory do not go through the driver's own staging. Registration is
+             * only an optimization: a buffer it fails for is still used. */
+            s->staging_registered[slot] =
+                (OPAL_SUCCESS == opal_accelerator.host_register(MCA_ACCELERATOR_NO_DEVICE_ID,
+                                                                buf, len));
+        }
     }
     return s->staging[slot];
 }

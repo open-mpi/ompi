@@ -47,13 +47,14 @@ static void mca_coll_accelerator_module_construct(mca_coll_accelerator_module_t 
     for (int i = 0; i < 2; ++i) {
         module->staging[i] = NULL;
         module->staging_size[i] = 0;
+        module->staging_registered[i] = false;
     }
 }
 
 static void mca_coll_accelerator_module_destruct(mca_coll_accelerator_module_t *module)
 {
     for (int i = 0; i < 2; ++i) {
-        free(module->staging[i]);
+        mca_coll_accelerator_free_staging(module, i);
     }
 }
 
