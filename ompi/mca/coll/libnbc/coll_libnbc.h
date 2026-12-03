@@ -77,6 +77,7 @@ extern int libnbc_ibcast_algorithm;
 extern int libnbc_ibcast_knomial_radix;
 extern int libnbc_iexscan_algorithm;
 extern int libnbc_ireduce_algorithm;
+extern size_t libnbc_ireduce_chain_segsize;
 extern int libnbc_iscan_algorithm;
 
 struct ompi_coll_libnbc_component_t {
