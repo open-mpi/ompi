@@ -72,8 +72,9 @@ int ompi_f08_datarep_read_intercept(void *userbuf, MPI_Datatype type,
     MPI_Fint ierr, f_type = PMPI_Type_c2f(type);
     MPI_Fint f_count = OMPI_INT_2_FINT(count);
 
-    intercept->read_fn(userbuf, &f_type, &f_count, filebuf, &position,
-                       &intercept->extra_state, &ierr);
+    ompi_f08_datarep_invoke(intercept->read_fn, userbuf, &f_type, &f_count,
+                            filebuf, &position, &intercept->extra_state,
+                            &ierr);
     return OMPI_FINT_2_INT(ierr);
 }
 
@@ -89,8 +90,9 @@ int ompi_f08_datarep_write_intercept(void *userbuf, MPI_Datatype type,
     MPI_Fint ierr, f_type = PMPI_Type_c2f(type);
     MPI_Fint f_count = OMPI_INT_2_FINT(count);
 
-    intercept->write_fn(userbuf, &f_type, &f_count, filebuf, &position,
-                        &intercept->extra_state, &ierr);
+    ompi_f08_datarep_invoke(intercept->write_fn, userbuf, &f_type, &f_count,
+                            filebuf, &position, &intercept->extra_state,
+                            &ierr);
     return OMPI_FINT_2_INT(ierr);
 }
 
@@ -105,8 +107,9 @@ int ompi_f08_datarep_read_intercept_c(void *userbuf, MPI_Datatype type,
         (ompi_f08_datarep_intercept_t *) extra_state;
     MPI_Fint ierr, f_type = PMPI_Type_c2f(type);
 
-    intercept->read_fn_c(userbuf, &f_type, &count, filebuf, &position,
-                         &intercept->extra_state, &ierr);
+    ompi_f08_datarep_invoke_c(intercept->read_fn_c, userbuf, &f_type, &count,
+                              filebuf, &position, &intercept->extra_state,
+                              &ierr);
     return OMPI_FINT_2_INT(ierr);
 }
 
@@ -121,8 +124,9 @@ int ompi_f08_datarep_write_intercept_c(void *userbuf, MPI_Datatype type,
         (ompi_f08_datarep_intercept_t *) extra_state;
     MPI_Fint ierr, f_type = PMPI_Type_c2f(type);
 
-    intercept->write_fn_c(userbuf, &f_type, &count, filebuf, &position,
-                          &intercept->extra_state, &ierr);
+    ompi_f08_datarep_invoke_c(intercept->write_fn_c, userbuf, &f_type, &count,
+                              filebuf, &position, &intercept->extra_state,
+                              &ierr);
     return OMPI_FINT_2_INT(ierr);
 }
 
