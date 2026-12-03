@@ -113,10 +113,10 @@ AC_CHECK_PROG([PERL],[perl],[perl],[no])
 AS_IF([test "X$PERL" = "Xno"],
       [AC_MSG_ERROR([Open MPI requires Perl 5 to build. Aborting.])])
 
-# Check to see that we have a "good" version of Python (i.e., >= the
-# version specified in the top-level VERSION file)
-AM_PATH_PYTHON([$python_min_version], [],
-               [AC_MSG_ERROR([Open MPI requires Python >= v$python_min_version to build. Aborting.])])
+# Look for a Python >= the version specified in the top-level VERSION file.
+# Whether a missing or too-old Python is fatal is decided in
+# config/ompi_configure_options.m4, which allows pregenerated sources.
+AM_PATH_PYTHON([$python_min_version], [], [:])
 
 # SILENT_RULES is new in AM 1.11, but we require 1.11 or higher via
 # autogen.  Limited testing shows that calling SILENT_RULES directly
