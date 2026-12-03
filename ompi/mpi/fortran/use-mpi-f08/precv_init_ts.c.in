@@ -24,7 +24,7 @@
  * SPDX-License-Identifier: BSD-3-Clause-Open-MPI
  */
 
-PROTOTYPE void precv_init(BUFFER_OUT x, INT partitions, PARTITIONED_COUNT count, DATATYPE datatype, 
+PROTOTYPE VOID precv_init(BUFFER_OUT x, INT partitions, COUNT_ONLY count, DATATYPE datatype,
 		          RANK dest, TAG tag, COMM comm, INFO info, REQUEST_OUT request)
 {
    int c_ierr;
@@ -47,7 +47,7 @@ PROTOTYPE void precv_init(BUFFER_OUT x, INT partitions, PARTITIONED_COUNT count,
                       c_comm, c_info, &c_req);
    if (NULL != ierr) *ierr = OMPI_INT_2_FINT(c_ierr);
     if (c_datatype != c_type) {
-        ompi_datatype_destroy(&c_datatype);
+        PMPI_Type_free(&c_datatype);
     }
 
    if (MPI_SUCCESS == c_ierr) {

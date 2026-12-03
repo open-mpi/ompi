@@ -83,15 +83,14 @@ SUBDIRS = \
         $(MCA_ompi_FRAMEWORK_COMPONENT_STATIC_SUBDIRS) \
         . \
         $(OMPI_MPIEXT_MPIFH_DIRS) \
+        mpi/fortran/use-mpi-ignore-tkr/base \
         mpi/fortran/mpif-h \
         mpi/fortran/use-mpi \
         $(OMPI_MPIEXT_USEMPI_DIR) \
-        mpi/fortran/use-mpi-ignore-tkr/base \
         mpi/fortran/use-mpi-ignore-tkr \
         mpi/fortran/mpiext-use-mpi \
         mpi/fortran/use-mpi-f08/base \
         mpi/fortran/use-mpi-f08/mod \
-        mpi/fortran/use-mpi-f08/bindings \
         $(OMPI_MPIEXT_USEMPIF08_DIRS) \
         mpi/fortran/use-mpi-f08 \
         mpi/fortran/mpiext-use-mpi-f08 \
@@ -124,7 +123,6 @@ DIST_SUBDIRS = \
         mpi/fortran/use-mpi-f08 \
         mpi/fortran/use-mpi-f08/base \
         mpi/fortran/use-mpi-f08/mod \
-        mpi/fortran/use-mpi-f08/bindings \
         mpi/fortran/mpiext-use-mpi-f08 \
         test \
         $(OMPI_MPIEXT_ALL_SUBDIRS) \

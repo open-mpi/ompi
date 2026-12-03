@@ -1,0 +1,36 @@
+/*
+ * Copyright (c) 2004-2005 The Trustees of Indiana University and Indiana
+ *                         University Research and Technology
+ *                         Corporation.  All rights reserved.
+ * Copyright (c) 2004-2005 The University of Tennessee and The University
+ *                         of Tennessee Research Foundation.  All rights
+ *                         reserved.
+ * Copyright (c) 2004-2005 High Performance Computing Center Stuttgart,
+ *                         University of Stuttgart.  All rights reserved.
+ * Copyright (c) 2004-2005 The Regents of the University of California.
+ *                         All rights reserved.
+ * Copyright (c) 2011-2012 Cisco Systems, Inc.  All rights reserved.
+ * Copyright (c) 2015      Research Organization for Information Science
+ *                         and Technology (RIST). All rights reserved.
+ * $COPYRIGHT$
+ *
+ * Additional copyrights may follow
+ *
+ * $HEADER$
+ */
+
+/*
+ * LOGICAL arguments reach this C code as integers, converted by the
+ * generated Fortran: flag (LOGICAL) is an MPI_Fint * to 1 or 0.  See
+ * "LOGICAL Arguments in use mpi_f08 Templates" in
+ * docs/developers/bindings.rst.
+ */
+PROTOTYPE VOID file_set_atomicity(FILE fh, LOGICAL flag)
+{
+    int c_ierr;
+    MPI_File c_fh = PMPI_File_f2c(*fh);
+
+    c_ierr = PMPI_File_set_atomicity(c_fh,
+                                    OMPI_FINT_2_INT(*flag));
+    if (NULL != ierr) *ierr = OMPI_INT_2_FINT(c_ierr);
+}

@@ -1,0 +1,44 @@
+/*
+ * Copyright (c) 2011-2013 The University of Tennessee and The University
+ *                         of Tennessee Research Foundation.  All rights
+ *                         reserved.
+ * Copyright (c) 2011-2013 Inria.  All rights reserved.
+ * Copyright (c) 2011-2013 Université Bordeaux 1
+ * Copyright (c) 2015-2019 Research Organization for Information Science
+ *                         and Technology (RIST). All rights reserved.
+ * $COPYRIGHT$
+ *
+ * Additional copyrights may follow
+ *
+ * $HEADER$
+ */
+
+/*
+ * LOGICAL arguments reach this C code as integers, converted by the
+ * generated Fortran: weighted (LOGICAL_OUT) is an MPI_Fint * to set to
+ * nonzero or 0.  See "LOGICAL Arguments in use mpi_f08 Templates" in
+ * docs/developers/bindings.rst.
+ */
+PROTOTYPE VOID dist_graph_neighbors_count(COMM comm, INT_OUT inneighbors,
+                                          INT_OUT outneighbors, LOGICAL_OUT weighted)
+{
+    MPI_Comm c_comm;
+    int c_inneighbors;
+    int c_outneighbors;
+    int c_weighted;
+    int c_ierr;
+
+    c_comm = PMPI_Comm_f2c(*comm);
+
+    c_ierr = @INNER_CALL@(c_comm,
+                          &c_inneighbors,
+                          &c_outneighbors,
+                          &c_weighted);
+    if (NULL != ierr) *ierr = OMPI_INT_2_FINT(c_ierr);
+    if (OMPI_SUCCESS == c_ierr) {
+          *inneighbors = OMPI_INT_2_FINT(c_inneighbors);
+          *outneighbors = OMPI_INT_2_FINT(c_outneighbors);
+          *weighted = OMPI_INT_2_FINT(c_weighted);
+    }
+}
+

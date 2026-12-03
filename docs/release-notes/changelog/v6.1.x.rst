@@ -307,6 +307,21 @@ Open MPI version v6.1.0
   not record which file it came from, so invoking the error handler
   dereferenced a null pointer.
 
+- Fixed a crash in reductions with a user-defined operation created by
+  the ``use mpi_f08`` ``MPI_Op_create`` or ``MPI_Op_create_c`` when the
+  application was compiled with Intel ``ifx``, and wrong data in the
+  conversion functions of a datarep registered by the ``use mpi_f08``
+  ``MPI_Register_datarep`` or ``MPI_Register_datarep_c``.  The ``invec``
+  and ``inoutvec`` arguments of ``MPI_User_function``, and the
+  ``userbuf`` and ``filebuf`` arguments of
+  ``MPI_Datarep_conversion_function``, are ``TYPE(C_PTR), VALUE``, and
+  as these interfaces are not ``BIND(C)`` the Fortran standard leaves it
+  to the compiler how such arguments are passed: gfortran passes the
+  value, ``ifx`` by default the address of a copy.  Open MPI called these
+  functions from C, passing the value.  It now calls them from Fortran,
+  so they receive the arguments the way their compiler expects.  See
+  https://github.com/mpi-forum/mpi-issues/issues/1126.
+
 - Fixed the ``INTENT`` for the ``info_used`` parameter of ``MPI_Win_get_info``,
   the ``errhandler`` parameter of ``MPI_Session_set_errhandler`` and the
   ``flag`` parameter of ``MPI_Parrived`` in the ``use mpi`` Fortran

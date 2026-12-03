@@ -41,6 +41,14 @@
  * required by the MPI ABI specification.
  */
 
+/*
+ * LOGICAL arguments reach this C code as integers, converted by the
+ * generated Fortran: is_set (LOGICAL_OUT) is an MPI_Fint * to set to
+ * nonzero or 0.  logical_true and logical_false (LOGICAL_PTR_OUT) are not
+ * converted: c_logical_true and c_logical_false are void *s to the native
+ * Fortran LOGICALs.  See "LOGICAL Arguments in use mpi_f08 Templates" in
+ * docs/developers/bindings.rst.
+ */
 PROTOTYPE VOID abi_get_fortran_booleans(INT logical_size, LOGICAL_PTR_OUT logical_true,
                                         LOGICAL_PTR_OUT logical_false,
                                         LOGICAL_OUT is_set)
