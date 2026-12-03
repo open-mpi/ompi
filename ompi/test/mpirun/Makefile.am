@@ -32,7 +32,8 @@
 # Ground rules for anything added here:
 #
 # 1. Use no more than 2 ranks, unless the test cannot distinguish its
-#    cases with a pair (wireup_stress uses 4, oversubscribed).  These
+#    cases with a pair (wireup_stress uses 4 and comm_idup_overlap up
+#    to 6, oversubscribed).  These
 #    run on CI machines with very few cores, alongside whatever else the
 #    job is doing; a test that needs a big job does not belong here.
 #
@@ -81,6 +82,13 @@ oversub_runner = $(MPIRUN) --timeout $(MPIRUN_TIMEOUT) --oversubscribe \
 TRIO_NP = 3
 trio_runner = $(MPIRUN) --timeout $(MPIRUN_TIMEOUT) --oversubscribe \
         -n $(TRIO_NP) --map-by ppr:$(TRIO_NP):node
+
+# Six processes, oversubscribed, for the intercommunicator cases of
+# comm_idup_overlap: with two groups of three, the root of each group's
+# reduction tree has two children, which four ranks never give it.
+SIX_NP = 6
+six_runner = $(MPIRUN) --timeout $(MPIRUN_TIMEOUT) --oversubscribe \
+        -n $(SIX_NP) --map-by ppr:$(SIX_NP):node
 
 # Same four processes as oversub_runner, but two of them arrive by
 # MPI_Comm_spawn, so the slots have to be free for the child job.
@@ -259,6 +267,8 @@ check-mpirun:
 	    run $(mpirun_runner) ./comm_idup_overlap; \
 	    echo "=== comm idup overlap, four ranks ==="; \
 	    run $(oversub_runner) ./comm_idup_overlap; \
+	    echo "=== comm idup overlap, six ranks ==="; \
+	    run $(six_runner) ./comm_idup_overlap; \
 	    $(MPICC) -g "$(srcdir)/thread_sendrecv.c" -o thread_sendrecv -lpthread; \
 	    echo "=== threads sharing a communicator, shared memory only ==="; \
 	    run $(mpirun_runner) --mca btl self,sm ./thread_sendrecv; \
