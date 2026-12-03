@@ -51,7 +51,7 @@ mca_coll_accelerator_bcast(void *orig_buf, size_t count,
         return rc;
     }
     if ((rc > 0) && (bufsize <= (size_t)mca_coll_accelerator_bcast_thresh)) {
-        buf1 = (char*)malloc(bufsize);
+        buf1 = (char*)mca_coll_accelerator_get_host_buf(module, 0, bufsize);
         if (NULL == buf1) {
             return OMPI_ERR_OUT_OF_RESOURCE;
         }
@@ -72,7 +72,7 @@ mca_coll_accelerator_bcast(void *orig_buf, size_t count,
 
  exit:
     if (NULL != buf1) {
-        free(buf1);
+        mca_coll_accelerator_release_host_buf(module, 0, buf1);
     }
 
     return rc;
