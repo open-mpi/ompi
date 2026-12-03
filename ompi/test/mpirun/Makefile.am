@@ -43,6 +43,7 @@
 EXTRA_DIST = \
         async_modex_wireup.c \
         any_source_oneway.c \
+        coll_base_scratch.c \
         comm_idup_overlap.c \
         late_first_contact.c \
         session_first_touch.c \
@@ -81,6 +82,18 @@ oversub_runner = $(MPIRUN) --timeout $(MPIRUN_TIMEOUT) --oversubscribe \
 TRIO_NP = 3
 trio_runner = $(MPIRUN) --timeout $(MPIRUN_TIMEOUT) --oversubscribe \
         -n $(TRIO_NP) --map-by ppr:$(TRIO_NP):node
+
+# Seven processes, oversubscribed.  The binomial gather cuts a subtree at
+# the end of the communicator only on sizes that are not powers of two,
+# so coll_base_scratch runs on sub-communicators of 3, 5, 6 and 7.
+SEVEN_NP = 7
+seven_runner = $(MPIRUN) --timeout $(MPIRUN_TIMEOUT) --oversubscribe \
+        -n $(SEVEN_NP) --map-by ppr:$(SEVEN_NP):node
+
+# coll_base_scratch is run once per coll/base algorithm that uses the
+# communicator's scratch buffers, forced through coll/tuned.
+TUNED_FORCE = --mca coll_tuned_use_dynamic_rules 1 \
+        --mca coll_tuned_gather_algorithm 2
 
 # Same four processes as oversub_runner, but two of them arrive by
 # MPI_Comm_spawn, so the slots have to be free for the child job.
@@ -301,11 +314,28 @@ check-mpirun:
 	    $(MPICC) -g "$(srcdir)/spawn_first_touch.c" -o spawn_first_touch; \
 	    echo "=== spawn first touch, direct modex ==="; \
 	    run env $(DIRECT_MODEX) $(spawn_runner) ./spawn_first_touch; \
+	    $(MPICC) -g "$(srcdir)/coll_base_scratch.c" -o coll_base_scratch; \
+	    for algs in 2:1 4:2 2:3 4:4; do \
+	        rs=`echo $$algs | cut -d: -f1`; rsb=`echo $$algs | cut -d: -f2`; \
+	        echo "=== coll/base scratch, reduce_scatter $$rs, reduce_scatter_block $$rsb ==="; \
+	        run $(seven_runner) $(TUNED_FORCE) \
+	            --mca coll_tuned_reduce_scatter_algorithm $$rs \
+	            --mca coll_tuned_reduce_scatter_block_algorithm $$rsb \
+	            ./coll_base_scratch; \
+	    done; \
+	    for max in 65536 0; do \
+	        echo "=== coll/base scratch, coll_base_scratch_max $$max ==="; \
+	        run $(seven_runner) $(TUNED_FORCE) \
+	            --mca coll_tuned_reduce_scatter_algorithm 2 \
+	            --mca coll_tuned_reduce_scatter_block_algorithm 3 \
+	            --mca coll_base_scratch_max $$max ./coll_base_scratch; \
+	    done; \
 	fi
 
 clean-local:
 	rm -rf async_modex_wireup async_modex_wireup.dSYM \
 	    any_source_oneway any_source_oneway.dSYM \
+	    coll_base_scratch coll_base_scratch.dSYM \
 	    comm_idup_overlap comm_idup_overlap.dSYM \
 	    late_first_contact late_first_contact.dSYM \
 	    session_first_touch session_first_touch.dSYM \

@@ -261,6 +261,26 @@ int ompi_coll_base_file_peek_next_char_is(FILE *fptr, int *fileline, int expecte
 int ompi_coll_base_file_peek_next_char_isdigit(FILE *fptr);
 
 /* Miscellaneous function */
+/**
+ * Scratch memory for a blocking collective, kept with the communicator.
+ *
+ * A temporary buffer malloc'ed and freed on every call is handed back to the system once it is
+ * large enough (an mmap, or a heap trim), and the next call then faults it in again and has its
+ * memory registered again by the network. Two slots are kept per communicator, each up to
+ * ompi_coll_base_scratch_max bytes (the coll_base_scratch_max parameter; 0 keeps none);
+ * anything else (a larger size, a slot already in use, a module without base data) is a plain
+ * malloc. Release with ompi_coll_base_scratch_put().
+ *
+ * The slots and their busy flags are not locked. That is safe because they are only used by
+ * blocking collectives, and MPI requires an application that calls collectives on one
+ * communicator from several threads to order those calls itself, so two of them never run at
+ * the same time. A local operation, or anything else that can run concurrently on one
+ * communicator, must not use them.
+ */
+OMPI_DECLSPEC extern size_t ompi_coll_base_scratch_max;
+void *ompi_coll_base_scratch_get(mca_coll_base_module_t *module, int slot, size_t size);
+void ompi_coll_base_scratch_put(mca_coll_base_module_t *module, int slot, void *buf);
+
 const char* mca_coll_base_colltype_to_str(int collid);
 int mca_coll_base_name_to_colltype(const char* name);
 

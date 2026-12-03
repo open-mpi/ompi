@@ -36,6 +36,7 @@
 #include "ompi/mca/coll/coll.h"
 #include "ompi/mca/coll/base/base.h"
 #include "ompi/mca/coll/base/coll_base_functions.h"
+#include "ompi/mca/coll/base/coll_base_util.h"
 
 /*
  * The following file was created by configure.  It contains extern
@@ -109,6 +110,10 @@ coll_base_comm_destruct(mca_coll_base_comm_t *data)
     if (data->cached_in_order_bintree) { /* destroy in order bintree if defined */
         ompi_coll_base_topo_destroy_tree (&data->cached_in_order_bintree);
     }
+    for (int i = 0; i < 2; ++i) {
+        free(data->scratch[i]);
+        data->scratch[i] = NULL;
+    }
 }
 
 OBJ_CLASS_INSTANCE(mca_coll_base_comm_t, opal_object_t,
@@ -134,6 +139,15 @@ ompi_request_t** ompi_coll_base_comm_get_reqs(mca_coll_base_comm_t* data, int nr
 static int mca_coll_base_register(mca_base_register_flag_t flags)
 {
     (void) mca_base_alias_register("ompi", "coll", "accelerator", "cuda", MCA_BASE_ALIAS_FLAG_DEPRECATED);
+
+    ompi_coll_base_scratch_max = 32 * 1024 * 1024;
+    (void) mca_base_framework_var_register(&ompi_coll_base_framework, "scratch_max",
+                                           "Largest temporary buffer, in bytes, that a communicator "
+                                           "keeps between blocking collectives of the base "
+                                           "algorithms; larger ones are allocated for the call only "
+                                           "(0: keep none)",
+                                           MCA_BASE_VAR_TYPE_SIZE_T, NULL, 0, 0, OPAL_INFO_LVL_9,
+                                           MCA_BASE_VAR_SCOPE_READONLY, &ompi_coll_base_scratch_max);
     return OMPI_SUCCESS;
 }
 
