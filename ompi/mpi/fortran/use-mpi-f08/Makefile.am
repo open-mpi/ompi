@@ -124,9 +124,12 @@ CLEANFILES += sizeof_f08.h sizeof_f08.f90 psizeof_f08.f90
 mpi_api_files = \
         api_f08_generated.F90
 
+# mpi-f08-callback-invoke.F90 is not in the profiling library: it has
+# no MPI_ or PMPI_ names, and it must be in libmpi_usempif08 only once.
 lib@OMPI_LIBMPI_NAME@_usempif08_la_SOURCES = \
         $(mpi_api_files) \
-        mpi-f08.F90
+        mpi-f08.F90 \
+        mpi-f08-callback-invoke.F90
 
 SIZEOF_H = sizeof_f08.h
 nodist_lib@OMPI_LIBMPI_NAME@_usempif08_la_SOURCES = \
@@ -172,7 +175,14 @@ mpi_api_lo_files = \
         $(mpi_api_files:%.F90=lib@OMPI_LIBMPI_NAME@_usempif08_la-%.lo) \
         $(mpi_api_files:%.F90=lib@OMPI_LIBMPI_NAME@_usempif08_profile_la-%.lo)
 
+#
+# Name this .lo through a variable: a literal target would override
+# Automake's compile rule for it.
+#
+callback_invoke_lo_file = lib@OMPI_LIBMPI_NAME@_usempif08_la-mpi-f08-callback-invoke.lo
+
 $(mpi_api_lo_files): $(module_sentinel_files)
+$(callback_invoke_lo_file): $(module_sentinel_files)
 
 $(mpi_f08_lo_file): $(module_sentinel_files) $(SIZEOF_H)
 mpi-f08.F90: $(SIZEOF_H)

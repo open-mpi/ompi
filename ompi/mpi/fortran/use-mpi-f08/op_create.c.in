@@ -33,8 +33,9 @@ PROTOTYPE VOID op_create(USER_FUNCTION user_fn, LOGICAL commute, OP_OUT op)
     int c_ierr;
     MPI_Op c_op;
 
-    /* user_fn is a Fortran procedure: the flag set below tells Open MPI
-       to call it with Fortran arguments. */
+    /* user_fn is a Fortran procedure: the flag and the invoke routine
+       set below tell Open MPI to call it, with Fortran arguments, from
+       Fortran (see ompi_op_f08_invoke_fn_t in ompi/op/op.h). */
     c_ierr = @INNER_CALL@(user_fn,
                           OMPI_FINT_2_INT(*commute),
                           &c_op);
@@ -42,6 +43,7 @@ PROTOTYPE VOID op_create(USER_FUNCTION user_fn, LOGICAL commute, OP_OUT op)
 
     if (MPI_SUCCESS == c_ierr) {
         c_op->o_flags |= OMPI_OP_FLAGS_FORTRAN_FUNC;
+        c_op->o_f08_invoke.fn@BIGCOUNT_SUFFIX@ = ompi_f08_op_invoke@BIGCOUNT_SUFFIX@;
         *op = PMPI_Op_c2f(c_op);
     }
 }

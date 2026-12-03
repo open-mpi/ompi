@@ -1465,12 +1465,13 @@ class UserFunctionType(FortranType):
     The procedure is passed to C with c_funloc(), as for the error handler
     and attribute callbacks.  The C wrapper receives it typed as the
     function the PMPI_Op_create{_c} call takes, but it must mark the new op
-    as a Fortran one (OMPI_OP_FLAGS_FORTRAN_FUNC), after which Open MPI
-    calls it as an ompi_op_fortran_handler{_bc}_fn_t: (void *invec,
-    void *inoutvec, MPI_Fint *len or size_t *len, MPI_Fint *datatype).
-    That matches the mpi_f08 interfaces, where invec and inoutvec are
-    TYPE(C_PTR), VALUE, and len and the TYPE(MPI_Datatype) datatype are
-    passed by reference.
+    as a Fortran one (OMPI_OP_FLAGS_FORTRAN_FUNC) and set its o_f08_invoke
+    to ompi_f08_op_invoke{_c}.  C cannot call the procedure directly: in
+    the mpi_f08 interfaces invec and inoutvec are TYPE(C_PTR), VALUE, and
+    the interfaces are not BIND(C), so how those arguments are passed is
+    up to the Fortran compiler.  Open MPI calls ompi_f08_op_invoke{_c}
+    (BIND(C), in mpi-f08-callback-invoke.F90), which calls the procedure
+    from Fortran.
     """
 
     @property

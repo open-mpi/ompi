@@ -37,6 +37,7 @@ libusempif08_ccode_la_SOURCES = \
         bigcount.h \
         datarep_f08.h \
         datarep_f08.c \
+        op_f08.h \
         api_f08_generated.c
 
 #

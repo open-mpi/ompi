@@ -32,6 +32,12 @@
  * generated wrapper registers C intercept functions, with an intercept
  * object as their extra_state; when the datarep is used, the intercepts
  * translate the arguments and call the Fortran procedures.
+ *
+ * The conversion functions have TYPE(C_PTR), VALUE arguments, which C
+ * cannot pass to a Fortran procedure that is not BIND(C) (see the
+ * comment on ompi_op_f08_invoke_fn_t in ompi/op/op.h).  So the
+ * intercepts call them through ompi_f08_datarep_invoke{_c}, from
+ * mpi-f08-callback-invoke.F90.
  */
 
 #ifndef OMPI_FORTRAN_USE_MPI_F08_BASE_DATAREP_F08_H
@@ -44,12 +50,12 @@
 
 BEGIN_C_DECLS
 
-/* The mpi_f08 MPI_Datarep_conversion_function, as called from C */
+/* The mpi_f08 MPI_Datarep_conversion_function, as passed to C */
 typedef void (ompi_f08_datarep_conversion_fn_t)
     (void *userbuf, MPI_Fint *datatype, MPI_Fint *count, void *filebuf,
      MPI_Offset *position, MPI_Aint *extra_state, MPI_Fint *ierror);
 
-/* The mpi_f08 MPI_Datarep_conversion_function_c, as called from C */
+/* The mpi_f08 MPI_Datarep_conversion_function_c, as passed to C */
 typedef void (ompi_f08_datarep_conversion_c_fn_t)
     (void *userbuf, MPI_Fint *datatype, MPI_Count *count, void *filebuf,
      MPI_Offset *position, MPI_Aint *extra_state, MPI_Fint *ierror);
@@ -96,6 +102,19 @@ int ompi_f08_datarep_write_intercept_c(void *userbuf, MPI_Datatype type,
                                        MPI_Offset position, void *extra_state);
 int ompi_f08_datarep_extent_intercept(MPI_Datatype type, MPI_Aint *file_extent,
                                       void *extra_state);
+
+/* The Fortran routines through which the intercepts call the conversion
+   functions */
+void ompi_f08_datarep_invoke(ompi_f08_datarep_conversion_fn_t *conversion_fn,
+                             void *userbuf, MPI_Fint *datatype,
+                             MPI_Fint *count, void *filebuf,
+                             MPI_Offset *position, MPI_Aint *extra_state,
+                             MPI_Fint *ierror);
+void ompi_f08_datarep_invoke_c(ompi_f08_datarep_conversion_c_fn_t *conversion_fn,
+                               void *userbuf, MPI_Fint *datatype,
+                               MPI_Count *count, void *filebuf,
+                               MPI_Offset *position, MPI_Aint *extra_state,
+                               MPI_Fint *ierror);
 
 END_C_DECLS
 

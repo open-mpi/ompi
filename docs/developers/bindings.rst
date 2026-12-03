@@ -344,6 +344,32 @@ Each template with a ``LOGICAL`` argument starts with a comment saying
 how its C code receives it, and the generator unit tests check that the
 comment is there.
 
+.. _bindings-f08-value-callbacks:
+
+Callbacks with VALUE Arguments in use mpi_f08
+"""""""""""""""""""""""""""""""""""""""""""""
+
+Some ``use mpi_f08`` callback interfaces have ``TYPE(C_PTR), VALUE``
+dummy arguments: ``MPI_User_function{_c}`` (``MPI_Op_create{_c}``) and
+``MPI_Datarep_conversion_function{_c}`` (``MPI_Register_datarep{_c}``).
+These interfaces are not ``BIND(C)``, and for a procedure that is not
+``BIND(C)`` the Fortran standard does not say how a ``VALUE`` argument
+is passed.  gfortran passes the value, but ifx, by default, passes the
+address of a copy.  So C code must not call such a callback through its
+function pointer.  Instead, it calls a ``BIND(C)`` routine in
+``ompi/mpi/fortran/use-mpi-f08/mpi-f08-callback-invoke.F90``, passing the
+callback's ``C_FUNPTR`` as the first argument; the routine converts it
+with ``C_F_PROCPOINTER`` and calls the callback from Fortran:
+
+* ``op_create.c.in`` sets the new op's ``o_f08_invoke`` to
+  ``ompi_f08_op_invoke{_c}``, through which ``ompi_op_reduce()`` calls
+  the user function.
+* The datarep intercepts in ``base/datarep_f08.c`` call the conversion
+  functions through ``ompi_f08_datarep_invoke{_c}``.
+
+A new callback with a ``VALUE`` argument needs a routine of its own in
+that file.
+
 For use mpi (ignore TKR) Layer
 """""""""""""""""""""""""""""""
 

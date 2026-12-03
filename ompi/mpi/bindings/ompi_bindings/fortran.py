@@ -418,6 +418,7 @@ def print_c_source_header(out):
     out.dump('#include "ompi/mca/coll/base/coll_base_util.h"')
     out.dump('#include "ompi/mpi/fortran/use-mpi-f08/base/bigcount.h"')
     out.dump('#include "ompi/mpi/fortran/use-mpi-f08/base/datarep_f08.h"')
+    out.dump('#include "ompi/mpi/fortran/use-mpi-f08/base/op_f08.h"')
 
 
 def print_binding(prototype, lang, out, bigcount=False, template=None, needs_ts=False, gen_f90=False, param_names=None):
