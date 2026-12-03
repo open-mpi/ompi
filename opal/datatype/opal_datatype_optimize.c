@@ -14,6 +14,7 @@
  * Copyright (c) 2014      Cisco Systems, Inc.  All rights reserved.
  * Copyright (c) 2015-2018 Research Organization for Information Science
  *                         and Technology (RIST).  All rights reserved.
+ * Copyright (c) 2026      NVIDIA Corporation.  All rights reserved.
  * $COPYRIGHT$
  *
  * Additional copyrights may follow
@@ -29,6 +30,36 @@
 #include "opal/datatype/opal_convertor.h"
 #include "opal/datatype/opal_datatype.h"
 #include "opal/datatype/opal_datatype_internal.h"
+
+/**
+ * Emit an element in the optimized description.
+ *
+ * The typed pack/unpack movers step through a repeated element in units of
+ * its basic type (stride = extent / sizeof(type)). If the extent is not a
+ * multiple of that size the stride is truncated, so such an element is
+ * emitted as bytes (UINT1, blocklen scaled to bytes), for which the stride
+ * is always exact. As for the other byte merges, the datatype is marked
+ * OPTIMIZED_RESTRICTED so that heterogeneous conversions keep using the
+ * typed description.
+ *
+ * This is done when the element is emitted, once all the merging that can
+ * change its extent or blocklen is done, and without changing the types seen
+ * by the merging code above.
+ */
+static inline void optimize_emit_elem(opal_datatype_t *pData, dt_elem_desc_t *place,
+                                      uint16_t type, uint16_t flags, size_t blocklen,
+                                      uint32_t count, ptrdiff_t disp, ptrdiff_t extent)
+{
+    size_t size = opal_datatype_basicDatatypes[type]->size;
+
+    if ((1 != count) && (0 != (extent % (ptrdiff_t) size))) {
+        blocklen *= size;
+        type = OPAL_DATATYPE_UINT1;
+        flags |= OPAL_DATATYPE_OPTIMIZED_RESTRICTED;
+        pData->flags |= OPAL_DATATYPE_OPTIMIZED_RESTRICTED;
+    }
+    CREATE_ELEM(place, type, flags, blocklen, count, disp, extent);
+}
 
 static int32_t opal_datatype_optimize_short(opal_datatype_t *pData, size_t count,
                                             dt_type_desc_t *pTypeDesc)
@@ -58,8 +89,8 @@ static int32_t opal_datatype_optimize_short(opal_datatype_t *pData, size_t count
             == pData->desc.desc[pos_desc].elem.common.type) { /* end of the current loop */
             ddt_endloop_desc_t *end_loop = &(pData->desc.desc[pos_desc].end_loop);
             if (0 != last.count) {
-                CREATE_ELEM(pElemDesc, last.common.type, OPAL_DATATYPE_FLAG_BASIC, last.blocklen,
-                            last.count, last.disp, last.extent);
+                optimize_emit_elem(pData, pElemDesc, last.common.type, OPAL_DATATYPE_FLAG_BASIC,
+                                   last.blocklen, last.count, last.disp, last.extent);
                 pElemDesc++;
                 nbElems++;
                 last.count = 0;
@@ -131,8 +162,8 @@ static int32_t opal_datatype_optimize_short(opal_datatype_t *pData, size_t count
              */
 
             if (0 != last.count) { /* Generate the pending element */
-                CREATE_ELEM(pElemDesc, last.common.type, OPAL_DATATYPE_FLAG_BASIC, last.blocklen,
-                            last.count, last.disp, last.extent);
+                optimize_emit_elem(pData, pElemDesc, last.common.type, OPAL_DATATYPE_FLAG_BASIC,
+                                   last.blocklen, last.count, last.disp, last.extent);
                 pElemDesc++;
                 nbElems++;
                 last.count = 0;
@@ -145,9 +176,9 @@ static int32_t opal_datatype_optimize_short(opal_datatype_t *pData, size_t count
                 for (uint32_t i = 0; i < loop->loops; i++) {
                     for (uint32_t j = 0; j < (loop->items - 1); j++) {
                         current = &pData->desc.desc[pos_desc + index + j].elem;
-                        CREATE_ELEM(pElemDesc, current->common.type, current->common.flags,
-                                    current->blocklen, current->count, current->disp + elem_displ,
-                                    current->extent);
+                        optimize_emit_elem(pData, pElemDesc, current->common.type,
+                                           current->common.flags, current->blocklen, current->count,
+                                           current->disp + elem_displ, current->extent);
                         pElemDesc++;
                         nbElems++;
                     }
@@ -237,8 +268,8 @@ static int32_t opal_datatype_optimize_short(opal_datatype_t *pData, size_t count
                             + last.blocklen * opal_datatype_basicDatatypes[last.common.type]->size)
                 == current->disp) {
                 if (last.count != 1) {
-                    CREATE_ELEM(pElemDesc, last.common.type, OPAL_DATATYPE_FLAG_BASIC,
-                                last.blocklen, last.count - 1, last.disp, last.extent);
+                    optimize_emit_elem(pData, pElemDesc, last.common.type, OPAL_DATATYPE_FLAG_BASIC,
+                                       last.blocklen, last.count - 1, last.disp, last.extent);
                     pElemDesc++;
                     nbElems++;
                     last.disp += (last.count - 1) * last.extent;
@@ -258,8 +289,8 @@ static int32_t opal_datatype_optimize_short(opal_datatype_t *pData, size_t count
                 }
                 last.extent += current->extent;
                 if (current->count != 1) {
-                    CREATE_ELEM(pElemDesc, last.common.type, OPAL_DATATYPE_FLAG_BASIC,
-                                last.blocklen, last.count, last.disp, last.extent);
+                    optimize_emit_elem(pData, pElemDesc, last.common.type, OPAL_DATATYPE_FLAG_BASIC,
+                                       last.blocklen, last.count, last.disp, last.extent);
                     pElemDesc++;
                     nbElems++;
                     last = *current;
@@ -268,8 +299,8 @@ static int32_t opal_datatype_optimize_short(opal_datatype_t *pData, size_t count
                 }
                 continue;
             }
-            CREATE_ELEM(pElemDesc, last.common.type, OPAL_DATATYPE_FLAG_BASIC, last.blocklen,
-                        last.count, last.disp, last.extent);
+            optimize_emit_elem(pData, pElemDesc, last.common.type, OPAL_DATATYPE_FLAG_BASIC,
+                               last.blocklen, last.count, last.disp, last.extent);
             pElemDesc++;
             nbElems++;
             last = *current;
@@ -277,8 +308,8 @@ static int32_t opal_datatype_optimize_short(opal_datatype_t *pData, size_t count
     }
 
     if (0 != last.count) {
-        CREATE_ELEM(pElemDesc, last.common.type, OPAL_DATATYPE_FLAG_BASIC, last.blocklen,
-                    last.count, last.disp, last.extent);
+        optimize_emit_elem(pData, pElemDesc, last.common.type, OPAL_DATATYPE_FLAG_BASIC,
+                           last.blocklen, last.count, last.disp, last.extent);
         pElemDesc++;
         nbElems++;
     }

@@ -6,6 +6,7 @@
  * Copyright (c) 2018      Triad National Security, LLC. All rights
  *                         reserved.
  * Copyright (c) 2022      Cisco Systems, Inc.  All rights reserved.
+ * Copyright (c) 2026      NVIDIA Corporation.  All rights reserved.
  * $COPYRIGHT$
  *
  * Additional copyrights may follow
@@ -21,6 +22,7 @@
 
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include <time.h>
 
 #define TYPE_COUNT    3
@@ -64,6 +66,256 @@ static void show_neighborhood(double* ptr, int how_many, bool show_hex)
 }
 
 /**
+ * One contiguous piece of data in one instance of a datatype.
+ */
+typedef struct {
+    ptrdiff_t disp;
+    size_t len;
+} segment_t;
+
+#define SENTINEL 0xA5
+
+/**
+ * Pack and unpack count instances of type, in every fragment size from a single
+ * byte up to the whole message, and compare against a reference built piece by
+ * piece from the segments describing one instance. The unpack also verifies
+ * that none of the bytes between the pieces is touched.
+ */
+static int check_type(const char *name, ompi_datatype_t *type, const segment_t *segs, int nseg,
+                      int count)
+{
+    opal_convertor_t *convertor;
+    unsigned char *src, *dst, *expected, *ref, *packed;
+    size_t span = 0, total = 0, per_instance = 0, chunk, max_data, length, off;
+    ptrdiff_t extent;
+    struct iovec iov;
+    uint32_t iov_count;
+    int i, k, rc = 0, ret;
+
+    opal_datatype_type_extent(&type->super, &extent);
+    for (i = 0; i < nseg; i++) {
+        per_instance += segs[i].len;
+        if ((size_t) (segs[i].disp + segs[i].len) > span) {
+            span = (size_t) (segs[i].disp + segs[i].len);
+        }
+    }
+    span += (size_t) (count - 1) * extent;
+    total = (size_t) count * per_instance;
+
+    src = (unsigned char *) malloc(span);
+    dst = (unsigned char *) malloc(span);
+    expected = (unsigned char *) malloc(span);
+    ref = (unsigned char *) malloc(total);
+    packed = (unsigned char *) malloc(total);
+
+    for (i = 0; i < (int) span; i++) {
+        src[i] = (unsigned char) ((i * 7 + 1) % 251);
+    }
+    /* what a correct pack produces, and a correct unpack leaves in the buffer */
+    memset(expected, SENTINEL, span);
+    for (off = 0, k = 0; k < count; k++) {
+        for (i = 0; i < nseg; i++) {
+            ptrdiff_t pos = (ptrdiff_t) k * extent + segs[i].disp;
+            memcpy(ref + off, src + pos, segs[i].len);
+            memcpy(expected + pos, src + pos, segs[i].len);
+            off += segs[i].len;
+        }
+    }
+
+    for (chunk = 1; (chunk <= total) && (0 == rc); chunk++) {
+        memset(packed, 0, total);
+        convertor = opal_convertor_create(opal_local_arch, 0);
+        opal_convertor_prepare_for_send(convertor, &type->super, count, src);
+        for (length = 0; length < total; length += max_data) {
+            iov.iov_base = packed + length;
+            iov.iov_len = (chunk < (total - length)) ? chunk : (total - length);
+            max_data = iov.iov_len;
+            iov_count = 1;
+            ret = opal_convertor_pack(convertor, &iov, &iov_count, &max_data);
+            if ((ret < 0) || (0 == max_data)) {
+                break;
+            }
+        }
+        OBJ_RELEASE(convertor);
+        if ((length != total) || (0 != memcmp(packed, ref, total))) {
+            fprintf(stderr, "%s: pack of %d instances with chunk %" PRIsize_t " failed\n", name,
+                    count, chunk);
+            rc = 1;
+        }
+
+        memset(dst, SENTINEL, span);
+        convertor = opal_convertor_create(opal_local_arch, 0);
+        opal_convertor_prepare_for_recv(convertor, &type->super, count, dst);
+        for (length = 0; length < total; length += max_data) {
+            iov.iov_base = ref + length;
+            iov.iov_len = (chunk < (total - length)) ? chunk : (total - length);
+            max_data = iov.iov_len;
+            iov_count = 1;
+            ret = opal_convertor_unpack(convertor, &iov, &iov_count, &max_data);
+            if ((ret < 0) || (0 == max_data)) {
+                break;
+            }
+        }
+        OBJ_RELEASE(convertor);
+        if ((length != total) || (0 != memcmp(dst, expected, span))) {
+            for (i = 0; (i < (int) span) && (dst[i] == expected[i]); i++) {
+                /* find the first difference */
+            }
+            fprintf(stderr, "%s: unpack of %d instances with chunk %" PRIsize_t
+                    " failed (first difference at byte %d of %" PRIsize_t ")\n",
+                    name, count, chunk, i, span);
+            rc = 1;
+        }
+    }
+
+    free(src);
+    free(dst);
+    free(expected);
+    free(ref);
+    free(packed);
+    return rc;
+}
+
+/**
+ * Check a type for a single instance and for several of them, as the extent
+ * is what separates the instances.
+ */
+static int check_type_counts(const char *name, ompi_datatype_t *type, const segment_t *segs,
+                             int nseg)
+{
+    int rc;
+
+    rc = check_type(name, type, segs, nseg, 1);
+    rc |= check_type(name, type, segs, nseg, 3);
+    return rc;
+}
+
+/**
+ * An hvector of nelem elements, whose byte stride is not a multiple of the element
+ * size. If resized_extent is not 0 the extent of the vector is changed to it.
+ */
+static int check_hvector(ompi_datatype_t *elem_type, size_t elem_size, ptrdiff_t stride,
+                         int nelem, ptrdiff_t resized_extent)
+{
+    ompi_datatype_t *vector = NULL, *type;
+    segment_t segs[16];
+    char name[128];
+    int i, rc;
+
+    for (i = 0; i < nelem; i++) {
+        segs[i].disp = i * stride;
+        segs[i].len = elem_size;
+    }
+    ompi_datatype_create_hvector(nelem, 1, stride, elem_type, &vector);
+    type = vector;
+    if (0 != resized_extent) {
+        ompi_datatype_create_resized(vector, 0, resized_extent, &type);
+    }
+    ompi_datatype_commit(&type);
+
+    snprintf(name, sizeof(name), "%s hvector stride %td extent %td", elem_type->name, stride,
+             resized_extent);
+    rc = check_type_counts(name, type, segs, nelem);
+
+    if (type != vector) {
+        ompi_datatype_destroy(&type);
+    }
+    ompi_datatype_destroy(&vector);
+    return rc;
+}
+
+/**
+ * A packed struct { int; char; } of extent 5, repeated 7 times: neither of
+ * its fields has a stride that is a multiple of its size.
+ */
+static int check_packed_struct(void)
+{
+    ompi_datatype_t *types[2] = {MPI_INT, MPI_CHAR};
+    ompi_datatype_t *aligned_struct = NULL, *packed_struct = NULL, *array = NULL;
+    const int blens[2] = {1, 1};
+    const ptrdiff_t disps[2] = {0, sizeof(int)};
+    const int nstruct = 7;
+    ptrdiff_t extent = sizeof(int) + 1;
+    segment_t segs[16];
+    int i, rc;
+
+    for (i = 0; i < nstruct; i++) {
+        segs[2 * i].disp = i * extent;
+        segs[2 * i].len = sizeof(int);
+        segs[2 * i + 1].disp = i * extent + sizeof(int);
+        segs[2 * i + 1].len = 1;
+    }
+    /* the extent of the struct is padded for alignment: shrink it back */
+    ompi_datatype_create_struct(2, blens, disps, types, &aligned_struct);
+    ompi_datatype_create_resized(aligned_struct, 0, extent, &packed_struct);
+    ompi_datatype_create_contiguous(nstruct, packed_struct, &array);
+    ompi_datatype_commit(&array);
+
+    rc = check_type_counts("packed struct", array, segs, 2 * nstruct);
+
+    ompi_datatype_destroy(&array);
+    ompi_datatype_destroy(&packed_struct);
+    ompi_datatype_destroy(&aligned_struct);
+    return rc;
+}
+
+/**
+ * A sparse struct mixing basic and pair types, at displacements that are not
+ * aligned for them (the pair types are a basic type followed by an int):
+ *
+ *   field  type                size  disp  bytes  gap before
+ *     0    MPI_LONG_LONG_INT     8     0    0-7        -
+ *     1    MPI_LONG_LONG_INT     8    15   15-22       7
+ *     2    MPI_DOUBLE_INT       12    32   32-43       9
+ *     3    MPI_UNSIGNED_LONG     8    48   48-55       4
+ *     4    MPI_LONG_INT         12    63   63-74       7
+ *     5    MPI_UNSIGNED          4    81   81-84       6
+ *     6    MPI_UNSIGNED          4    87   87-90       2
+ *
+ * It is checked with its natural extent and with an extent shrunk to the end of
+ * the last field, and with a contiguous array of it, where successive structs
+ * start at an unaligned displacement.
+ */
+static int check_sparse_struct(void)
+{
+    ompi_datatype_t *types[7] = {MPI_LONG_LONG_INT, MPI_LONG_LONG_INT, MPI_DOUBLE_INT,
+                                 MPI_UNSIGNED_LONG, MPI_LONG_INT,      MPI_UNSIGNED,
+                                 MPI_UNSIGNED};
+    const int blens[7] = {1, 1, 1, 1, 1, 1, 1};
+    const ptrdiff_t disps[7] = {0, 15, 32, 48, 63, 81, 87};
+    /* the pair types are a basic type, then an int right after it */
+    const segment_t segs[9] = {{0, 8},  {15, 8}, {32, 8}, {40, 4}, {48, 8},
+                               {63, 8}, {71, 4}, {81, 4}, {87, 4}};
+    const ptrdiff_t packed_extent = 91;
+    ompi_datatype_t *natural = NULL, *packed = NULL, *array = NULL;
+    segment_t array_segs[2 * 9];
+    int i, k, rc;
+
+    ompi_datatype_create_struct(7, blens, disps, types, &natural);
+    ompi_datatype_commit(&natural);
+    rc = check_type_counts("sparse struct", natural, segs, 9);
+
+    ompi_datatype_create_resized(natural, 0, packed_extent, &packed);
+    ompi_datatype_commit(&packed);
+    rc |= check_type_counts("sparse struct, extent 91", packed, segs, 9);
+
+    ompi_datatype_create_contiguous(2, packed, &array);
+    ompi_datatype_commit(&array);
+    for (k = 0; k < 2; k++) {
+        for (i = 0; i < 9; i++) {
+            array_segs[k * 9 + i].disp = k * packed_extent + segs[i].disp;
+            array_segs[k * 9 + i].len = segs[i].len;
+        }
+    }
+    rc |= check_type_counts("array of sparse structs, extent 91", array, array_segs, 2 * 9);
+
+    ompi_datatype_destroy(&array);
+    ompi_datatype_destroy(&packed);
+    ompi_datatype_destroy(&natural);
+    return rc;
+}
+
+/**
  * -------G---[---][---]    OPAL_LOOP_S 19 times the next 2 elements extent 18432
  * -cC---P-DB-[---][---]    OPAL_FLOAT8 count 72 disp 0x80 (128) blen 16 extent 256 (size 9216)
  * -------G---[---][---]    OPAL_LOOP_E prev 2 elements first elem displacement 128 size of data 9216
@@ -81,7 +333,7 @@ int main( int argc, char* argv[] )
     ptrdiff_t extent, base_extent;
     double *array, *packed;
     char* bpacked;
-    int i, j;
+    int i, j, rc;
 
     opal_init(NULL, NULL);
     ompi_datatype_init();
@@ -165,8 +417,20 @@ next_iteration:
     free(array);
     free(packed);
 
+    /* odd strides for int and double, and a complex stride that is a multiple of
+     * its alignment but not of its size */
+    rc = check_hvector(MPI_INT, sizeof(int), 5, 7, 0);
+    rc |= check_hvector(MPI_DOUBLE, sizeof(double), 11, 7, 0);
+    rc |= check_hvector(MPI_C_DOUBLE_COMPLEX, 2 * sizeof(double), 24, 7, 0);
+    /* the same, with an extent that is not a multiple of the element size either */
+    rc |= check_hvector(MPI_INT, sizeof(int), 5, 7, 7 * 5);
+    rc |= check_hvector(MPI_DOUBLE, sizeof(double), 11, 7, 7 * 11 + 3);
+    /* misaligned fields of a packed struct */
+    rc |= check_packed_struct();
+    rc |= check_sparse_struct();
+
     /* clean-ups all data allocations */
     opal_finalize();
 
-    return 0;
+    return rc;
 }
