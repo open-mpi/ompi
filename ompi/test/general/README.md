@@ -19,6 +19,7 @@ From a configured build directory:
 make -C ompi all                  # build libmpi (tests link against it)
 make -C ompi/test check           # build + run all OMPI unit tests
 make -C ompi/test/general check   # ...or just the general ones
+make -C ompi/test/general check TESTS=keyval_free_ref  # just the keyval lifetime regression
 ```
 
 Every test is a self-checking program that reports through the harness
@@ -51,7 +52,7 @@ are catalogued below so that follow-up effort can target them directly.
 | class       | 84% | `ompi_seq_tracker` |
 | win         | 79% | window lifecycle; RMA data movement is np>1 |
 | interlib    | 78% | |
-| attribute   | 82% | C + Fortran (mpif-h/use-mpi/use-mpi-f08) incl. C<->Fortran interlanguage |
+| attribute   | 82% | C + Fortran (mpif-h/use-mpi/use-mpi-f08) incl. C<->Fortran interlanguage; keyval reference lifetime |
 | info        | 66% | |
 | datatype    | 64% | constructors high; serialization cross-arch is np>1 |
 | errhandler  | 56% | errcode 80-99%; fatal handlers + invoke need runtime |

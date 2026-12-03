@@ -48,6 +48,7 @@ check_PROGRAMS = \
 	communicator \
 	group \
 	attribute \
+	keyval_free_ref \
 	errhandler \
 	request \
 	win \
@@ -72,6 +73,7 @@ check_PROGRAMS = \
 	proc \
 	group \
 	attribute \
+	keyval_free_ref \
 	errhandler \
 	info_mpi \
 	request \
@@ -146,6 +148,10 @@ group_DEPENDENCIES = $(ompi_test_ldadd)
 attribute_SOURCES = attribute.c
 attribute_LDADD = $(ompi_test_ldadd)
 attribute_DEPENDENCIES = $(ompi_test_ldadd)
+
+keyval_free_ref_SOURCES = keyval_free_ref.c
+keyval_free_ref_LDADD = $(ompi_test_ldadd)
+keyval_free_ref_DEPENDENCIES = $(ompi_test_ldadd)
 
 errhandler_SOURCES = errhandler.c
 errhandler_LDADD = $(ompi_test_ldadd)
