@@ -24,10 +24,13 @@
 #    component DSOs, so opal_init() / MPI_Init() can find them.  A
 #    single Open MPI MCA search path (opal_mca_base_component_path)
 #    serves all of the Open MPI layers, so it lists the ".libs" dirs
-#    under opal/mca, ompi/mca, and oshmem/mca -- not just opal/mca.  The
+#    under opal/mca, ompi/mca, and oshmem/mca -- not just opal/mca.  Only
+#    the components that configure selected as DSOs are listed, using the
+#    MCA_<project>_FRAMEWORK_COMPONENT_DSO_SUBDIRS variables, so ".libs"
+#    dirs left behind by builds of other branches are never searched.  The
 #    corresponding PMIx parameter uses PMIx's own "PMIX_MCA_" prefix and
-#    is named mca_base_component_path (no "opal_").  These are computed
-#    at test-run time (shell backquotes), not at Makefile-parse time,
+#    is named mca_base_component_path (no "opal_").  The search path is
+#    computed at test-run time (shell), not at Makefile-parse time,
 #    because the DSOs do not exist until the "all" prerequisite of "make
 #    check" has completed.
 #
@@ -70,8 +73,16 @@
 # "all-local"; instead, add prerequisites to the mca-common-dso-symlinks
 # target below.
 
+mca_dso_libs_dirs = \
+	$(addprefix $(abs_top_builddir)/opal/,$(addsuffix /.libs,$(MCA_opal_FRAMEWORK_COMPONENT_DSO_SUBDIRS))) \
+	$(addprefix $(abs_top_builddir)/ompi/,$(addsuffix /.libs,$(MCA_ompi_FRAMEWORK_COMPONENT_DSO_SUBDIRS))) \
+	$(addprefix $(abs_top_builddir)/oshmem/,$(addsuffix /.libs,$(MCA_oshmem_FRAMEWORK_COMPONENT_DSO_SUBDIRS)))
+
 AM_TESTS_ENVIRONMENT = \
-	ompi_mca_path="`find $(abs_top_builddir)/opal/mca $(abs_top_builddir)/ompi/mca $(abs_top_builddir)/oshmem/mca -type d -name .libs 2>/dev/null | sort | tr '\n' ':'`"; \
+	ompi_mca_path=""; \
+	for dir in $(mca_dso_libs_dirs); do \
+	  if test -d "$$dir"; then ompi_mca_path="$$ompi_mca_path$$dir:"; fi; \
+	done; \
 	if test -n "$$ompi_mca_path"; then OMPI_MCA_opal_mca_base_component_path="$$ompi_mca_path"; export OMPI_MCA_opal_mca_base_component_path; fi; \
 	if test "@OPAL_USING_INTERNAL_PMIX@" = "1"; then \
 	  pmix_mca_path="`find $(abs_top_builddir)/3rd-party/openpmix/src/mca -type d -name .libs 2>/dev/null | sort | tr '\n' ':'`"; \
