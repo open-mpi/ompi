@@ -16,6 +16,7 @@
 !   derived datatype built for a non-contiguous (strided) buffer
 ! - MPI_Psend_init / MPI_Precv_init reject non-contiguous buffers,
 !   except to/from MPI_PROC_NULL
+! - attribute get/set report invalid handles and keyvals as errors
 !
 ! Run with any number of processes, e.g. mpirun -np 2.
 !
@@ -38,6 +39,9 @@ program fortran_binding_fixes_f08
     character(len=64) :: fname
     logical :: subarrays
     integer :: pbuf(2*n)
+    type(MPI_Comm) :: badcomm
+    integer(kind=MPI_ADDRESS_KIND) :: aval
+    logical :: flag
 
     nfail = 0
     call MPI_Init()
@@ -157,6 +161,19 @@ program fortran_binding_fixes_f08
         end if
     end if
     call report('psend/precv init', nfail)
+
+    ! get/set attr on an invalid communicator handle and keyval
+    badcomm%MPI_VAL = 123456
+    call MPI_Comm_get_attr(badcomm, MPI_TAG_UB, aval, flag, ierr)
+    call MPI_Error_class(ierr, i)
+    if (i /= MPI_ERR_COMM) nfail = nfail + 1
+    call MPI_Comm_set_attr(badcomm, MPI_TAG_UB, aval, ierr)
+    call MPI_Error_class(ierr, i)
+    if (i /= MPI_ERR_COMM) nfail = nfail + 1
+    call MPI_Comm_get_attr(MPI_COMM_WORLD, MPI_KEYVAL_INVALID, aval, flag, ierr)
+    call MPI_Error_class(ierr, i)
+    if (i /= MPI_ERR_KEYVAL) nfail = nfail + 1
+    call report('comm get/set attr invalid args', nfail)
 
     call MPI_Finalize()
     if (nfail /= 0) stop 1
