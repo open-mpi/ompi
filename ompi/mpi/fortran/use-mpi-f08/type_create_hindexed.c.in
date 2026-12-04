@@ -14,6 +14,7 @@
  *                         and Technology (RIST). All rights reserved.
  * Copyright (c) 2024-2025 Triad National Security, LLC. All rights
  *                         reserved.
+ * Copyright (c) 2026      Jeffrey M. Squyres.  All rights reserved.
  * $COPYRIGHT$
  *
  * Additional copyrights may follow
@@ -35,7 +36,7 @@ PROTOTYPE VOID type_create_hindexed(COUNT count,
 
     OMPI_FORTRAN_BIGCOUNT_ARRAY_SET(array_of_blocklengths, tmp_array_of_blocklengths, *count);
 
-    c_ierr = @INNER_CALL@(OMPI_FINT_2_INT(*count),
+    c_ierr = @INNER_CALL@((@COUNT_TYPE@) *count,
                                 tmp_array_of_blocklengths,
                                 array_of_displacements, c_old,
                                 &c_new);

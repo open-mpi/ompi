@@ -7,7 +7,7 @@ PROGS = mpi_no_op mpi_barrier hello hello_nodename abort multi_abort comm_abort 
 		debugger singleton_client_server intercomm_create spawn_tree init-exit77 mpi_info \
 		info_spawn server client ring binding badcoll attach xlib ompio_file_info \
 		no-disconnect nonzero interlib pinterlib add_host ft_intercomm \
-		buffer_attach_detach_f08 \
+		buffer_attach_detach_f08 fortran_binding_fixes_f08 persistent_coll_free_type \
 		osc_ucx_bottom_accumulate session_osc_rma spawn_osc_rma request_errors
 
 all: $(PROGS)
@@ -29,6 +29,9 @@ pinterlib: pinterlib.c
 # Fortran mpi_f08 test (no built-in .f90 rule)
 
 buffer_attach_detach_f08: buffer_attach_detach_f08.f90
+	$(FC) $(FCFLAGS) $^ -o $@
+
+fortran_binding_fixes_f08: fortran_binding_fixes_f08.f90
 	$(FC) $(FCFLAGS) $^ -o $@
 
 CC = mpicc

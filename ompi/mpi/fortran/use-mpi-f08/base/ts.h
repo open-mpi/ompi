@@ -3,6 +3,7 @@
  * Copyright (c) 2014      Argonne National Laboratory.
  * Copyright (c) 2019      Research Organization for Information Science
  *                         and Technology (RIST).  All rights reserved.
+ * Copyright (c) 2026      Jeffrey M. Squyres.  All rights reserved.
  * $COPYRIGHT$
  *
  * Additional copyrights may follow
@@ -22,7 +23,7 @@
 
 #define OMPI_CFI_BUFFER CFI_cdesc_t
 
-extern int ompi_ts_create_datatype(CFI_cdesc_t *cdesc, int oldcount, MPI_Datatype oldtype, MPI_Datatype *newtype);
+extern int ompi_ts_create_datatype(CFI_cdesc_t *cdesc, MPI_Count oldcount, MPI_Datatype oldtype, MPI_Datatype *newtype);
 
 extern size_t ompi_ts_size(CFI_cdesc_t *cdesc);
 
