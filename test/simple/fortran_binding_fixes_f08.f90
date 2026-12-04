@@ -12,6 +12,8 @@
 !
 ! - large-count (_c) wrappers must not narrow an MPI_Count to int
 !   (only observable when Fortran INTEGER is wider than C int)
+! - nonblocking/neighbor collectives and MPI_File_write must use the
+!   derived datatype built for a non-contiguous (strided) buffer
 !
 ! Run with any number of processes, e.g. mpirun -np 2.
 !
@@ -22,6 +24,17 @@ program fortran_binding_fixes_f08
     integer :: rank, nprocs, ierr, i, nfail
     type(MPI_Datatype) :: big
     integer(kind=MPI_COUNT_KIND) :: bigcount, tsize
+    integer :: j
+    integer :: sbuf(2*n)
+    integer, allocatable, asynchronous :: rbuf(:)
+    integer, asynchronous :: vcounts(2), vdispls(2)
+    type(MPI_Request) :: req
+    type(MPI_Comm) :: cart
+    type(MPI_File) :: fh
+    integer :: dims(1)
+    logical :: periods(1)
+    character(len=64) :: fname
+    logical :: subarrays
 
     nfail = 0
     call MPI_Init()
@@ -42,10 +55,101 @@ program fortran_binding_fixes_f08
     end if
     call report('type_contiguous_c large count', nfail)
 
+    allocate(rbuf(n * max(nprocs, 2)))
+    do i = 1, 2*n
+        sbuf(i) = 100*rank + i
+    end do
+
+    ! The strided-buffer cases need the descriptor-based (TS 29113)
+    ! bindings; without them the compiler passes a contiguous temporary
+    ! copy of the section.  Check for that directly rather than relying
+    ! on MPI_SUBARRAYS_SUPPORTED.
+    subarrays = sections_passed_in_place(sbuf)
+    if (subarrays) then
+        ! iallgather with a strided send section (elements 1,3,5,7)
+        rbuf = -1
+        call MPI_Iallgather(sbuf(1:2*n:2), n, MPI_INTEGER, rbuf, n, MPI_INTEGER, &
+                            MPI_COMM_WORLD, req)
+        call MPI_Wait(req, MPI_STATUS_IGNORE)
+        do j = 0, nprocs-1
+            do i = 1, n
+                if (rbuf(j*n+i) /= 100*j + 2*i-1) then
+                    nfail = nfail + 1
+                end if
+            end do
+        end do
+        call report('iallgather strided', nfail)
+
+        ! ineighbor_allgather with a strided send section on a periodic ring
+        dims(1) = nprocs; periods(1) = .true.
+        call MPI_Cart_create(MPI_COMM_WORLD, 1, dims, periods, .false., cart)
+        rbuf = -1
+        call MPI_Ineighbor_allgather(sbuf(2:2*n:2), n, MPI_INTEGER, rbuf, n, MPI_INTEGER, &
+                                     cart, req)
+        call MPI_Wait(req, MPI_STATUS_IGNORE)
+        j = mod(rank - 1 + nprocs, nprocs)
+        do i = 1, n
+            if (rbuf(i) /= 100*j + 2*i) nfail = nfail + 1
+        end do
+        call report('ineighbor_allgather strided', nfail)
+
+        ! ineighbor_allgatherv, same layout; the ring has 2 in-neighbors
+        rbuf = -1
+        vcounts = n
+        vdispls = [0, n]
+        call MPI_Ineighbor_allgatherv(sbuf(2:2*n:2), n, MPI_INTEGER, rbuf, &
+                                      vcounts, vdispls, MPI_INTEGER, cart, req)
+        call MPI_Wait(req, MPI_STATUS_IGNORE)
+        j = mod(rank - 1 + nprocs, nprocs)
+        do i = 1, n
+            if (rbuf(i) /= 100*j + 2*i) nfail = nfail + 1
+        end do
+        j = mod(rank + 1, nprocs)
+        do i = 1, n
+            if (rbuf(n+i) /= 100*j + 2*i) nfail = nfail + 1
+        end do
+        call report('ineighbor_allgatherv strided', nfail)
+        call MPI_Comm_free(cart)
+
+        ! file_write with a strided section, read back contiguously
+        write(fname, '(A,I0)') 'fortran_binding_fixes_f08.tmp.', rank
+        call MPI_File_open(MPI_COMM_SELF, fname, &
+                           MPI_MODE_CREATE + MPI_MODE_RDWR + MPI_MODE_DELETE_ON_CLOSE, &
+                           MPI_INFO_NULL, fh)
+        call MPI_File_write(fh, sbuf(1:2*n:2), n, MPI_INTEGER, MPI_STATUS_IGNORE)
+        call MPI_File_seek(fh, 0_MPI_OFFSET_KIND, MPI_SEEK_SET)
+        rbuf = -1
+        call MPI_File_read(fh, rbuf, n, MPI_INTEGER, MPI_STATUS_IGNORE)
+        call MPI_File_close(fh)
+        do i = 1, n
+            if (rbuf(i) /= 100*rank + 2*i-1) nfail = nfail + 1
+        end do
+        call report('file_write strided', nfail)
+    else
+        call skip('strided-buffer tests (array sections are passed as copies)')
+    end if
+
     call MPI_Finalize()
     if (nfail /= 0) stop 1
 
 contains
+    ! True if a strided section reaches the bindings in place, i.e. the
+    ! address MPI sees is that of its first element, not of a copy.
+    logical function sections_passed_in_place(buf)
+        integer, intent(in) :: buf(:)
+        integer(kind=MPI_ADDRESS_KIND) :: a_section, a_first
+        call MPI_Get_address(buf(1:size(buf):2), a_section)
+        call MPI_Get_address(buf(1), a_first)
+        sections_passed_in_place = (a_section == a_first)
+    end function sections_passed_in_place
+
+    subroutine skip(name)
+        character(len=*), intent(in) :: name
+        if (rank == 0) then
+            print '(A,A)', 'SKIP: ', name
+        end if
+    end subroutine skip
+
     subroutine report(name, nf)
         character(len=*), intent(in) :: name
         integer, intent(in) :: nf
