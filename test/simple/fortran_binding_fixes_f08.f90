@@ -17,6 +17,7 @@
 ! - MPI_Psend_init / MPI_Precv_init reject non-contiguous buffers,
 !   except to/from MPI_PROC_NULL
 ! - attribute get/set report invalid handles and keyvals as errors
+! - MPI_Startall with count 0 succeeds; a negative count is MPI_ERR_ARG
 !
 ! Run with any number of processes, e.g. mpirun -np 2.
 !
@@ -42,6 +43,7 @@ program fortran_binding_fixes_f08
     type(MPI_Comm) :: badcomm
     integer(kind=MPI_ADDRESS_KIND) :: aval
     logical :: flag
+    type(MPI_Request) :: reqs(1)
 
     nfail = 0
     call MPI_Init()
@@ -174,6 +176,14 @@ program fortran_binding_fixes_f08
     call MPI_Error_class(ierr, i)
     if (i /= MPI_ERR_KEYVAL) nfail = nfail + 1
     call report('comm get/set attr invalid args', nfail)
+
+    ! startall with count 0 and a negative count
+    call MPI_Startall(0, reqs, ierr)
+    if (ierr /= MPI_SUCCESS) nfail = nfail + 1
+    call MPI_Startall(-1, reqs, ierr)
+    call MPI_Error_class(ierr, i)
+    if (i /= MPI_ERR_ARG) nfail = nfail + 1
+    call report('startall count 0 / -1', nfail)
 
     call MPI_Finalize()
     if (nfail /= 0) stop 1
