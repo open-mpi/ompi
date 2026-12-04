@@ -14,6 +14,8 @@
 !   (only observable when Fortran INTEGER is wider than C int)
 ! - nonblocking/neighbor collectives and MPI_File_write must use the
 !   derived datatype built for a non-contiguous (strided) buffer
+! - a derived datatype for a strided section can describe more than
+!   INT_MAX elements
 ! - persistent collectives keep the derived datatype built for a
 !   non-contiguous buffer until the request is freed
 ! - MPI_Psend_init / MPI_Precv_init reject non-contiguous buffers,
@@ -42,6 +44,9 @@ program fortran_binding_fixes_f08
     logical :: periods(1)
     character(len=64) :: fname
     logical :: subarrays
+    character(len=1), allocatable :: hbuf(:)
+    integer(kind=MPI_COUNT_KIND) :: hcount
+    integer :: hstat
     integer :: k
     integer :: pbuf(2*n)
     type(MPI_Comm) :: badcomm
@@ -156,6 +161,25 @@ program fortran_binding_fixes_f08
         end do
         call MPI_Request_free(req)
         call report('persistent allgather strided', nfail)
+
+        ! derived datatype for a strided section of more than INT_MAX
+        ! elements; MPI_PROC_NULL, so no data moves and the untouched
+        ! allocation costs only address space
+        hcount = 2147483648_MPI_COUNT_KIND + 2
+        allocate(hbuf(2 * hcount), stat=hstat)
+        if (0 == hstat) then
+            call MPI_Send_init(hbuf(1:2*hcount:2), hcount, MPI_CHARACTER, &
+                               MPI_PROC_NULL, 0, MPI_COMM_WORLD, req, ierr)
+            if (ierr /= MPI_SUCCESS) then
+                nfail = nfail + 1
+            else
+                call MPI_Request_free(req)
+            end if
+            deallocate(hbuf)
+            call report('large-count strided send_init', nfail)
+        else
+            call skip('large-count strided send_init (allocation failed)')
+        end if
     else
         call skip('strided-buffer tests (array sections are passed as copies)')
     end if
