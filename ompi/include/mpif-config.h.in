@@ -15,6 +15,7 @@
 !                         reserved.
 ! Copyright (c) 2019      Triad National Security, LLC. All rights
 !                         reserved.
+! Copyright (c) 2026      Jeffrey M. Squyres.  All rights reserved.
 ! $COPYRIGHT$
 !
 ! Additional copyrights may follow
@@ -79,10 +80,21 @@
 !
 ! MPI F08 conformance
 !
+! This file is shared by mpif.h and the mpi and mpi_f08 modules.
+!
+! MPI_SUBARRAYS_SUPPORTED = .true. means that non-contiguous array
+! sections can be used as buffers in all nonblocking routines
+! (MPI-4.1 section 19.1.12).  mpif.h and the mpi module do not pass
+! array descriptors, and the mpi_f08 module rejects non-contiguous
+! buffers in several nonblocking routines (e.g., MPI_Iallreduce), so
+! the value is .false. for every Fortran support method.
+!
+! MPI_ASYNC_PROTECTS_NONBLOCKING = .true. requires the ASYNCHRONOUS
+! attribute on the choice buffers of all nonblocking routines, which
+! mpif.h cannot declare.
+!
       logical MPI_SUBARRAYS_SUPPORTED
       logical MPI_ASYNC_PROTECTS_NONBLOCKING
-      ! Hard-coded for .false. for now
-      parameter (MPI_SUBARRAYS_SUPPORTED= .false.)
-      ! Hard-coded for .false. for now
+      parameter (MPI_SUBARRAYS_SUPPORTED = .false.)
       parameter (MPI_ASYNC_PROTECTS_NONBLOCKING = .false.)
 
