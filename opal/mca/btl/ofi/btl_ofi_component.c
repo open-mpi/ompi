@@ -192,7 +192,7 @@ static int validate_info(struct fi_info *info, uint64_t required_caps, char **in
         return OPAL_ERROR;
     }
 
-    if (!(info->tx_attr->op_flags | FI_DELIVERY_COMPLETE)) {
+    if (!(info->tx_attr->op_flags & FI_DELIVERY_COMPLETE)) {
         BTL_VERBOSE(("the endpoint tx_ctx does not support FI_DELIVERY_COMPLETE"));
         return OPAL_ERROR;
     }
