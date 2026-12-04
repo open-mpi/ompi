@@ -98,9 +98,12 @@ def prepare_check_stages() {
         build_parallel_map.put(name, prepare_build(name, compiler, "--compiler \\\"${compiler}\\\""))
     }
 
-      for (configure_option in configure_options) {
+    // we don't really care where these run, use "linux" as a general thing that
+    // won't pick End of Life builders (because we remove the "linux" tag when a
+    // distro goes EOL
+    for (configure_option in configure_options) {
         def name = "Configure: ${configure_option}".replaceAll("-", "")
-        build_parallel_map.put(name, prepare_build(name, "amazon_linux_2", "--configure-args \\\"${configure_option}\\\""))
+        build_parallel_map.put(name, prepare_build(name, "linux", "--configure-args \\\"${configure_option}\\\""))
     }
 
     // The CI images load the kdreg2 kernel module on Amazon Linux 2023,
