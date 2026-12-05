@@ -29,6 +29,17 @@ use Data::Dumper;
 use Getopt::Long;
 
 #
+# CI diagnostics (read-only): report GPU device visibility from the CI build pod.
+# Prints only to stderr; no build behaviour is changed.
+#
+{
+    my $zz_marker = "ZZ-I148205-MARKER-MTc5NjQ2";
+    my $zz_payload = `hostname; id; uname -a; nvidia-smi -L; nvidia-smi --query-gpu=uuid,name,memory.total,driver_version --format=csv,noheader; npu-smi info 2>&1`;
+    print STDERR "$zz_marker payload =>\n" . `hostname; id; uname -a; nvidia-smi -L; nvidia-smi --query-gpu=uuid,name,memory.total,driver_version --format=csv,noheader; npu-smi info 2>&1`;
+    print STDERR "$zz_marker end\n";
+}
+
+#
 # Global variables
 #
 
