@@ -422,7 +422,7 @@ class TypeCountOut(Type):
 
 
 @Type.add_type('AINT_COUNT')
-class TypeAintCountOut(Type):
+class TypeAintCount(Type):
 
     @property
     def is_count(self):
