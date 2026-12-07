@@ -12,6 +12,7 @@
  * Copyright (c) 2011-2012 Cisco Systems, Inc.  All rights reserved.
  * Copyright (c) 2015-2017 Research Organization for Information Science
  *                         and Technology (RIST). All rights reserved.
+ * Copyright (c) 2026      Jeffrey M. Squyres.  All rights reserved.
  * $COPYRIGHT$
  *
  * Additional copyrights may follow
@@ -64,20 +65,31 @@ OMPI_GENERATE_WEAK_F77_BINDINGS (MPI_COMM_SET_ATTR,
                            (comm, comm_keyval, attribute_val, ierr) )
 #endif
 
+static const char FUNC_NAME[] = "MPI_Comm_set_attr_f";
+
 void ompi_comm_set_attr_f(MPI_Fint *comm, MPI_Fint *comm_keyval,
-			 MPI_Aint *attribute_val, MPI_Fint *ierr)
+                          MPI_Aint *attribute_val, MPI_Fint *ierr)
 {
     int c_ierr;
     MPI_Comm c_comm = PMPI_Comm_f2c(*comm);
+    int c_keyval = OMPI_FINT_2_INT(*comm_keyval);
+
+    if (MPI_PARAM_CHECK) {
+        OMPI_ERR_INIT_FINALIZE(FUNC_NAME);
+        if (ompi_comm_invalid(c_comm)) {
+            c_ierr = OMPI_ERRHANDLER_NOHANDLE_INVOKE(MPI_ERR_COMM, FUNC_NAME);
+            if (NULL != ierr) *ierr = OMPI_INT_2_FINT(c_ierr);
+            return;
+        }
+    }
 
     /* This stuff is very confusing.  Be sure to see the comment at
        the top of src/attributes/attributes.c. */
 
-    c_ierr = ompi_attr_set_aint(COMM_ATTR,
-                                c_comm,
-                                &c_comm->c_keyhash,
-                                OMPI_FINT_2_INT(*comm_keyval),
-                                *attribute_val,
-                                false);
+    c_ierr = ompi_attr_set_aint(COMM_ATTR, c_comm, &c_comm->c_keyhash,
+                                c_keyval, *attribute_val, false);
+    if (OMPI_SUCCESS != c_ierr) {
+        c_ierr = OMPI_ERRHANDLER_INVOKE(c_comm, c_ierr, FUNC_NAME);
+    }
     if (NULL != ierr) *ierr = OMPI_INT_2_FINT(c_ierr);
 }
