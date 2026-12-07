@@ -159,17 +159,12 @@ include Makefile.prototype_files
 template_files =${prototype_files:%=$(abs_top_srcdir)/ompi/mpi/fortran/use-mpi-f08/%}
 EXTRA_DIST = $(prototype_files:%=../use-mpi-f08/%)
 
-if OMPI_FORTRAN_HAVE_TS 
-gen_ts = --generate-ts-suffix
-endif
-
 mpi-ignore-tkr-interfaces-generated.h: $(template_files) $(OMPI_BINDINGS_GENERATOR)
 	$(OMPI_V_GEN) $(PYTHON) $(top_srcdir)/ompi/mpi/bindings/bindings.py \
 	    --builddir $(abs_top_builddir) \
 	    --srcdir $(abs_top_srcdir) \
 	    --output $(abs_builddir)/$@ \
 	    fortran \
-	    $(gen_ts) \
         --pympistd-dir $(abs_top_srcdir)/3rd-party/pympistandard \
 	    interface \
 	    --fort-std f90 \
@@ -181,7 +176,6 @@ api_f90_generated.F90: $(template_files) $(OMPI_BINDINGS_GENERATOR)
 	    --srcdir $(abs_top_srcdir) \
 	    --output $(abs_builddir)/$@ \
 	    fortran \
-	    $(gen_ts) \
         --pympistd-dir $(abs_top_srcdir)/3rd-party/pympistandard \
 	    code \
 	    --fort-std f90 \
