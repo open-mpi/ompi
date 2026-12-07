@@ -12,6 +12,7 @@
  * Copyright (c) 2011-2012 Cisco Systems, Inc.  All rights reserved.
  * Copyright (c) 2015-2017 Research Organization for Information Science
  *                         and Technology (RIST). All rights reserved.
+ * Copyright (c) 2026      Jeffrey M. Squyres.  All rights reserved.
  * $COPYRIGHT$
  *
  * Additional copyrights may follow
@@ -65,20 +66,31 @@ OMPI_GENERATE_WEAK_F77_BINDINGS (MPI_WIN_SET_ATTR,
                            (win, win_keyval, attribute_val, ierr) )
 #endif
 
+static const char FUNC_NAME[] = "MPI_Win_set_attr_f";
+
 void ompi_win_set_attr_f(MPI_Fint *win, MPI_Fint *win_keyval,
-			MPI_Aint *attribute_val, MPI_Fint *ierr)
+                         MPI_Aint *attribute_val, MPI_Fint *ierr)
 {
     int c_ierr;
     MPI_Win c_win = PMPI_Win_f2c(*win);
+    int c_keyval = OMPI_FINT_2_INT(*win_keyval);
+
+    if (MPI_PARAM_CHECK) {
+        OMPI_ERR_INIT_FINALIZE(FUNC_NAME);
+        if (ompi_win_invalid(c_win)) {
+            c_ierr = OMPI_ERRHANDLER_NOHANDLE_INVOKE(MPI_ERR_WIN, FUNC_NAME);
+            if (NULL != ierr) *ierr = OMPI_INT_2_FINT(c_ierr);
+            return;
+        }
+    }
 
     /* This stuff is very confusing.  Be sure to see the comment at
        the top of src/attributes/attributes.c. */
 
-    c_ierr = ompi_attr_set_aint(WIN_ATTR,
-                                c_win,
-                                &c_win->w_keyhash,
-                                OMPI_FINT_2_INT(*win_keyval),
-                                *attribute_val,
-                                false);
+    c_ierr = ompi_attr_set_aint(WIN_ATTR, c_win, &c_win->w_keyhash,
+                                c_keyval, *attribute_val, false);
+    if (OMPI_SUCCESS != c_ierr) {
+        c_ierr = OMPI_ERRHANDLER_INVOKE(c_win, c_ierr, FUNC_NAME);
+    }
     if (NULL != ierr) *ierr = OMPI_INT_2_FINT(c_ierr);
 }
