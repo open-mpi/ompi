@@ -14,6 +14,8 @@
 !   (only observable when Fortran INTEGER is wider than C int)
 ! - nonblocking/neighbor collectives and MPI_File_write must use the
 !   derived datatype built for a non-contiguous (strided) buffer
+! - MPI_Psend_init / MPI_Precv_init reject non-contiguous buffers,
+!   except to/from MPI_PROC_NULL
 !
 ! Run with any number of processes, e.g. mpirun -np 2.
 !
@@ -35,6 +37,7 @@ program fortran_binding_fixes_f08
     logical :: periods(1)
     character(len=64) :: fname
     logical :: subarrays
+    integer :: pbuf(2*n)
 
     nfail = 0
     call MPI_Init()
@@ -128,6 +131,35 @@ program fortran_binding_fixes_f08
     else
         call skip('strided-buffer tests (array sections are passed as copies)')
     end if
+
+    ! partitioned init: non-contiguous buffer rejected unless MPI_PROC_NULL
+    call MPI_Psend_init(sbuf(1:2*n:2), 2, 2_MPI_COUNT_KIND, MPI_INTEGER, &
+                        MPI_PROC_NULL, 0, MPI_COMM_WORLD, MPI_INFO_NULL, req, ierr)
+    if (ierr /= MPI_SUCCESS) then
+        nfail = nfail + 1
+    else
+        call MPI_Request_free(req)
+    end if
+    call MPI_Precv_init(pbuf(1:2*n:2), 2, 2_MPI_COUNT_KIND, MPI_INTEGER, &
+                        source=MPI_PROC_NULL, tag=0, comm=MPI_COMM_WORLD, &
+                        info=MPI_INFO_NULL, request=req, ierror=ierr)
+    if (ierr /= MPI_SUCCESS) then
+        nfail = nfail + 1
+    else
+        call MPI_Request_free(req)
+    end if
+    if (subarrays) then
+        call MPI_Psend_init(sbuf(1:2*n:2), 2, 2_MPI_COUNT_KIND, MPI_INTEGER, &
+                            0, 0, MPI_COMM_WORLD, MPI_INFO_NULL, req, ierr)
+        if (ierr == MPI_SUCCESS) then
+            nfail = nfail + 1
+            call MPI_Request_free(req)
+        else
+            call MPI_Error_class(ierr, i)
+            if (i /= MPI_ERR_BUFFER) nfail = nfail + 1
+        end if
+    end if
+    call report('psend/precv init', nfail)
 
     call MPI_Finalize()
     if (nfail /= 0) stop 1
