@@ -37,6 +37,7 @@
 #include "ompi_config.h"
 
 #include <string.h>
+#include <stdalign.h>
 #include <stdlib.h>
 
 #include "osc_rdma.h"
@@ -1430,11 +1431,16 @@ static int ompi_osc_rdma_component_select (struct ompi_win_t *win, void **base, 
         return OMPI_ERR_NOT_SUPPORTED;
     }
 
-    /* create module structure with all fields initialized to zero */
-    module = (ompi_osc_rdma_module_t *) calloc (1, sizeof (ompi_osc_rdma_module_t));
+    /* create module structure with all fields initialized to zero. the module
+     * type is over-aligned (see ompi_osc_rdma_sync_t) so it can not be allocated
+     * with calloc(). */
+    module = (ompi_osc_rdma_module_t *) mca_mpool_base_default_module->mpool_alloc(
+        mca_mpool_base_default_module, sizeof (ompi_osc_rdma_module_t),
+        alignof (ompi_osc_rdma_module_t), 0);
     if (NULL == module) {
         return OMPI_ERR_OUT_OF_RESOURCE;
     }
+    memset (module, 0, sizeof (ompi_osc_rdma_module_t));
 
     /* initialize the objects, so that always free in cleanup */
     OBJ_CONSTRUCT(&module->lock, opal_recursive_mutex_t);
