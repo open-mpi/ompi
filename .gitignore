@@ -442,6 +442,7 @@ test/simple/ompio_file_info
 test/simple/osc_ucx_bottom_accumulate
 test/simple/parallel_r8
 test/simple/parallel_r64
+test/simple/persistent_coll_free_type
 test/simple/parallel_w8
 test/simple/parallel_w64
 test/simple/pinterlib
