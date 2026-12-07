@@ -36,7 +36,7 @@ static void *mca_mpool_default_alloc(mca_mpool_base_module_t *mpool, size_t size
         addr = malloc(size);
     } else {
         int ret = posix_memalign(&addr, align, size);
-        if (ret < 0) {
+        if (0 != ret) {
             /* old systems may not guarantee that addr wasn't modified
                on failure */
             addr = NULL;
@@ -47,6 +47,9 @@ static void *mca_mpool_default_alloc(mca_mpool_base_module_t *mpool, size_t size
     void *addr, *ret;
 
     addr = malloc(size + align + sizeof(void *));
+    if (NULL == addr) {
+        return NULL;
+    }
     ret = OPAL_ALIGN_PTR((intptr_t) addr + 8, align, void *);
     *((void **) ret - 1) = addr;
     return ret;
@@ -61,6 +64,9 @@ static void *mca_mpool_default_realloc(mca_mpool_base_module_t *mpool, void *add
     if (NULL != addr) {
         void *base = *((void **) addr - 1);
         void *ptr = realloc(base, size + (intptr_t) addr - (intptr_t) -size);
+        if (NULL == ptr) {
+            return NULL;
+        }
         void *ret = (void *) ((intptr_t) ptr + (intptr_t) addr - (intptr_t) -size);
         *((void **) ret - 1) = ptr;
         return ret;
