@@ -18,6 +18,7 @@
 !   except to/from MPI_PROC_NULL
 ! - attribute get/set report invalid handles and keyvals as errors
 ! - MPI_Startall with count 0 succeeds; a negative count is MPI_ERR_ARG
+! - MPI_Graph_create with nnodes = 0 succeeds
 !
 ! Run with any number of processes, e.g. mpirun -np 2.
 !
@@ -44,6 +45,8 @@ program fortran_binding_fixes_f08
     integer(kind=MPI_ADDRESS_KIND) :: aval
     logical :: flag
     type(MPI_Request) :: reqs(1)
+    type(MPI_Comm) :: graph
+    integer :: gindex(1), gedges(1)
 
     nfail = 0
     call MPI_Init()
@@ -187,6 +190,11 @@ program fortran_binding_fixes_f08
     call MPI_Error_class(ierr, i)
     if (i /= MPI_ERR_ARG) nfail = nfail + 1
     call report('startall count 0 / -1', nfail)
+
+    ! graph_create with no nodes
+    call MPI_Graph_create(MPI_COMM_WORLD, 0, gindex, gedges, .false., graph, ierr)
+    if (ierr /= MPI_SUCCESS) nfail = nfail + 1
+    call report('graph_create nnodes=0', nfail)
 
     call MPI_Finalize()
     if (nfail /= 0) stop 1
