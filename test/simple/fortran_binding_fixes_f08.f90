@@ -14,6 +14,8 @@
 !   (only observable when Fortran INTEGER is wider than C int)
 ! - nonblocking/neighbor collectives and MPI_File_write must use the
 !   derived datatype built for a non-contiguous (strided) buffer
+! - persistent collectives keep the derived datatype built for a
+!   non-contiguous buffer until the request is freed
 ! - MPI_Psend_init / MPI_Precv_init reject non-contiguous buffers,
 !   except to/from MPI_PROC_NULL
 ! - attribute get/set report invalid handles and keyvals as errors
@@ -40,6 +42,7 @@ program fortran_binding_fixes_f08
     logical :: periods(1)
     character(len=64) :: fname
     logical :: subarrays
+    integer :: k
     integer :: pbuf(2*n)
     type(MPI_Comm) :: badcomm
     integer(kind=MPI_ADDRESS_KIND) :: aval
@@ -137,6 +140,22 @@ program fortran_binding_fixes_f08
             if (rbuf(i) /= 100*rank + 2*i-1) nfail = nfail + 1
         end do
         call report('file_write strided', nfail)
+
+        ! persistent allgather with a strided send section, started twice
+        call MPI_Allgather_init(sbuf(1:2*n:2), n, MPI_INTEGER, rbuf, n, MPI_INTEGER, &
+                                MPI_COMM_WORLD, MPI_INFO_NULL, req)
+        do k = 1, 2
+            rbuf = -1
+            call MPI_Start(req)
+            call MPI_Wait(req, MPI_STATUS_IGNORE)
+            do j = 0, nprocs-1
+                do i = 1, n
+                    if (rbuf(j*n+i) /= 100*j + 2*i-1) nfail = nfail + 1
+                end do
+            end do
+        end do
+        call MPI_Request_free(req)
+        call report('persistent allgather strided', nfail)
     else
         call skip('strided-buffer tests (array sections are passed as copies)')
     end if

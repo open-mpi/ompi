@@ -11,7 +11,7 @@
  *                         All rights reserved.
  * Copyright (c) 2014-2020 Research Organization for Information Science
  *                         and Technology (RIST).  All rights reserved.
- * Copyright (c) 2023      Jeffrey M. Squyres.  All rights reserved.
+ * Copyright (c) 2023-2026 Jeffrey M. Squyres.  All rights reserved.
  *
  * Copyright (c) 2024      NVIDIA CORPORATION. All rights reserved.
  * Copyright (c) 2025      Triad National Security, LLC. All rights
@@ -26,6 +26,8 @@
  */
 
 #include "ompi_config.h"
+
+#include <string.h>
 
 #include "mpi.h"
 #include "ompi/constants.h"
@@ -176,21 +178,66 @@ static int complete_objs_callback(struct ompi_request_t *req) {
     return rc;
 }
 
-static int free_objs_callback(struct ompi_request_t **rptr) {
-    struct ompi_coll_base_nbc_request_t *request = *(ompi_coll_base_nbc_request_t **)rptr;
-    int rc = OMPI_SUCCESS;
-    if (NULL != request->cb.req_free) {
-        rc = request->cb.req_free(rptr);
+/*
+ * The free hook of a persistent request.  Release the retained objects
+ * before calling the component's free function, which returns the
+ * request to the component (e.g., to a free list for reuse), and restore
+ * that function so that a reused request does not inherit the hook.  A
+ * request that has not completed cannot be freed yet (the component
+ * refuses), so it keeps its objects.
+ */
+static int free_retained(struct ompi_request_t **rptr,
+                         void (*release)(ompi_coll_base_nbc_request_t *))
+{
+    ompi_coll_base_nbc_request_t *request = *(ompi_coll_base_nbc_request_t **)rptr;
+    ompi_request_free_fn_t free_fn = request->cb.req_free;
+
+    if (REQUEST_COMPLETE(&request->super)) {
+        release(request);
+        request->super.req_free = free_fn;
     }
-    release_objs_callback(request);
-    return rc;
+    return (NULL != free_fn) ? free_fn(rptr) : OMPI_SUCCESS;
+}
+
+static int free_objs_callback(struct ompi_request_t **rptr) {
+    return free_retained(rptr, release_objs_callback);
+}
+
+/*
+ * The retain helpers store state in an ompi_coll_base_nbc_request_t, so
+ * they can only use requests of that class (e.g., from coll/libnbc and
+ * coll/adapt).  Other components return their own request types (e.g.,
+ * coll/ucc), and a persistent no-op request is a plain ompi_request_t.
+ */
+static bool is_nbc_request(ompi_request_t *req)
+{
+    for (opal_class_t *cls = ((opal_object_t *) req)->obj_class;
+         NULL != cls; cls = cls->cls_parent) {
+        if (OBJ_CLASS(ompi_coll_base_nbc_request_t) == cls) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/*
+ * Nothing needs to be retained for a nonblocking request that has already
+ * completed (e.g., ompi_request_null).  A persistent request is complete
+ * until it is started, and must keep its objects until it is freed.
+ */
+static bool can_retain(ompi_request_t *req)
+{
+    if (!req->req_persistent && REQUEST_COMPLETE(req)) {
+        return false;
+    }
+    return is_nbc_request(req);
 }
 
 int ompi_coll_base_retain_op( ompi_request_t *req, ompi_op_t *op,
                               ompi_datatype_t *type) {
     ompi_coll_base_nbc_request_t *request = (ompi_coll_base_nbc_request_t *)req;
     bool retain = false;
-    if (REQUEST_COMPLETE(req)) {
+    if (!can_retain(req)) {
         return OMPI_SUCCESS;
     }
     if (!ompi_op_is_intrinsic(op)) {
@@ -229,7 +276,7 @@ int ompi_coll_base_retain_datatypes( ompi_request_t *req, ompi_datatype_t *stype
                                      ompi_datatype_t *rtype) {
     ompi_coll_base_nbc_request_t *request = (ompi_coll_base_nbc_request_t *)req;
     bool retain = false;
-    if (REQUEST_COMPLETE(req)) {
+    if (!can_retain(req)) {
         return OMPI_SUCCESS;
     }
     if (NULL != stype && !ompi_datatype_is_predefined(stype)) {
@@ -290,14 +337,20 @@ static int complete_vecs_callback(struct ompi_request_t *req) {
     return rc;
 }
 
-static int free_vecs_callback(struct ompi_request_t **rptr) {
-    struct ompi_coll_base_nbc_request_t *request = *(ompi_coll_base_nbc_request_t **)rptr;
-    int rc = OMPI_SUCCESS;
-    if (NULL != request->cb.req_free) {
-        rc = request->cb.req_free(rptr);
-    }
+/* A persistent request owns copies of its datatype arrays (see
+ * ompi_coll_base_retain_datatypes_w()); free them with the datatypes. */
+static void release_owned_vecs_callback(ompi_coll_base_nbc_request_t *request)
+{
+    ompi_datatype_t * const *stypes = request->data.refcounted.vecs.stypes;
+    ompi_datatype_t * const *rtypes = request->data.refcounted.vecs.rtypes;
+
     release_vecs_callback(request);
-    return rc;
+    free((void *) stypes);
+    free((void *) rtypes);
+}
+
+static int free_vecs_callback(struct ompi_request_t **rptr) {
+    return free_retained(rptr, release_owned_vecs_callback);
 }
 
 int ompi_coll_base_retain_datatypes_w( ompi_request_t *req,
@@ -309,7 +362,7 @@ int ompi_coll_base_retain_datatypes_w( ompi_request_t *req,
     ompi_communicator_t *comm = request->super.req_mpi_object.comm;
     int scount, rcount;
 
-    if (REQUEST_COMPLETE(req)) {
+    if (!can_retain(req)) {
         return OMPI_SUCCESS;
     }
 
@@ -319,25 +372,61 @@ int ompi_coll_base_retain_datatypes_w( ompi_request_t *req,
         scount = rcount = OMPI_COMM_IS_INTER(comm)?ompi_comm_remote_size(comm):ompi_comm_size(comm);
     }
 
-    request->data.refcounted.vecs.scount = 0;  /* default value */
+    /* A persistent request is freed long after its initialization call
+     * returns, but neither the caller's arrays nor a binding's temporary
+     * copy of them (e.g., the standard ABI bindings free theirs when the
+     * initialization call returns) have to live that long.  Keep a copy
+     * that the request owns. */
+    ompi_datatype_t **owned_stypes = NULL, **owned_rtypes = NULL;
+    if (req->req_persistent) {
+        /* A side with no peers has nothing to copy or release; don't
+         * keep (and later free) the caller's array for it. */
+        if (0 == scount) {
+            stypes = NULL;
+        }
+        if (0 == rcount) {
+            rtypes = NULL;
+        }
+        if (NULL != stypes && scount > 0) {
+            owned_stypes = malloc(scount * sizeof(*owned_stypes));
+            if (NULL == owned_stypes) {
+                return OMPI_ERR_OUT_OF_RESOURCE;
+            }
+            memcpy(owned_stypes, stypes, scount * sizeof(*owned_stypes));
+            stypes = owned_stypes;
+        }
+        if (NULL != rtypes && rcount > 0) {
+            owned_rtypes = malloc(rcount * sizeof(*owned_rtypes));
+            if (NULL == owned_rtypes) {
+                free(owned_stypes);
+                return OMPI_ERR_OUT_OF_RESOURCE;
+            }
+            memcpy(owned_rtypes, rtypes, rcount * sizeof(*owned_rtypes));
+            rtypes = owned_rtypes;
+        }
+    }
+
+    bool retained = false;
     if (NULL != stypes) {
         for (int i = 0; i < scount; i++) {
             if (NULL != stypes[i] && !ompi_datatype_is_predefined(stypes[i])) {
                 OBJ_RETAIN(stypes[i]);
-                request->data.refcounted.vecs.scount = i;  /* last valid type */
+                retained = true;
             }
         }
     }
-    request->data.refcounted.vecs.rcount = 0;  /* default value */
     if (NULL != rtypes) {
         for (int i = 0; i < rcount; i++) {
             if (NULL != rtypes[i] && !ompi_datatype_is_predefined(rtypes[i])) {
                 OBJ_RETAIN(rtypes[i]);
-                request->data.refcounted.vecs.rcount = i;  /* last valid type */
+                retained = true;
             }
         }
     }
-    if (OPAL_LIKELY(request->data.refcounted.vecs.scount | request->data.refcounted.vecs.rcount) ) {
+    if (!retained) {
+        free(owned_stypes);
+        free(owned_rtypes);
+    } else {
         request->data.refcounted.vecs.stypes = (ompi_datatype_t **) stypes;
         request->data.refcounted.vecs.rtypes = (ompi_datatype_t **) rtypes;
         request->data.refcounted.vecs.scount = scount;
