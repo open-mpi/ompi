@@ -117,6 +117,7 @@
 #define OMPI_ENABLE_MPI1_COMPAT @OMPI_ENABLE_MPI1_COMPAT@
 
 #define OMPI_FORTRAN_HAVE_TYPE_MPI_STATUS @OMPI_FORTRAN_HAVE_TYPE_MPI_STATUS@
+#define OMPI_FORTRAN_HAVE_TS @OMPI_FORTRAN_HAVE_TS@
 
 ! Include some post-processing, based on the values from above
 

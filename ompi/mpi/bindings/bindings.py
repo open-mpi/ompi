@@ -33,8 +33,6 @@ def main():
 
     # Fortran set up code
     parser_fortran = subparsers.add_parser('fortran', help='subcommand for generating Fortran code')
-    parser_fortran.add_argument('--generate-ts-suffix', action="store_true",
-                                help='generate ts suffixes for appropriate routines')
     parser_fortran.add_argument('--pympistd-dir', default=None,
                              help='path to the pympistandard submodule; when given, the generated '
                                   'Fortran interfaces use the standard MPI dummy-argument names')

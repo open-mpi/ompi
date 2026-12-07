@@ -95,6 +95,15 @@ basically contains a concatenation of all fully expanded C templates.
 These files contain preprocessing directives to ensure they can support
 compilers with and without TS 29113 support, allowing use of
 ``CFI_cdesc_t`` types when available (see `Fortran 2018`_ for more details).
+The generated files are distributed in tarballs, which may be built with
+another Fortran compiler than the one that generated them, so what they
+contain must not depend on ``configure``.  The Fortran files therefore have
+both variants of each procedure with choice buffers, selected by ``#if
+OMPI_FORTRAN_HAVE_TS`` (from ``configure-fortran-output.h``): the TS 29113
+one (e.g. ``MPI_Send_f08ts``, with ``TYPE(*), DIMENSION(..)`` buffers) and
+the ignore-TKR one (``MPI_Send_f08``).  The C wrappers take such buffers as
+``OMPI_CFI_BUFFER *``, which ``ompi/mpi/fortran/base/ts.h`` defines for
+either case.
 
 .. _Fortran 2018: https://fortranwiki.org/fortran/show/Fortran+2018
 
@@ -384,8 +393,12 @@ The build generates the following for ``use mpi`` in
 ``ompi/mpi/fortran/use-mpi-ignore-tkr/``:
 
 * ``mpi-ignore-tkr-interfaces-generated.h``, the interface blocks, with
-  ``!DIR$ IGNORE_TKR`` directives.
-* ``api_f90_generated.F90``, the subroutines that call the C backing code.
+  ``!DIR$ IGNORE_TKR`` directives.  As for ``use mpi_f08``, a procedure with
+  choice buffers has both variants: the TS 29113 one (e.g. ``MPI_Send_FTS``)
+  and the ignore-TKR one (``MPI_Send``), which the ``mpif.h`` bindings
+  implement.
+* ``api_f90_generated.F90``, the subroutines that call the C backing code:
+  only the TS 29113 (``_FTS``) procedures, as only TS builds compile it.
   It is compiled twice, once with ``OMPI_BUILD_MPI_PROFILING=0`` and once
   with ``OMPI_BUILD_MPI_PROFILING=1``, to provide both ``MPI_*`` and
   ``PMPI_*`` entry points.
