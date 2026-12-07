@@ -17,6 +17,7 @@
  *                         and Technology (RIST).  All rights reserved.
  * Copyright (c) 2024-2026 Triad National Security, LLC. All rights
  *                         reserved.
+ * Copyright (c) 2026      Jeffrey M. Squyres.  All rights reserved.
  * $COPYRIGHT$
  *
  * Additional copyrights may follow
@@ -60,8 +61,9 @@ PROTOTYPE VOID neighbor_alltoallw_init(BUFFER x1, COUNT_ARRAY sendcounts,
 
     c_ierr = ompi_fortran_neighbor_count(c_comm, &indegree, &outdegree);
     if (MPI_SUCCESS != c_ierr) {
+        /* The failed PMPI call inside has already invoked the error
+           handler. */
         if (NULL != ierr) *ierr = OMPI_INT_2_FINT(c_ierr);
-        OMPI_ERRHANDLER_INVOKE(c_comm, c_ierr, FUNC_NAME);
         return;
     }
 
