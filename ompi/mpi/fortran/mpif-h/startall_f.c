@@ -12,6 +12,7 @@
  * Copyright (c) 2011-2012 Cisco Systems, Inc.  All rights reserved.
  * Copyright (c) 2015      Research Organization for Information Science
  *                         and Technology (RIST). All rights reserved.
+ * Copyright (c) 2026      Jeffrey M. Squyres.  All rights reserved.
  * $COPYRIGHT$
  *
  * Additional copyrights may follow
@@ -73,9 +74,18 @@ void ompi_startall_f(MPI_Fint *count, MPI_Fint *array_of_requests,
 {
     int c_ierr;
     MPI_Request *c_req;
-    int i;
+    int i, c_count = OMPI_FINT_2_INT(*count);
 
-    c_req = (MPI_Request *) malloc(*count * sizeof(MPI_Request));
+    if (c_count <= 0) {
+        /* Pass a valid array so that a negative count is reported as
+           MPI_ERR_ARG rather than as a NULL array of requests. */
+        MPI_Request c_unused = MPI_REQUEST_NULL;
+        c_ierr = PMPI_Startall(c_count, &c_unused);
+        if (NULL != ierr) *ierr = OMPI_INT_2_FINT(c_ierr);
+        return;
+    }
+
+    c_req = (MPI_Request *) malloc(c_count * sizeof(MPI_Request));
     if (NULL == c_req) {
         c_ierr = OMPI_ERRHANDLER_NOHANDLE_INVOKE(MPI_ERR_NO_MEM,
                                         FUNC_NAME);
@@ -83,14 +93,14 @@ void ompi_startall_f(MPI_Fint *count, MPI_Fint *array_of_requests,
         return;
     }
 
-    for(i = 0; i < *count; i++ ) {
+    for(i = 0; i < c_count; i++ ) {
         c_req[i] = PMPI_Request_f2c(array_of_requests[i]);
     }
 
-    c_ierr = PMPI_Startall(OMPI_FINT_2_INT(*count), c_req);
+    c_ierr = PMPI_Startall(c_count, c_req);
     if (NULL != ierr) *ierr = OMPI_INT_2_FINT(c_ierr);
 
-    for( i = 0; i < *count; i++ ) {
+    for( i = 0; i < c_count; i++ ) {
         array_of_requests[i] = PMPI_Request_c2f(c_req[i]);
     }
     free(c_req);
