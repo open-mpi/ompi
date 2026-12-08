@@ -59,6 +59,7 @@ opal_process_info_t opal_process_info = {
     .proc_is_bound = false,
     .initial_errhandler = NULL,
     .is_singleton = false,
+    .remote_rank = 0,
 };
 
 static opal_proc_t opal_local_proc = {{.opal_list_next = NULL, .opal_list_prev = NULL},

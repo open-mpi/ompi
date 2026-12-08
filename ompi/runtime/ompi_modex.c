@@ -173,7 +173,7 @@ void ompi_modex_require_all(void)
     ompi_modex_require_all_flag = true;
 }
 
-int ompi_modex_start_exchange(void)
+int ompi_modex_start_exchange(const pmix_proc_t *procs, size_t nprocs)
 {
     pmix_info_t info;
     pmix_status_t rc;
@@ -204,7 +204,9 @@ int ompi_modex_start_exchange(void)
     ompi_modex_fence_active = true;
     OPAL_POST_OBJECT(&ompi_modex_fence_active);
     PMIX_INFO_LOAD(&info, PMIX_COLLECT_DATA, &collect, PMIX_BOOL);
-    rc = PMIx_Fence_nb(NULL, 0, &info, 1, ompi_modex_fence_cb, NULL);
+    /* DPP: a process launched by a resource change fences over its launch
+     * PSet (procs), not over the whole namespace */
+    rc = PMIx_Fence_nb(procs, nprocs, &info, 1, ompi_modex_fence_cb, NULL);
     PMIX_INFO_DESTRUCT(&info);
     if (PMIX_OPERATION_SUCCEEDED == rc) {
         ompi_modex_fence_cb(PMIX_SUCCESS, NULL);

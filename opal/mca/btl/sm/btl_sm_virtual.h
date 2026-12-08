@@ -42,6 +42,14 @@
 #    define MCA_BTL_SM_BITNESS     32
 #endif
 
+/* number of local ranks that can be encoded in a (non-negative) fifo value; also
+ * bounded by the 16-bit local rank (peer_smp_rank) */
+#if SIZEOF_VOID_P == 8
+#    define MCA_BTL_SM_MAX_ENDPOINTS (1u << 16)
+#else
+#    define MCA_BTL_SM_MAX_ENDPOINTS (1u << (MCA_BTL_SM_BITNESS - MCA_BTL_SM_OFFSET_BITS - 1))
+#endif
+
 /***
  * One or more FIFO components may be a pointer that must be
  * accessed by multiple processes.  Since the shared region may
@@ -65,14 +73,11 @@ static inline fifo_value_t virtual2relativepeer(struct mca_btl_base_endpoint_t *
            | ((fifo_value_t) endpoint->peer_smp_rank << MCA_BTL_SM_OFFSET_BITS);
 }
 
-/* The rank in an offset names whichever local peer owns that memory --
- * on the posting path neither the sender nor the destination, but
- * whoever wrote the destination's fifo before. */
 static inline void *relative2virtual(fifo_value_t offset)
 {
     return (void *) (intptr_t)(
         (offset & MCA_BTL_SM_OFFSET_MASK)
-        + mca_btl_sm_component.endpoints[offset >> MCA_BTL_SM_OFFSET_BITS].segment_base);
+        + mca_btl_sm_component.endpoints[offset >> MCA_BTL_SM_OFFSET_BITS]->segment_base);
 }
 
 #endif /* MCA_BTL_SM_VIRTUAL_H */

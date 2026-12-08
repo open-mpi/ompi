@@ -381,6 +381,15 @@ lib@OMPI_LIBMPI_NAME@_mpifh_la_SOURCES = \
         session_get_num_psets_f.c \
         session_get_pset_info_f.c \
         session_iflush_buffer_f.c \
+        session_dyn_finalize_psetop_f.c \
+        session_dyn_v2a_psetop_f.c \
+        session_dyn_v2a_psetop_nb_f.c \
+        session_dyn_v2a_query_psetop_f.c \
+        session_dyn_v2a_query_psetop_nb_f.c \
+        session_get_pset_data_f.c \
+        session_get_pset_data_nb_f.c \
+        session_set_pset_data_f.c \
+        session_pset_barrier_f.c \
         session_init_f.c \
         session_finalize_f.c \
         session_set_errhandler_f.c \

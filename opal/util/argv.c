@@ -181,6 +181,22 @@ static char **opal_argv_split_inter(const char *src_string, int delimiter, int i
     int argc = 0;
     size_t arglen;
 
+    if(NULL == src_string){
+        return NULL;
+    }
+
+    /* Handle empty src_string */
+    if(0 == strcmp(src_string, "")){
+        if (include_empty){
+            if (OPAL_SUCCESS != opal_argv_append_nosize(&argv, "")) {
+                return NULL;
+            }
+            return argv;
+        }else{
+            return NULL;
+        }
+    }
+
     while (src_string && *src_string) {
         p = src_string;
         arglen = 0;
@@ -189,7 +205,6 @@ static char **opal_argv_split_inter(const char *src_string, int delimiter, int i
             ++p;
             ++arglen;
         }
-
         /* zero length argument, skip */
 
         if (src_string == p) {
@@ -198,9 +213,17 @@ static char **opal_argv_split_inter(const char *src_string, int delimiter, int i
                 if (OPAL_SUCCESS != opal_argv_append(&argc, &argv, arg)) {
                     return NULL;
                 }
+                /* If the next argument is also empty and the last argument we need to handle this here
+                 * Otherwise we wont enter the loop again
+                */
+                if (*p && ! *(p + 1)){
+                    if (OPAL_SUCCESS != opal_argv_append(&argc, &argv, arg)) {
+                        return NULL;
+                    }
+                    break;
+                }
             }
         }
-
         /* tail argument, add straight from the original string */
 
         else if ('\0' == *p) {

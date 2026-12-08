@@ -524,7 +524,6 @@ int ompi_request_default_wait_some(size_t count,
         WAIT_SYNC_RELEASE_NOWAIT(&sync);
         return rc;
     }
-
     sync_sets = num_active_reqs - num_requests_done;
     if( 0 == num_requests_done ) {
         /* One completed request is enough to satisfy the some condition */

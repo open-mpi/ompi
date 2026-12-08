@@ -484,6 +484,9 @@ typedef struct ompi_instance_t *MPI_Session;
 typedef unsigned long *MPI_T_event_instance;
 typedef unsigned long *MPI_T_event_registration;
 
+typedef struct ompi_instance_rc_op_handle_t *MPI_RC_handle;
+typedef struct ompi_instance_set_op_handle_t *MPI_Set_op_handle;
+
 /*
  * MPI_Status
  */
@@ -789,6 +792,58 @@ enum {
    error codes without breaking ABI. */
 #define MPI_ERR_LASTCODE              92
 
+#define MPI_KEY_PSETOP_TYPE   "mpi.psetop.type"
+#define MPI_KEY_PSETOP_INPUT  "mpi.psetop.input"
+#define MPI_KEY_PSETOP_OUTPUT "mpi.psetop.output"
+#define MPI_KEY_PSETOP_FT_POLICY "mpi.psetop.ft.policy"
+#define MPI_KEY_PSETOP_FT_FAILED_PROCS "mpi.psetop.ft.failed_procs"
+/* ("true"/"false") Fail the PSet operation with MPI_ERR_PROC_FAILED if one of
+ * its input PSets contains failed procs. Ignored by MPI_PSETOP_FT. */
+#define MPI_KEY_PSETOP_FT_FAIL_ON_DEAD "mpi.psetop.ft.fail_on_dead"
+
+#define MPI_PSETOP_FT_POLICY_IGNORE  "mpi.psetop.ft.policy.ignore"
+#define MPI_PSETOP_FT_POLICY_SHRINK  "mpi.psetop.ft.policy.shrink"
+#define MPI_PSETOP_FT_POLICY_REPLACE "mpi.psetop.ft.policy.replace"
+
+#define MPI_PSETOP_TYPE_NULL            "mpi.psetop.type.null"
+#define MPI_PSETOP_TYPE_ADD             "mpi.psetop.type.add"
+#define MPI_PSETOP_TYPE_SUB             "mpi.psetop.type.sub"
+#define MPI_PSETOP_TYPE_REPLACE         "mpi.psetop.type.replace"
+#define MPI_PSETOP_TYPE_MALLEABLE       "mpi.psetop.type.malleable"
+#define MPI_PSETOP_TYPE_GROW            "mpi.psetop.type.grow"
+#define MPI_PSETOP_TYPE_SHRINK          "mpi.psetop.type.shrink"
+#define MPI_PSETOP_TYPE_UNION           "mpi.psetop.type.union" 
+#define MPI_PSETOP_TYPE_DIFFERENCE      "mpi.psetop.type.difference"
+#define MPI_PSETOP_TYPE_INTERSECTION    "mpi.psetop.type.intersect"
+#define MPI_PSETOP_TYPE_FT              "mpi.psetop.type.ft"
+
+/* Pset operation constants. Don't change the order of these */
+enum {
+    MPI_PSETOP_NULL,
+    MPI_PSETOP_ADD,
+    MPI_PSETOP_SUB,
+    MPI_PSETOP_REPLACE,
+    MPI_PSETOP_MALLEABLE,
+    MPI_PSETOP_GROW,
+    MPI_PSETOP_SHRINK,
+    MPI_PSETOP_UNION,
+    MPI_PSETOP_DIFFERENCE,
+    MPI_PSETOP_INTERSECTION,
+    MPI_PSETOP_SPLIT,
+    MPI_PSETOP_CANCEL,
+    MPI_PSETOP_UPDATE,
+    MPI_PSETOP_FT
+};
+
+
+
+enum{
+   MPI_RC_INVALID,
+   MPI_RC_ANNOUNCED,
+   MPI_RC_CONFIRMATION_PENDING,
+   MPI_RC_FINALIZED 
+};
+
 /*
  * Comparison results.  Don't change the order of these, the group
  * comparison functions rely on it.
@@ -1011,6 +1066,7 @@ typedef void (*MPI_T_event_cb_function) (MPI_T_event_instance event,
  * NULL handles
  */
 #define MPI_SESSION_NULL OMPI_PREDEFINED_GLOBAL(MPI_Session, ompi_mpi_instance_null)
+#define MPI_RC_HANDLE_NULL OMPI_PREDEFINED_GLOBAL(MPI_RC_handle, ompi_mpi_rc_op_handle_null)
 #define MPI_GROUP_NULL OMPI_PREDEFINED_GLOBAL(MPI_Group, ompi_mpi_group_null)
 #define MPI_COMM_NULL OMPI_PREDEFINED_GLOBAL(MPI_Comm, ompi_mpi_comm_null)
 #define MPI_REQUEST_NULL OMPI_PREDEFINED_GLOBAL(MPI_Request, ompi_request_null)
@@ -1147,6 +1203,8 @@ OMPI_DECLSPEC extern struct ompi_predefined_group_t ompi_mpi_group_empty;
 OMPI_DECLSPEC extern struct ompi_predefined_group_t ompi_mpi_group_null;
 
 OMPI_DECLSPEC extern struct ompi_predefined_instance_t ompi_mpi_instance_null;
+
+OMPI_DECLSPEC extern struct ompi_predefined_rc_op_handle_t ompi_mpi_rc_op_handle_null;
 
 OMPI_DECLSPEC extern struct ompi_predefined_request_t ompi_request_null;
 
@@ -3591,14 +3649,8 @@ OMPI_DECLSPEC  int PMPI_Session_create_errhandler (MPI_Session_errhandler_functi
                                                    MPI_Errhandler *errhandler);
 OMPI_DECLSPEC  int PMPI_Session_detach_buffer(MPI_Session session, void *buffer_addr, int *size);
 OMPI_DECLSPEC  int PMPI_Session_detach_buffer_c(MPI_Session session, void *buffer_addr, MPI_Count *size);
-OMPI_DECLSPEC  int PMPI_Session_finalize (MPI_Session *session);
 OMPI_DECLSPEC  int PMPI_Session_flush_buffer(MPI_Session session);
 OMPI_DECLSPEC  MPI_Session PMPI_Session_fromint(int session);
-OMPI_DECLSPEC  int PMPI_Session_get_errhandler(MPI_Session session, MPI_Errhandler *erhandler);
-OMPI_DECLSPEC  int PMPI_Session_get_info (MPI_Session session, MPI_Info *info_used);
-OMPI_DECLSPEC  int PMPI_Session_get_num_psets (MPI_Session session, MPI_Info info, int *npset_names);
-OMPI_DECLSPEC  int PMPI_Session_get_nth_pset (MPI_Session session, MPI_Info info, int n, int *len, char *pset_name);
-OMPI_DECLSPEC  int PMPI_Session_get_pset_info (MPI_Session session, const char *pset_name, MPI_Info *info_used);
 OMPI_DECLSPEC  int PMPI_Session_iflush_buffer(MPI_Session session, MPI_Request *request);
 OMPI_DECLSPEC  int PMPI_Session_init (MPI_Info info, MPI_Errhandler errhandler,
                                       MPI_Session *session);
@@ -3615,6 +3667,46 @@ OMPI_DECLSPEC  int PMPI_Ssend(const void *buf, int count, MPI_Datatype datatype,
                               int tag, MPI_Comm comm);
 OMPI_DECLSPEC  int PMPI_Ssend_c(const void *buf, MPI_Count count, MPI_Datatype datatype, int dest,
                                 int tag, MPI_Comm comm);
+OMPI_DECLSPEC  int MPI_Session_dyn_finalize_psetop(MPI_Session session, char * pset_name);    
+                             
+OMPI_DECLSPEC  int MPI_Session_dyn_v2a_psetop (MPI_Session session, int *op, char **input_sets, int ninput, char *** output_sets, int *noutput, MPI_Info info);
+OMPI_DECLSPEC  int MPI_Session_dyn_v2a_psetop_nb (MPI_Session session, int *op, char **input_sets, int ninput, char *** output_sets, int *noutput, MPI_Info info, MPI_Request *request);
+OMPI_DECLSPEC  int MPI_Session_dyn_v2a_query_psetop (MPI_Session session, char *coll_pset, char * input_pset, int *type, char ***output_psets, int *noutput);
+OMPI_DECLSPEC  int MPI_Session_dyn_v2a_query_psetop_nb (MPI_Session session, char *coll_pset, char * input_pset, int *type, char ***output_psets, int *noutput, MPI_Request *req);
+
+OMPI_DECLSPEC  int MPI_Session_dyn_v2b_rc_handle_add_op (MPI_Session session, int rc_type, char **input_names, int n_input_names, char **output_names, int n_output_names, MPI_Info info, MPI_RC_handle rc_op_handle);
+OMPI_DECLSPEC  int MPI_Session_dyn_v2b_rc_handle_add_pset_info (MPI_Session session, MPI_RC_handle rc_op_handle, char *pset_name, MPI_Info info);
+OMPI_DECLSPEC  int MPI_Session_dyn_v2b_rc_handle_create (MPI_Session session, MPI_RC_handle *rc_op_handle);
+OMPI_DECLSPEC  int MPI_Session_dyn_v2b_rc_handle_free (MPI_Session session, MPI_RC_handle *rc_op_handle);
+OMPI_DECLSPEC  int MPI_Session_dyn_v2b_rc_handle_get_num_ops (MPI_Session session, MPI_RC_handle rc_op_handle, int *num_ops);
+OMPI_DECLSPEC  int MPI_Session_dyn_v2b_rc_handle_get_num_output (MPI_Session session, MPI_RC_handle rc_op_handle, int op_index, int *num_psets);
+OMPI_DECLSPEC  int MPI_Session_dyn_v2b_rc_handle_get_op_type(MPI_Session session, MPI_RC_handle rc_op_handle, int op_index, int *op_type);
+OMPI_DECLSPEC  int MPI_Session_dyn_v2b_rc_handle_get_output_pset (MPI_Session session, MPI_RC_handle rc_op_handle, int op_index, int name_index, int *pset_len, char *pset_name);                                                 
+
+OMPI_DECLSPEC  int MPI_Session_dyn_v2b_psetop (MPI_Session session, MPI_RC_handle rc_handle);
+OMPI_DECLSPEC  int MPI_Session_dyn_v2b_psetop_nb (MPI_Session session, MPI_RC_handle rc_handle, MPI_Request *req);
+OMPI_DECLSPEC  int MPI_Session_dyn_v2b_query_psetop (MPI_Session session, char *coll_pset, char * input_pset, MPI_RC_handle *rc_op_handle);
+OMPI_DECLSPEC  int MPI_Session_dyn_v2b_query_psetop_nb (MPI_Session session, char *coll_pset, char * input_pset, MPI_RC_handle *rc_op_handle, MPI_Request *req);
+
+OMPI_DECLSPEC  int PMPI_Session_finalize (MPI_Session *session);
+OMPI_DECLSPEC  int PMPI_Session_get_errhandler(MPI_Session session, MPI_Errhandler *erhandler);
+OMPI_DECLSPEC  int PMPI_Session_get_info (MPI_Session session, MPI_Info *info_used);
+//OMPI_DECLSPEC  int MPI_Session_get_pset_data (MPI_Session session, const char *pset_name, char **keys, int nkeys, int wait, MPI_Info *info_used);
+OMPI_DECLSPEC  int MPI_Session_get_pset_data (MPI_Session session, char *coll_pset_name, char *pset_name, char **keys, int nkeys, int wait, MPI_Info *info_used);
+OMPI_DECLSPEC  int MPI_Session_get_pset_data_nb (MPI_Session session, char *coll_pset_name, char *pset_name, char **keys, int nkeys, int wait, MPI_Info *info_used, MPI_Request *req);
+
+OMPI_DECLSPEC  int PMPI_Session_get_num_psets (MPI_Session session, MPI_Info info, int *npset_names);
+OMPI_DECLSPEC  int PMPI_Session_get_nth_pset (MPI_Session session, MPI_Info info, int n, int *len, char *pset_name);
+OMPI_DECLSPEC  int PMPI_Session_get_pset_info (MPI_Session session, const char *pset_name, MPI_Info *info_used);
+OMPI_DECLSPEC  int PMPI_Session_pset_create_op(MPI_Session session, int op, char *pset1, char *pset2, 
+                                              char *pset_result, MPI_Info *info);
+OMPI_DECLSPEC  int MPI_Session_pset_barrier(MPI_Session session, char **pset_names, int num_psets, MPI_Info info);
+OMPI_DECLSPEC  int MPI_Session_pset_barrier_nb(MPI_Session session, char **pset_names, int num_psets, MPI_Info info, MPI_Request *req);
+OMPI_DECLSPEC  int MPI_Session_pset_from_group(MPI_Session session, char *pset_name, MPI_Group group);
+OMPI_DECLSPEC  int PMPI_Session_request_res_change(MPI_Session session, int delta, char *delta_pset, int rc_type, MPI_Info *info);
+OMPI_DECLSPEC  int PMPI_Session_set_errhandler(MPI_Session session, MPI_Errhandler erhandler);
+OMPI_DECLSPEC  int PMPI_Session_set_info (MPI_Session session, MPI_Info info);
+OMPI_DECLSPEC  int MPI_Session_set_pset_data (MPI_Session session, const char *pset_name, MPI_Info info_used);
 OMPI_DECLSPEC  int PMPI_Start(MPI_Request *request);
 OMPI_DECLSPEC  int PMPI_Startall(int count, MPI_Request array_of_requests[]);
 OMPI_DECLSPEC  int PMPI_Status_c2f(const MPI_Status *c_status, MPI_Fint *f_status);

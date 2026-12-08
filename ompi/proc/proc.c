@@ -44,11 +44,14 @@
 #include "opal/util/argv.h"
 
 #include "ompi/proc/proc.h"
+#include "ompi/communicator/communicator.h"
 #include "ompi/datatype/ompi_datatype.h"
 #include "ompi/runtime/mpiruntime.h"
 #include "ompi/runtime/ompi_modex.h"
 #include "ompi/runtime/params.h"
 #include "ompi/mca/pml/pml.h"
+
+#define OPAL_JOBID_CONTINUOUS 0
 
 opal_list_t  ompi_proc_list = {{0}};
 static opal_mutex_t ompi_proc_lock;
@@ -115,6 +118,17 @@ static void ompi_proc_jobid_learn_nolock (ompi_jobid_t jobid)
     ompi_proc_jobids[ompi_proc_num_jobids++] = jobid;
 }
 
+/* DPP: processes of our own job can be added after launch (PSet operations such
+ * as GROW). ompi_proc_complete_init() only learned the locality of the processes
+ * that existed at launch, and the job-level data cached by our PMIx client
+ * predates the new ones. Without help, node-local newcomers are treated as remote
+ * here while they treat us as local - btl/sm and locality-aware collectives
+ * (e.g. coll/han) then disagree. These track the current set of local peers. */
+static char **ompi_proc_dyn_local_peers = NULL;
+static uint32_t ompi_proc_dyn_job_size = 0;
+/* protects the two above. Lock order: ompi_proc_lock before ompi_proc_dyn_lock */
+static opal_mutex_t ompi_proc_dyn_lock = OPAL_MUTEX_STATIC_INIT;
+
 OBJ_CLASS_INSTANCE(
     ompi_proc_t,
     opal_proc_t,
@@ -152,6 +166,167 @@ void ompi_proc_destruct(ompi_proc_t* proc)
     opal_list_remove_item(&ompi_proc_list, (opal_list_item_t*)proc);
     opal_hash_table_remove_value_ptr (&ompi_proc_hash, &proc->super.proc_name, sizeof (proc->super.proc_name));
     opal_mutex_unlock (&ompi_proc_lock);
+}
+
+static pmix_status_t ompi_proc_dyn_get_job_value (const char *key, pmix_value_t **val)
+{
+    pmix_proc_t wildcard;
+    pmix_info_t info;
+    pmix_status_t rc;
+
+    PMIX_LOAD_PROCID(&wildcard, opal_process_info.myprocid.nspace, PMIX_RANK_WILDCARD);
+    PMIX_INFO_LOAD(&info, PMIX_GET_REFRESH_CACHE, NULL, PMIX_BOOL);
+    rc = PMIx_Get(&wildcard, key, &info, 1, val);
+    PMIX_INFO_DESTRUCT(&info);
+
+    return rc;
+}
+
+static void ompi_proc_dyn_refresh_local_peers (void)
+{
+    pmix_value_t *val = NULL;
+    pmix_status_t rc;
+
+    /* DPP: PRRTE re-registers the job after a PSet operation, but our PMIx client
+     * keeps the job info it got at connect time: PMIX_GET_REFRESH_CACHE only
+     * re-fetches modex data, not the per-process info of the registration
+     * (PMIX_LOCAL_RANK, PMIX_NODE_RANK, PMIX_LOCALITY_STRING, PMIX_HOSTNAME, ...),
+     * so for processes added later those keys were NOT_FOUND. Re-fetch the
+     * current job info from the server. */
+    rc = PMIx_Get_job_data ();
+    if (PMIX_SUCCESS != rc) {
+        opal_output_verbose (5, ompi_comm_output,
+                             "proc: could not re-fetch job info: %s", PMIx_Error_string (rc));
+    }
+
+    rc = ompi_proc_dyn_get_job_value (PMIX_LOCAL_PEERS, &val);
+    if (PMIX_SUCCESS == rc && NULL != val && PMIX_STRING == val->type) {
+        opal_argv_free (ompi_proc_dyn_local_peers);
+        ompi_proc_dyn_local_peers = opal_argv_split (val->data.string, ',');
+        /* keep the number of local peers (excluding myself) in sync */
+        opal_process_info.num_local_peers = opal_argv_count (ompi_proc_dyn_local_peers) - 1;
+    }
+    if (NULL != val) {
+        PMIX_VALUE_RELEASE(val);
+        val = NULL;
+    }
+
+    rc = ompi_proc_dyn_get_job_value (PMIX_JOB_SIZE, &val);
+    if (PMIX_SUCCESS == rc && NULL != val) {
+        PMIX_VALUE_GET_NUMBER(rc, val, ompi_proc_dyn_job_size, uint32_t);
+    }
+    if (NULL != val) {
+        PMIX_VALUE_RELEASE(val);
+    }
+}
+
+/* call with ompi_proc_dyn_lock held */
+static bool ompi_proc_dyn_is_local_peer (ompi_vpid_t vpid)
+{
+    for (int i = 0 ; NULL != ompi_proc_dyn_local_peers && NULL != ompi_proc_dyn_local_peers[i] ; ++i) {
+        if (vpid == strtoul (ompi_proc_dyn_local_peers[i], NULL, 10)) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+static inline bool ompi_proc_dyn_is_late (const opal_process_name_t *name)
+{
+    return name->jobid == OMPI_PROC_MY_NAME->jobid && name->vpid >= opal_process_info.num_procs;
+}
+
+/* call with ompi_proc_dyn_lock held */
+static inline bool ompi_proc_dyn_view_is_stale (ompi_vpid_t vpid)
+{
+    /* only go to the PMIx server if our cached view predates this process */
+    return !ompi_proc_dyn_is_local_peer (vpid) && vpid >= ompi_proc_dyn_job_size;
+}
+
+/**
+ * Refresh the view of the local peers for a process of my job that was added
+ * after launch, if needed. Call this without ompi_proc_lock held, so the round
+ * trip to the PMIx server does not block other threads looking up processes.
+ */
+static void ompi_proc_dyn_prepare (const opal_process_name_t *name)
+{
+    if (!ompi_proc_dyn_is_late (name)) {
+        return;
+    }
+
+    opal_mutex_lock (&ompi_proc_dyn_lock);
+    if (ompi_proc_dyn_view_is_stale (name->vpid)) {
+        ompi_proc_dyn_refresh_local_peers ();
+    }
+    opal_mutex_unlock (&ompi_proc_dyn_lock);
+}
+
+/**
+ * Set the locality of a process of my job that was added after I was launched
+ *
+ * @param[in] proc ompi process structure (flags default to OPAL_PROC_NON_LOCAL)
+ *
+ * Processes that existed at launch are handled by ompi_proc_complete_init().
+ * Normally ompi_proc_dyn_prepare() already refreshed the view; callers that
+ * could not (ompi_proc_for_name_nolock() with the lock held) refresh here.
+ */
+static void ompi_proc_dyn_set_locality (ompi_proc_t *proc)
+{
+    ompi_vpid_t vpid = OMPI_CAST_RTE_NAME(&proc->super.proc_name)->vpid;
+    uint16_t u16, *u16ptr = &u16;
+    char *val = NULL;
+    bool local;
+    int ret;
+
+    if (!ompi_proc_dyn_is_late (&proc->super.proc_name)) {
+        return;
+    }
+
+    opal_mutex_lock (&ompi_proc_dyn_lock);
+    if (ompi_proc_dyn_view_is_stale (vpid)) {
+        ompi_proc_dyn_refresh_local_peers ();
+    }
+    local = ompi_proc_dyn_is_local_peer (vpid);
+    opal_mutex_unlock (&ompi_proc_dyn_lock);
+
+    if (!local) {
+        return;
+    }
+
+    /* best: the relative locality computed by PMIx; next: compute it from the
+     * peer's locality string like ompi_rte_init() does for the processes known at
+     * launch; otherwise all we know is that the process shares our node */
+    OPAL_MODEX_RECV_VALUE_OPTIONAL(ret, PMIX_LOCALITY, &proc->super.proc_name, &u16ptr, PMIX_UINT16);
+    if (OPAL_SUCCESS == ret && OPAL_PROC_ON_LOCAL_NODE(u16)) {
+        proc->super.proc_flags = u16;
+        return;
+    }
+
+    u16 = OPAL_PROC_ON_CLUSTER | OPAL_PROC_ON_CU | OPAL_PROC_ON_NODE;
+    if (NULL != opal_process_info.locality) {
+        OPAL_MODEX_RECV_VALUE_OPTIONAL(ret, PMIX_LOCALITY_STRING, &proc->super.proc_name,
+                                       &val, PMIX_STRING);
+        if (OPAL_SUCCESS == ret && NULL != val) {
+            uint16_t rel = opal_hwloc_compute_relative_locality (opal_process_info.locality, val);
+            if (OPAL_PROC_ON_LOCAL_NODE(rel)) {
+                u16 = rel;
+            }
+            free (val);
+        }
+    }
+    proc->super.proc_flags = u16;
+
+    /* store it like ompi_rte_init() does, so other users of PMIX_LOCALITY agree */
+    {
+        pmix_value_t pval;
+        pmix_proc_t rproc;
+
+        pval.type = PMIX_UINT16;
+        pval.data.uint16 = u16;
+        OPAL_PMIX_CONVERT_NAME(&rproc, &proc->super.proc_name);
+        (void) PMIx_Store_internal (&rproc, PMIX_LOCALITY, &pval);
+    }
 }
 
 /**
@@ -336,6 +511,8 @@ static ompi_proc_t *ompi_proc_for_name_nolock (const opal_process_name_t proc_na
 
     /* Leave the proc a skeleton; locality and the peer's architecture
      * are filled in when the PML builds the BML endpoint. */
+    /* DPP: a process of my job added after launch needs its locality looked up */
+    ompi_proc_dyn_set_locality (proc);
 exit:
     return proc;
 }
@@ -350,6 +527,8 @@ opal_proc_t *ompi_proc_for_name (const opal_process_name_t proc_name)
     if (OPAL_SUCCESS == ret) {
         return &proc->super;
     }
+
+    ompi_proc_dyn_prepare (&proc_name);
 
     opal_mutex_lock (&ompi_proc_lock);
 
@@ -446,26 +625,34 @@ static int ompi_proc_compare_vid (opal_list_item_t **a, opal_list_item_t **b)
 int ompi_proc_complete_init(void)
 {
     opal_process_name_t wildcard_rank;
+    opal_process_name_t opal_proc;
     ompi_proc_t *proc;
     int ret, errcode = OMPI_SUCCESS;
     char *val = NULL;
+    char **peers;
 
     opal_mutex_lock (&ompi_proc_lock);
+
+    opal_proc.jobid = OMPI_PROC_MY_NAME->jobid;
 
     /* Add all local peers first */
     wildcard_rank.jobid = OMPI_PROC_MY_NAME->jobid;
     wildcard_rank.vpid = OMPI_NAME_WILDCARD->vpid;
     /* retrieve the local peers */
-    OPAL_MODEX_RECV_VALUE(ret, PMIX_LOCAL_PEERS,
+    OPAL_MODEX_RECV_VALUE_OPTIONAL(ret, PMIX_LOCAL_PEERS,
                           &wildcard_rank, &val, PMIX_STRING);
     if (OPAL_SUCCESS == ret && NULL != val) {
-        char **peers = opal_argv_split(val, ',');
+        peers = opal_argv_split(val, ',');
         int i;
         free(val);
         for (i=0; NULL != peers[i]; i++) {
             ompi_vpid_t local_rank = strtoul(peers[i], NULL, 10);
             uint16_t u16, *u16ptr = &u16;
             if (OMPI_PROC_MY_NAME->vpid == local_rank) {
+                continue;
+            }
+            opal_proc.vpid=local_rank;
+            if( NULL != ompi_proc_lookup(opal_proc)){
                 continue;
             }
             ret = ompi_proc_allocate (OMPI_PROC_MY_NAME->jobid, local_rank, &proc);
@@ -494,11 +681,21 @@ int ompi_proc_complete_init(void)
     /* Do not force-create every remote rank. Groups keep sentinels;
      * the PML materializes a skeleton on first use. */
 
-    opal_list_sort (&ompi_proc_list, ompi_proc_compare_vid);
+    opal_list_sort (&ompi_proc_list, ompi_proc_compare_vid);    
 
     opal_mutex_unlock (&ompi_proc_lock);
 
     return errcode;
+}
+
+int ompi_proc_list_sort(){
+    int ret;
+
+    opal_mutex_lock (&ompi_proc_lock);
+    ret=opal_list_sort (&ompi_proc_list, ompi_proc_compare_vid);
+    opal_mutex_unlock (&ompi_proc_lock);
+
+    return ret;
 }
 
 int ompi_proc_finalize (void)
@@ -535,10 +732,11 @@ int ompi_proc_finalize (void)
     OBJ_DESTRUCT(&ompi_proc_lock);
     OBJ_DESTRUCT(&ompi_proc_hash);
 
-    free (ompi_proc_jobids);
-    ompi_proc_jobids = NULL;
-    ompi_proc_num_jobids = 0;
-    ompi_proc_max_jobids = 0;
+    opal_mutex_lock (&ompi_proc_dyn_lock);
+    opal_argv_free (ompi_proc_dyn_local_peers);
+    ompi_proc_dyn_local_peers = NULL;
+    ompi_proc_dyn_job_size = 0;
+    opal_mutex_unlock (&ompi_proc_dyn_lock);
 
     return OMPI_SUCCESS;
 }
@@ -707,6 +905,7 @@ ompi_proc_t * ompi_proc_find ( const ompi_process_name_t * name )
 
     /* return the proc-struct which matches this jobid+process id */
     mask = OMPI_RTE_CMP_JOBID | OMPI_RTE_CMP_VPID;
+    ompi_proc_dyn_prepare (name);
     opal_mutex_lock (&ompi_proc_lock);
     OPAL_LIST_FOREACH(proc, &ompi_proc_list, ompi_proc_t) {
         if (OPAL_EQUAL == ompi_rte_compare_name_fields(mask, &proc->super.proc_name, name)) {
@@ -825,6 +1024,7 @@ ompi_proc_find_and_add(const ompi_process_name_t * name, bool* isnew)
 
     /* return the proc-struct which matches this jobid+process id */
     mask = OMPI_RTE_CMP_JOBID | OMPI_RTE_CMP_VPID;
+    ompi_proc_dyn_prepare (name);
     opal_mutex_lock (&ompi_proc_lock);
 
     /* This is the runtime introducing a proc to us -- through
@@ -848,7 +1048,11 @@ ompi_proc_find_and_add(const ompi_process_name_t * name, bool* isnew)
      */
     if (NULL == rproc) {
         *isnew = true;
-        ompi_proc_allocate (name->jobid, name->vpid, &rproc);
+        if (OMPI_SUCCESS == ompi_proc_allocate (name->jobid, name->vpid, &rproc)) {
+            /* processes of my job that were added after launch (e.g. received from
+             * the remote side in Intercomm_create_from_groups) */
+            ompi_proc_dyn_set_locality (rproc);
+        }
     }
 
     opal_mutex_unlock (&ompi_proc_lock);

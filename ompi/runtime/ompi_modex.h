@@ -41,6 +41,7 @@
 #define OMPI_MODEX_H
 
 #include "ompi_config.h"
+#include "opal/mca/pmix/pmix-internal.h"
 
 BEGIN_C_DECLS
 
@@ -53,8 +54,11 @@ struct ompi_proc_t;
  * PMIx names a collective by its participants alone, and this fence is
  * over every proc of the job: nothing may fence over that same set until
  * ompi_modex_wait_if_needed() has completed it.
+ *
+ * DPP: procs/nprocs name the participants (the launch PSet of a process
+ * started by a resource change); NULL/0 means the whole job.
  */
-OMPI_DECLSPEC int ompi_modex_start_exchange(void);
+OMPI_DECLSPEC int ompi_modex_start_exchange(const pmix_proc_t *procs, size_t nprocs);
 
 /** True once the collect fence has completed, or there is no fence. */
 OMPI_DECLSPEC bool ompi_modex_all_ready(void);

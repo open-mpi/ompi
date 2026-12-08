@@ -543,6 +543,29 @@ EXTRA_DIST = $(prototype_sources) \
 
 # functions that do not require profiling implementations.
 libmpi_c_la_SOURCES = \
+        session_dyn_finalize_psetop.c \
+        session_dyn_v2a_psetop.c \
+        session_dyn_v2a_psetop_nb.c \
+        session_dyn_v2a_query_psetop.c \
+        session_dyn_v2a_query_psetop_nb.c \
+        session_dyn_v2b_psetop.c \
+        session_dyn_v2b_psetop_nb.c \
+        session_dyn_v2b_query_psetop.c \
+        session_dyn_v2b_query_psetop_nb.c \
+        session_dyn_v2b_rc_handle_add_op.c \
+        session_dyn_v2b_rc_handle_add_pset_info.c \
+        session_dyn_v2b_rc_handle_create.c \
+        session_dyn_v2b_rc_handle_free.c \
+        session_dyn_v2b_rc_handle_get_num_ops.c \
+        session_dyn_v2b_rc_handle_get_num_output.c \
+        session_dyn_v2b_rc_handle_get_op_type.c \
+        session_dyn_v2b_rc_handle_get_output_pset.c \
+        session_get_pset_data.c \
+        session_get_pset_data_nb.c \
+        session_pset_barrier.c \
+        session_pset_barrier_nb.c \
+        session_pset_from_group.c \
+        session_set_pset_data.c \
         ompi_isendrecv.c \
         ompi_sendrecv.c \
         ompi_abi_fortran.c

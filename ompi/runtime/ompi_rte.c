@@ -882,6 +882,7 @@ int ompi_rte_init(int *pargc, char ***pargv)
             /* if we are a singleton, then we have no local peers */
             opal_process_info.num_local_peers = 0;
         } else {
+            /* DPP: TODO check */
             ret = OPAL_ERR_BAD_PARAM;
             error = "local peers";
             goto error;
@@ -975,6 +976,192 @@ static bool check_file(const char *root, const char *path)
     }
 
     return true;
+}
+
+int ompi_rte_refresh_job_size(){
+    int ret;
+    pmix_status_t rc;
+
+    uint32_t u32, *u32ptr;
+    u32ptr = &u32;
+    
+    char * error;
+
+    opal_process_name_t pname;
+    /*
+    size_t sz;
+    pmix_proc_t proc_name;
+    strcpy(proc_name.nspace,opal_process_info.myprocid.nspace);
+    proc_name.rank=PMIX_RANK_WILDCARD;
+    bool refresh=true;
+    pmix_info_t info;
+    pmix_value_t *value;
+    PMIX_INFO_CONSTRUCT(&info);
+    PMIX_INFO_LOAD(&info, PMIX_GET_REFRESH_CACHE, &refresh, PMIX_BOOL);
+    rc = PMIx_Get(&proc_name, PMIX_JOB_SIZE, &info, 1, &value);
+    u32=value->data.uint32;
+    */
+    /* get job size */
+    pname.jobid = opal_process_info.my_name.jobid;
+    pname.vpid = OPAL_VPID_WILDCARD;
+    OPAL_MODEX_RECV_VALUE(rc, PMIX_JOB_SIZE,
+                                   &pname, &u32ptr, PMIX_UINT32);
+    if (PMIX_SUCCESS != rc) {
+        if (opal_process_info.is_singleton) {
+            /* just assume 1 */
+            u32 = 1;
+        } else {
+            ret = opal_pmix_convert_status(rc);
+            error = "job size";
+            goto error;
+        }
+    }
+    opal_process_info.num_procs = u32;
+
+    /* get universe size */
+    OPAL_MODEX_RECV_VALUE(rc, PMIX_UNIV_SIZE,
+                                   &pname, &u32ptr, PMIX_UINT32);
+    if (PMIX_SUCCESS != rc) {
+        if (opal_process_info.is_singleton) {
+            /* just assume 1 */
+            u32 = 1;
+        } else {
+            /* default to job size */
+            u32 = opal_process_info.num_procs;
+        }
+    }
+    opal_process_info.univ_size = u32;
+    return OPAL_SUCCESS;
+
+    error:
+    if (OPAL_ERR_SILENT != ret ) {
+        opal_show_help("help-mpi-runtime.txt",
+                       "mpi_init:startup:internal-failure",
+                       true, "MPI runtime init", "RTE init",
+                       error, opal_strerror(ret), ret);
+    }
+    return ret;
+}
+
+int ompi_rte_refresh_peers(bool self){
+    int ret;
+    pmix_status_t rc;
+    char *error=NULL;
+    
+    char **peers;
+    uint16_t u16, *u16ptr;
+    u16ptr = &u16;
+    char *val;
+    size_t i;
+    pmix_value_t pval;
+    
+    opal_process_name_t pname;
+    pmix_proc_t rproc;
+
+    pname.jobid = opal_process_info.my_name.jobid;
+    pname.vpid = OPAL_VPID_WILDCARD;
+
+    if(self){
+        /* get our local rank from PMIx */
+        OPAL_MODEX_RECV_VALUE(rc, PMIX_LOCAL_RANK,
+                                       &opal_process_info.my_name, &u16ptr, PMIX_UINT16);
+        if (PMIX_SUCCESS != rc) {
+            if (opal_process_info.is_singleton) {
+                /* just assume 0 */
+                u16 = 0;
+            } else {
+                ret = opal_pmix_convert_status(rc);
+                error = "local rank";
+                goto error;
+            }
+        }
+        opal_process_info.my_local_rank = u16;
+
+        /* get our node rank from PMIx */
+        OPAL_MODEX_RECV_VALUE(rc, PMIX_NODE_RANK,
+                                       &opal_process_info.my_name, &u16ptr, PMIX_UINT16);
+        if (PMIX_SUCCESS != rc) {
+            if (opal_process_info.is_singleton) {
+                /* just assume 0 */
+                u16 = 0;
+            } else {
+                /* we may be in an environment that doesn't quite adhere
+                 * to the Standard - we can safely assume it is the same
+                 * as the local rank as such environments probably aren't
+                 * going to care */
+                u16 = opal_process_info.my_local_rank;
+            }
+        }
+        opal_process_info.my_node_rank = u16;
+    }
+
+     /* retrieve the local peers - defaults to local node */
+    val = NULL;
+    OPAL_MODEX_RECV_VALUE(rc, PMIX_LOCAL_PEERS,
+                          &pname, &val, PMIX_STRING);
+    if (PMIX_SUCCESS == rc && NULL != val) {
+        peers = opal_argv_split(val, ',');
+        free(val);
+    } else {
+        ret = opal_pmix_convert_status(rc);
+        error = "local peers";
+        goto error;
+    }
+    /* if we were unable to retrieve the #local peers, set it here */
+    
+    opal_process_info.num_local_peers = opal_argv_count(peers) - 1;
+    
+    /* if my local rank if too high, then that's an error */
+    if (opal_process_info.num_local_peers < opal_process_info.my_local_rank) {
+        ret = OPAL_ERR_BAD_PARAM;
+        error = "num local peers";
+        goto error;
+    }
+
+    /* set the locality */
+    if (NULL != peers) {
+        pname.jobid = opal_process_info.my_name.jobid;
+        for (i=0; NULL != peers[i]; i++) {
+            pname.vpid = strtoul(peers[i], NULL, 10);
+            if (pname.vpid == opal_process_info.my_name.vpid) {
+                /* we are fully local to ourselves */
+                u16 = OPAL_PROC_ALL_LOCAL;
+            } else {
+                val = NULL;
+                OPAL_MODEX_RECV_VALUE(rc, PMIX_LOCALITY_STRING,
+                                               &pname, &val, PMIX_STRING);
+                if (PMIX_SUCCESS == rc && NULL != val) {
+                    u16 = opal_hwloc_compute_relative_locality(opal_process_info.locality, val);
+                    free(val);
+                } else {
+                    /* all we can say is that it shares our node */
+                    u16 = OPAL_PROC_ON_CLUSTER | OPAL_PROC_ON_CU | OPAL_PROC_ON_NODE;
+                }
+            }
+            pval.type = PMIX_UINT16;
+            pval.data.uint16 = u16;
+            OPAL_PMIX_CONVERT_NAME(&rproc, &pname);
+            rc = PMIx_Store_internal(&rproc, PMIX_LOCALITY, &pval);
+            if (PMIX_SUCCESS != rc) {
+                ret = opal_pmix_convert_status(rc);
+                error = "local store of locality";
+                opal_argv_free(peers);
+                goto error;
+            }
+        }
+        opal_argv_free(peers);
+    }
+
+    return OPAL_SUCCESS;
+
+    error:
+    if (OPAL_ERR_SILENT != ret ) {
+        opal_show_help("help-mpi-runtime.txt",
+                       "mpi_init:startup:internal-failure",
+                       true, "MPI runtime init", "RTE init",
+                       error, opal_strerror(ret), ret);
+    }
+    return ret;
 }
 
 int ompi_rte_finalize(void)
@@ -1256,6 +1443,7 @@ static int _setup_job_session_dir(char **sdir)
     return OPAL_SUCCESS;
 }
 
+
 static int _setup_proc_session_dir(char **sdir)
 {
     int rc;
@@ -1276,3 +1464,5 @@ static int _setup_proc_session_dir(char **sdir)
     destroy_proc_session_dir = true;
     return OPAL_SUCCESS;
 }
+
+

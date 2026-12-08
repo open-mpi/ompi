@@ -159,6 +159,12 @@ int ompi_group_union (ompi_group_t* group1, ompi_group_t* group2,
         return MPI_ERR_GROUP;
     }
 
+    /* the new group got the instance of group1. A predefined group like MPI_GROUP_EMPTY
+     * has none, take the one of group2 then: MPI_Comm_create_from_group needs it */
+    if (NULL == new_group_pointer->grp_instance) {
+        new_group_pointer->grp_instance = group2->grp_instance;
+    }
+
     /* fill in the new group list */
 
     /* put group1 elements in the list */

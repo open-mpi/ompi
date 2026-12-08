@@ -2158,6 +2158,58 @@ static int ompi_comm_set_predefined_attributes (ompi_communicator_t *comm)
                               MPI_TAG_UB, mca_pml.pml_max_tag, true);
 }
 
+/* DPP: a group built from a PSet may contain processes that were added to our job
+ * after launch (e.g. by a GROW). Upstream relies on all node-local peers being
+ * added to the PML at init, so that node-local transports (btl/sm) can receive
+ * from them at any time. Resolve such members (which also determines their
+ * locality, see ompi_proc_dyn_set_locality) and add them to the PML. This must
+ * happen after the CID agreement (it is a barrier over the group, so every member
+ * is initialized and its modex data is available) but before the first message
+ * is exchanged: a node-local peer may send to us as soon as it is activated,
+ * and btl/sm can only receive from peers it has set up. */
+static int ompi_comm_add_dynamic_group_procs (ompi_group_t *group)
+{
+    ompi_proc_t **procs;
+    size_t nprocs = 0;
+    int rc = OMPI_SUCCESS;
+
+    if (0 == group->grp_proc_count) {
+        return OMPI_SUCCESS;
+    }
+
+    procs = (ompi_proc_t **) malloc (group->grp_proc_count * sizeof (ompi_proc_t *));
+    if (NULL == procs) {
+        return OMPI_ERR_OUT_OF_RESOURCE;
+    }
+
+    for (int i = 0 ; i < group->grp_proc_count ; ++i) {
+        /* works for dense and sparse groups */
+        opal_process_name_t name = ompi_group_get_proc_name (group, i);
+        ompi_proc_t *proc;
+
+        /* only processes of my job that did not exist when I was launched */
+        if (name.jobid != OMPI_PROC_MY_NAME->jobid || name.vpid < opal_process_info.num_procs) {
+            continue;
+        }
+
+        proc = ompi_group_get_proc_ptr (group, i, true);
+        if (NULL == proc) {
+            rc = OMPI_ERR_OUT_OF_RESOURCE;
+            break;
+        }
+        if (proc != ompi_proc_local_proc) {
+            procs[nprocs++] = proc;
+        }
+    }
+
+    if (OMPI_SUCCESS == rc && 0 < nprocs) {
+        rc = MCA_PML_CALL(add_procs(procs, nprocs));
+    }
+
+    free (procs);
+    return rc;
+}
+
 int ompi_comm_create_from_group (ompi_group_t *group, const char *tag, opal_info_t *info,
                                  ompi_errhandler_t *errhandler, ompi_communicator_t **newcomm)
 {
@@ -2176,6 +2228,14 @@ int ompi_comm_create_from_group (ompi_group_t *group, const char *tag, opal_info
                             OMPI_COMM_CID_GROUP_NEW);
     if ( OMPI_SUCCESS != rc ) {
         OBJ_RELEASE(newcomp);
+        return rc;
+    }
+
+    /* DPP: the CID agreement above involved every member of the group, so all of them
+     * are initialized and have published their modex data. Set up the members that were
+     * added after launch now, before the first message is exchanged in the activation. */
+    rc = ompi_comm_add_dynamic_group_procs (group);
+    if ( OMPI_SUCCESS != rc ) {
         return rc;
     }
 
