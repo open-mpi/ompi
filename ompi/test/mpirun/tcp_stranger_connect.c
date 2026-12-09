@@ -103,7 +103,8 @@ static const char *stranger_flavor_name(enum stranger_flavor flavor)
 
 static int stranger_dial(int port)
 {
-    struct sockaddr_in sin;
+    struct sockaddr_in sin, local;
+    socklen_t local_len = sizeof(local);
     struct timeval tv;
     int sd = socket(AF_INET, SOCK_STREAM, 0);
 
@@ -118,6 +119,18 @@ static int stranger_dial(int port)
     sin.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
 
     if (0 > connect(sd, (struct sockaddr *) &sin, sizeof(sin))) {
+        close(sd);
+        return -1;
+    }
+
+    /* Dialling a loopback port that nothing is listening on can still
+     * succeed: if the kernel happens to pick that same port as our
+     * source port, TCP simultaneous open connects the socket to itself,
+     * and everything we write comes straight back to us.  Linux does
+     * this whenever the window falls inside its ephemeral port range.
+     * Nobody is listening there, so treat it as such. */
+    if (0 > getsockname(sd, (struct sockaddr *) &local, &local_len) ||
+        local.sin_port == sin.sin_port) {
         close(sd);
         return -1;
     }
