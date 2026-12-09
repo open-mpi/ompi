@@ -16,6 +16,8 @@
 !   derived datatype built for a non-contiguous (strided) buffer
 ! - a derived datatype for a strided section can describe more than
 !   INT_MAX elements
+! - MPI_Allgatherv_init with MPI_IN_PLACE does not free a datatype it
+!   never built
 ! - persistent collectives keep the derived datatype built for a
 !   non-contiguous buffer until the request is freed
 ! - MPI_Psend_init / MPI_Precv_init reject non-contiguous buffers,
@@ -47,6 +49,10 @@ program fortran_binding_fixes_f08
     character(len=1), allocatable :: hbuf(:)
     integer(kind=MPI_COUNT_KIND) :: hcount
     integer :: hstat
+    integer, allocatable :: agv_counts(:), agv_displs(:)
+    integer, allocatable, asynchronous :: agv_buf(:)
+    type(MPI_Request) :: agv_req
+    integer :: agv_k
     integer :: k
     integer :: pbuf(2*n)
     type(MPI_Comm) :: badcomm
@@ -225,6 +231,32 @@ program fortran_binding_fixes_f08
     call MPI_Error_class(ierr, i)
     if (i /= MPI_ERR_KEYVAL) nfail = nfail + 1
     call report('comm get/set attr invalid args', nfail)
+
+    ! persistent allgatherv with MPI_IN_PLACE, started twice
+    allocate(agv_counts(nprocs), agv_displs(nprocs), agv_buf(nprocs))
+    do i = 1, nprocs
+        agv_counts(i) = 1
+        agv_displs(i) = i - 1
+    end do
+    call MPI_Allgatherv_init(MPI_IN_PLACE, 0, MPI_DATATYPE_NULL, agv_buf, agv_counts, &
+                             agv_displs, MPI_INTEGER, MPI_COMM_WORLD, MPI_INFO_NULL, &
+                             agv_req, ierr)
+    if (ierr /= MPI_SUCCESS) then
+        nfail = nfail + 1
+    else
+        do agv_k = 1, 2
+            agv_buf = -1
+            agv_buf(rank + 1) = 100 * rank + agv_k
+            call MPI_Start(agv_req)
+            call MPI_Wait(agv_req, MPI_STATUS_IGNORE)
+            do i = 1, nprocs
+                if (agv_buf(i) /= 100 * (i - 1) + agv_k) nfail = nfail + 1
+            end do
+        end do
+        call MPI_Request_free(agv_req)
+    end if
+    deallocate(agv_counts, agv_displs, agv_buf)
+    call report('allgatherv_init in place', nfail)
 
     ! startall with count 0 and a negative count
     call MPI_Startall(0, reqs, ierr)
