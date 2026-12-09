@@ -8,6 +8,10 @@ Open MPI version v6.0.0
 --------------------------
 :Date: ...fill me in...
 
+- Request completion and status functions now follow the MPI standard
+  requirements when reporting errors, including for generalized
+  requests whose ``free_fn`` callback fails.
+
 - Updated the embedded hwloc to v2.15.0.
 
 - OpenSHMEM static symmetric storage is now limited to writable loadable
