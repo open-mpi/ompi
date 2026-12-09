@@ -55,5 +55,5 @@ PROTOTYPE ERROR_CLASS session_get_pset_info (SESSION session, STRING pset_name, 
         rc = MPI_ERR_ARG;
     }
 
-    return OMPI_ERRHANDLER_INVOKE(session, rc, FUNC_NAME);
+    OMPI_ERRHANDLER_RETURN(rc, session, rc, FUNC_NAME);
 }

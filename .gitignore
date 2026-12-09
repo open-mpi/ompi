@@ -690,3 +690,4 @@ ompi/mpi/fortran/use-mpi-ignore-tkr/*_generated.F90
 ompi/mpi/fortran/use-mpi-ignore-tkr/base/*_generated.c
 
 .vscode/
+dynres_docs/_build/

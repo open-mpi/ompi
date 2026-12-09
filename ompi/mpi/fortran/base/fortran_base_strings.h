@@ -128,6 +128,23 @@ BEGIN_C_DECLS
     OMPI_DECLSPEC int ompi_fortran_multiple_argvs_f2c(int count, char *array, int len,
                                                       char ****argv);
 
+
+    /**
+     * Copies C string array into pre-allocated fortran string array
+     * @param c_array the C array of strings
+     * @param num_strings the number of strings contained in c_array
+     * @param fortran_array the pre-allocated fortran array
+     * @param fstr_len the length of the elements of fortran_array
+     *
+     * This function is intended to be used in the MPI F77 bindings to
+     * put an array of c strings into a preallocated array of fortran strings.
+     * The null byte is removed from each C string and the rest of the
+     * string is padded with blanks.
+     * If the C string is longer than fstr_len, is gets trimmed to fstr_len
+     */
+    OMPI_DECLSPEC int ompi_fortran_string_array_c2f(char **c_array, int num_strings,
+                                                    char *fortran_array, int fstr_len);
+
 END_C_DECLS
 
 

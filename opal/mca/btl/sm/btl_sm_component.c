@@ -14,7 +14,7 @@
  * Copyright (c) 2009-2022 Cisco Systems, Inc.  All rights reserved.
  * Copyright (c) 2010-2018 Los Alamos National Security, LLC.
  *                         All rights reserved.
- * Copyright (c) 2011-2026 NVIDIA Corporation.  All rights reserved.
+ * Copyright (c) 2011      NVIDIA Corporation.  All rights reserved.
  * Copyright (c) 2014-2019 Intel, Inc.  All rights reserved.
  * Copyright (c) 2014-2019 Research Organization for Information Science
  *                         and Technology (RIST).  All rights reserved.
@@ -101,6 +101,18 @@ static int mca_btl_sm_component_register(void)
                                                  "Enhanced shared memory byte transport later");
 
     /* register SM component variables */
+    /* DPP: processes can be added to the job later (PSet operations), so a process
+     * without local peers at init may get some. Keep sm available for them. */
+    mca_btl_sm_component.dynamic_peers = true;
+    (void) mca_base_component_var_register(&mca_btl_sm_component.super.btl_version, "dynamic_peers",
+                                           "Stay enabled when there are no local peers at init, "
+                                           "so node-local processes added later (PSet operations) "
+                                           "can use shared memory (costs one segment per process)",
+                                           MCA_BASE_VAR_TYPE_BOOL, NULL, 0,
+                                           MCA_BASE_VAR_FLAG_SETTABLE, OPAL_INFO_LVL_5,
+                                           MCA_BASE_VAR_SCOPE_LOCAL,
+                                           &mca_btl_sm_component.dynamic_peers);
+
     mca_btl_sm_component.sm_free_list_num = 8;
     (void) mca_base_component_var_register(&mca_btl_sm_component.super.btl_version, "free_list_num",
                                            "Initial number of fragments "
@@ -214,7 +226,11 @@ static int mca_btl_sm_component_register(void)
     mca_btl_sm.super.btl_rdma_pipeline_send_length = mca_btl_sm.super.btl_eager_limit;
     mca_btl_sm.super.btl_rdma_pipeline_frag_size = mca_btl_sm.super.btl_eager_limit;
 
-    mca_btl_sm.super.btl_flags = MCA_BTL_FLAGS_SEND_INPLACE | MCA_BTL_FLAGS_SEND;
+    /* DPP: this btl sets up its endpoints in add_procs (node-local peers can be
+     * added and removed at runtime by resource changes), so it needs the eager
+     * add_procs of MPI_Init rather than upstream's lazy wire-up */
+    mca_btl_sm.super.btl_flags = MCA_BTL_FLAGS_SEND_INPLACE | MCA_BTL_FLAGS_SEND
+                                 | MCA_BTL_FLAGS_REQUIRE_SYNC_INIT;
 
     mca_btl_sm.super.btl_bandwidth = 20000; /* Mbs */
     mca_btl_sm.super.btl_latency = 1; /* Microsecs */
@@ -240,6 +256,7 @@ static int mca_btl_sm_component_open(void)
     OBJ_CONSTRUCT(&mca_btl_sm_component.lock, opal_mutex_t);
     OBJ_CONSTRUCT(&mca_btl_sm_component.pending_endpoints, opal_list_t);
     OBJ_CONSTRUCT(&mca_btl_sm_component.pending_fragments, opal_list_t);
+    OBJ_CONSTRUCT(&mca_btl_sm_component.retire_lock, opal_mutex_t);
 
     return OPAL_SUCCESS;
 }
@@ -257,6 +274,7 @@ static int mca_btl_sm_component_close(void)
     OBJ_DESTRUCT(&mca_btl_sm_component.lock);
     OBJ_DESTRUCT(&mca_btl_sm_component.pending_endpoints);
     OBJ_DESTRUCT(&mca_btl_sm_component.pending_fragments);
+    OBJ_DESTRUCT(&mca_btl_sm_component.retire_lock);
 
     mca_btl_sm_component.my_segment = NULL;
 
@@ -274,6 +292,7 @@ static int mca_btl_base_sm_modex_send(void)
     int modex_size;
 
     modex_size = sizeof(modex) - sizeof(modex.seg_ds);
+    modex.local_rank = MCA_BTL_SM_LOCAL_RANK;
 
         modex.seg_ds_size = opal_shmem_sizeof_shmem_ds(&mca_btl_sm_component.seg_ds);
         memmove(&modex.seg_ds, &mca_btl_sm_component.seg_ds, modex.seg_ds_size);
@@ -300,8 +319,15 @@ static int mca_btl_sm_deregister_mem_knem(struct mca_btl_base_module_t *btl,
 }
 
 static void mca_btl_sm_component_finalize(void *data /*data unused*/) {
-    opal_shmem_unlink(&mca_btl_sm_component.seg_ds);
-    opal_shmem_segment_detach(&mca_btl_sm_component.seg_ds);
+    /* the segment is released both here and by the opal_finalize cleanup
+     * hook, whichever runs first; a second unlink would fail with ENOENT */
+    if (OPAL_SHMEM_DS_IS_VALID(&mca_btl_sm_component.seg_ds)) {
+        opal_shmem_unlink(&mca_btl_sm_component.seg_ds);
+    }
+    /* detach resets the descriptor, including the name */
+    if ('\0' != mca_btl_sm_component.seg_ds.seg_name[0]) {
+        opal_shmem_segment_detach(&mca_btl_sm_component.seg_ds);
+    }
 }
 
 /*
@@ -317,7 +343,7 @@ mca_btl_sm_component_init(int *num_btls, bool enable_progress_threads, bool enab
     *num_btls = 0;
 
     /* disable if there are no local peers */
-    if (0 == MCA_BTL_SM_NUM_LOCAL_PEERS) {
+    if (0 == MCA_BTL_SM_NUM_LOCAL_PEERS && !component->dynamic_peers) {
         BTL_VERBOSE(("No peers to communicate with. Disabling sm."));
         return NULL;
     }
@@ -423,7 +449,7 @@ mca_btl_sm_component_init(int *num_btls, bool enable_progress_threads, bool enab
     btls[0] = (mca_btl_base_module_t *) &mca_btl_sm;
 
     /* set flag indicating btl not inited */
-    mca_btl_sm.btl_inited = 0;
+    mca_btl_sm.btl_inited = false;
 
     /*
      * Use a method similar to `mca_btl_smcuda_component_init` to register segment finalize
@@ -562,13 +588,37 @@ static void mca_btl_sm_progress_endpoints(void)
 static int mca_btl_sm_component_progress(void)
 {
     static opal_atomic_int32_t lock = 0;
+    static int depth = 0;
     int count = 0;
+
+    /* DPP: while endpoints for newly added local peers are being set up (this may
+     * run the progress engine in a blocking modex lookup), a peer that is already
+     * set up may send to us. We can only read a fragment once we have an endpoint
+     * (segment base) for its sender, so postpone polling until add_procs is done. */
+    if (OPAL_UNLIKELY(mca_btl_sm_component.adding_procs)) {
+        return 0;
+    }
+
+    /* DPP: a process without local peers at init has no endpoint table until its
+     * first local peer is added; until then nobody can have sent to it */
+    if (OPAL_UNLIKELY(NULL == mca_btl_sm_component.endpoints)) {
+        return 0;
+    }
 
     if (opal_using_threads()) {
         if (opal_atomic_swap_32(&lock, 1)) {
             return 0;
         }
     }
+
+    /* DPP: departed peers are taken out of service here, where nobody else walks
+     * the fast box and pending lists: with threads the lock above excludes other
+     * pollers; without threads, skip it when progress was re-entered from a
+     * callback further up the stack (which may be walking these lists) */
+    if (OPAL_UNLIKELY(mca_btl_sm_component.num_retire_pending) && 0 == depth) {
+        mca_btl_sm_process_retired_endpoints();
+    }
+    ++depth;
 
     /* check for messages in fast boxes */
     if (mca_btl_sm_component.num_fbox_in_endpoints) {
@@ -579,11 +629,13 @@ static int mca_btl_sm_component_progress(void)
 
     if (NULL == mca_btl_sm_component.my_fifo
         || SM_FIFO_FREE == mca_btl_sm_component.my_fifo->fifo_head) {
+        --depth;
         lock = 0;
         return count;
     }
 
     count += mca_btl_sm_poll_fifo();
+    --depth;
     opal_atomic_mb();
     lock = 0;
 

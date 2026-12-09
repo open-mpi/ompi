@@ -50,6 +50,8 @@
 #include "ompi/dpm/dpm.h"
 #include "ompi/proc/proc.h"
 #include "ompi/file/file.h"
+#include "ompi/mpiext/mpiext.h"
+
 #include "ompi/mca/hook/base/base.h"
 #include "ompi/mca/op/base/base.h"
 #include "opal/mca/allocator/base/base.h"
@@ -71,10 +73,19 @@
 #include "opal/mca/pmix/pmix-internal.h"
 #include "opal/util/clock_gettime.h"
 
+
+#define MPI_SETOP_REQUEST PMIX_ALLOC_SETOP
+
 ompi_predefined_instance_t ompi_mpi_instance_null = {{{{0}}}};
+ompi_predefined_rc_op_handle_t ompi_mpi_rc_op_handle_null = {0};
+ompi_instance_rc_op_handle_t * ompi_mpi_rc_op_handle_null_ptr = (ompi_instance_rc_op_handle_t *) &ompi_mpi_rc_op_handle_null;
 
 #if defined(OPAL_RECURSIVE_MUTEX_STATIC_INIT)
 static opal_recursive_mutex_t instance_lock = OPAL_RECURSIVE_MUTEX_STATIC_INIT;
+static opal_recursive_mutex_t tracking_structures_lock;
+
+
+
 #elif defined(OPAL_HAVE_ATTRIBUTE_CONSTRUCTOR)
 static opal_recursive_mutex_t instance_lock;
 __opal_attribute_constructor__ static void instance_lock_init(void) {
@@ -207,6 +218,18 @@ static mca_base_framework_t *ompi_lazy_frameworks[] = {
 };
 
 
+
+/* DPP: PMIx_Notify_event with a NULL callback is a blocking call, which the
+ * PMIx library refuses on its progress thread - where the non-blocking
+ * psetop paths run.  Notify asynchronously and free the info array once the
+ * library is done with it. */
+static void dpp_notify_release(pmix_status_t status, void *cbdata)
+{
+    pmix_info_t *info = (pmix_info_t *) cbdata;
+    (void) status;
+    PMIX_INFO_FREE(info, 2);
+}
+
 static int ompi_mpi_instance_finalize_common (void);
 
 /*
@@ -216,8 +239,6 @@ opal_hash_table_t ompi_mpi_f90_integer_hashtable = {{0}};
 opal_hash_table_t ompi_mpi_f90_real_hashtable = {{0}};
 opal_hash_table_t ompi_mpi_f90_complex_hashtable = {{0}};
 
-static size_t  ompi_mpi_instance_num_pmix_psets;
-static char  **ompi_mpi_instance_pmix_psets;
 /*
  * Per MPI-2:9.5.3, MPI_REGISTER_DATAREP is a memory leak.  There is
  * no way to *de*register datareps once they've been registered.  So
@@ -278,6 +299,10 @@ static int ompi_mpi_instance_cleanup_pml (void)
     return OMPI_SUCCESS;
 }
 
+pmix_proc_t ompi_intance_get_pmixid(){
+    return opal_process_info.myprocid;
+}
+
 /**
  * Static functions used to configure the interactions between the OPAL and
  * the runtime.
@@ -316,9 +341,6 @@ void ompi_mpi_instance_release (void)
         ompi_mpi_instance_unlock ();
         return;
     }
-
-    opal_argv_free (ompi_mpi_instance_pmix_psets);
-    ompi_mpi_instance_pmix_psets = NULL;
 
     OBJ_DESTRUCT(&ompi_mpi_instance_null);
 
@@ -442,9 +464,10 @@ static void evhandler_dereg_callbk(pmix_status_t status,
 /* Each registration gets its own lock: re-constructing a lock that the PMIx
  * progress thread has already signaled resets "active" outside the mutex,
  * which races with that thread's last access to it. */
-static pmix_status_t register_evhandler(pmix_status_t codes[], size_t ncodes,
-                                        pmix_info_t info[], size_t ninfo,
-                                        size_t *evhandler_ref)
+static pmix_status_t register_evhandler_cb(pmix_status_t codes[], size_t ncodes,
+                                           pmix_info_t info[], size_t ninfo,
+                                           pmix_notification_fn_t evhdlr,
+                                           size_t *evhandler_ref)
 {
     opal_pmix_lock_t lock;
     pmix_status_t rc;
@@ -452,7 +475,7 @@ static pmix_status_t register_evhandler(pmix_status_t codes[], size_t ncodes,
     *evhandler_ref = SIZE_MAX;
 
     OPAL_PMIX_CONSTRUCT_LOCK(&lock);
-    rc = PMIx_Register_event_handler(codes, ncodes, info, ninfo, ompi_errhandler_callback,
+    rc = PMIx_Register_event_handler(codes, ncodes, info, ninfo, evhdlr,
                                      evhandler_reg_callbk, (void*)&lock);
     /* on an immediate error PMIx does not invoke the callback */
     if (PMIX_SUCCESS == rc) {
@@ -465,6 +488,14 @@ static pmix_status_t register_evhandler(pmix_status_t codes[], size_t ncodes,
     OPAL_PMIX_DESTRUCT_LOCK(&lock);
 
     return rc;
+}
+
+static pmix_status_t register_evhandler(pmix_status_t codes[], size_t ncodes,
+                                        pmix_info_t info[], size_t ninfo,
+                                        size_t *evhandler_ref)
+{
+    return register_evhandler_cb(codes, ncodes, info, ninfo, ompi_errhandler_callback,
+                                 evhandler_ref);
 }
 
 static void deregister_evhandler(size_t *evhandler_ref)
@@ -485,7 +516,6 @@ static void deregister_evhandler(size_t *evhandler_ref)
     *evhandler_ref = SIZE_MAX;
 }
 
-
 /**
  * @brief Function that starts up the common components needed by all instances
  */
@@ -504,6 +534,7 @@ static int ompi_mpi_instance_init_common (int argc, char **argv)
     // We intentionally don't use the OPAL timer framework here.  See
     // https://github.com/open-mpi/ompi/issues/3003 for more details.
     (void) opal_clock_gettime(&ompi_wtime_time_origin);
+    OBJ_CONSTRUCT(&tracking_structures_lock, opal_recursive_mutex_t);
 
     ret = ompi_mpi_instance_retain ();
     if (OPAL_UNLIKELY(OMPI_SUCCESS != ret)) {
@@ -556,6 +587,63 @@ static int ompi_mpi_instance_init_common (int argc, char **argv)
         ompi_mpi_yield_when_idle = true;
     }
 
+    struct timespec ts;
+    ts.tv_sec = 0;
+    ts.tv_nsec = 10000;
+
+    /* initialize the psets subsystem */
+    if (OMPI_SUCCESS != (ret = ompi_instance_psets_init())){
+        return ret;
+    }
+
+    /* Get our launch PSet. 
+     * FIXME:   There is a sligt race-condition, where the INITIAL launch PSet is not yet defined,
+     *          as PRRTE is defining it after the Spawn command. The Spawn needs to be adjusted
+     *          some day, but for now we just try again until it is defined
+     */
+    char **ompi_instance_builtin_psets_aliases = (char **) calloc(ompi_instance_builtin_count, sizeof(char *));
+    while (OMPI_SUCCESS != (ret = ompi_instance_get_launch_pset(&ompi_instance_builtin_psets_aliases[0], &opal_process_info.myprocid))){
+        nanosleep(&ts, NULL);
+    }
+    /* initialize the builtin PSets */
+    if (OMPI_SUCCESS != (ret = ompi_instance_builtin_psets_init(ompi_instance_builtin_count, (char **) ompi_instance_builtin_psets, NULL, NULL, ompi_instance_builtin_psets_aliases))){
+        return ret;
+    }
+
+    if(OMPI_SUCCESS != (ret = pset_init_flags("mpi://WORLD"))){
+        return ret;
+    }
+
+    /* Init the PSet flags*/
+    ompi_mpi_instance_pset_t *mpi_self_pset = get_pset_by_name("mpi://SELF");
+    ompi_mpi_instance_pset_t *mpi_world_pset = get_pset_by_name("mpi://WORLD");
+    
+    OMPI_PSET_FLAG_SET(mpi_self_pset, OMPI_PSET_FLAG_INIT);
+    OMPI_PSET_FLAG_SET(mpi_self_pset, OMPI_PSET_FLAG_PRIMARY);
+    OMPI_PSET_FLAG_SET(mpi_self_pset, OMPI_PSET_FLAG_INCLUDED);
+    if(OMPI_PSET_FLAG_TEST(mpi_world_pset, OMPI_PSET_FLAG_DYN)){
+        OMPI_PSET_FLAG_SET(mpi_self_pset, OMPI_PSET_FLAG_DYN);
+    }
+
+    mpi_self_pset->members = (opal_process_name_t *) malloc(sizeof(opal_process_name_t));
+    mpi_self_pset->size = 1;
+    mpi_self_pset->members[0] = opal_process_info.my_name;
+
+    for(int i = 0; i < ompi_instance_builtin_count; i++){
+        free(ompi_instance_builtin_psets_aliases[i]);
+    }
+    free(ompi_instance_builtin_psets_aliases);
+
+    /* initialize the resource change subsystem */
+    if (OMPI_SUCCESS != (ret = ompi_instance_res_changes_init())){
+        return ret;
+    }
+
+    /* initialize the PSet collectives subsystem */
+    if (OMPI_SUCCESS != (ret = ompi_instance_collectives_init())){
+        return ret;
+    }
+
 
     /* Register the default errhandler callback  */
     /* give it a name so we can distinguish it */
@@ -567,17 +655,46 @@ static int ompi_mpi_instance_init_common (int argc, char **argv)
         return ret;
     }
 
+    /* register event handler to track the runtimes actions related to psets */
+    pmix_status_t code;
+    size_t dpp_evhdlr_ref;
+    code = PMIX_PROCESS_SET_DEFINE;
+    rc = register_evhandler_cb(&code, 1, NULL, 0, pset_define_handler, &dpp_evhdlr_ref);
+    if (PMIX_SUCCESS != rc) {
+        ompi_default_pmix_err_handler = SIZE_MAX;
+        ret = opal_pmix_convert_status(rc);
+        return ret;
+    }
+
+    code = PMIX_PROCESS_SET_DELETE;
+    rc = register_evhandler_cb(&code, 1, NULL, 0, pset_delete_handler, &dpp_evhdlr_ref);
+    if (PMIX_SUCCESS != rc) {
+        ret = opal_pmix_convert_status(rc);
+        return ret;
+    }
+
+    /* register event handler to track the runtimes actions related to resource changes */
+    code = PMIX_PSETOP_FINALIZED ;
+    rc = register_evhandler_cb(&code, 1, NULL, 0, rc_finalize_handler, &dpp_evhdlr_ref);
+    if (PMIX_SUCCESS != rc) {
+        ret = opal_pmix_convert_status(rc);
+        return ret;
+    }
+
     /* Register the ULFM errhandler callback  */
     /* we want to go first */
     PMIX_INFO_LOAD(&info[0], PMIX_EVENT_HDLR_PREPEND, NULL, PMIX_BOOL);
     /* give it a name so we can distinguish it */
     PMIX_INFO_LOAD(&info[1], PMIX_EVENT_HDLR_NAME, "ULFM-Event-handler", PMIX_STRING);
-    pmix_status_t codes[3] = {
+    pmix_status_t codes[5] = {
         PMIX_ERR_PROC_TERM_WO_SYNC,
         PMIX_ERR_PROC_ABORTED_BY_SIG,
-        PMIX_ERR_PROC_ABORTED
+        PMIX_ERR_PROC_ABORTED,
+        PMIX_ERR_EXIT_NONZERO_TERM,
+        /* FT psetops kill the procs on the node of a failed proc */
+        PMIX_ERR_PROC_KILLED_BY_CMD
     };
-    rc = register_evhandler(codes, 3, info, 2, &ompi_ulfm_pmix_err_handler);
+    rc = register_evhandler(codes, 5, info, 2, &ompi_ulfm_pmix_err_handler);
     PMIX_INFO_DESTRUCT(&info[0]);
     PMIX_INFO_DESTRUCT(&info[1]);
     if (PMIX_SUCCESS != rc) {
@@ -682,8 +799,36 @@ static int ompi_mpi_instance_init_common (int argc, char **argv)
         ompi_modex_require_all();
     }
 
+    /* If we use malleable MPI dynamic processes cannot fence across all processes in the namespace 
+     * Instead they need to fence across their launch PSet
+    */
+#define MPI_MALLEABLE 1
+    pmix_proc_t *fence_procs = NULL;
+    size_t fence_nprocs = 0;
+
+#if MPI_MALLEABLE
+
+    ompi_mpi_instance_pset_t *launch_pset = get_pset_by_name("mpi://WORLD");
+    if(OMPI_PSET_FLAG_TEST(launch_pset, OMPI_PSET_FLAG_DYN)){
+
+        opal_process_name_t *pset_procs;
+
+        size_t pset_nprocs;
+        if(PMIX_SUCCESS!= (rc = get_pset_membership("mpi://WORLD", &pset_procs, &pset_nprocs))){
+            ret = opal_pmix_convert_status(rc);
+            return ret;  /* TODO: need to fix this */
+        }
+        
+        if(opal_is_pset_member(pset_procs, pset_nprocs, opal_process_info.my_name)){
+            fence_nprocs = pset_nprocs;
+            opal_pmix_proc_array_conv(pset_procs, &fence_procs, fence_nprocs);
+        }
+    }
+
+#endif
+
     /* All of this rank's publishes must be committed before this. */
-    ret = ompi_modex_start_exchange();
+    ret = ompi_modex_start_exchange(fence_procs, fence_nprocs);
     if (OMPI_SUCCESS != ret) {
         return ompi_instance_print_error ("ompi_modex_start_exchange() failed", ret);
     }
@@ -820,6 +965,22 @@ static int ompi_mpi_instance_init_common (int argc, char **argv)
             }
         }
 
+#if OPAL_ENABLE_FT_MPI
+        /* Do not wire up procs that are already known to be dead. PMIx replays
+         * cached failure events to the handlers registered above, and the ULFM
+         * handler allocates a proc for the affected identity. For a proc launched
+         * by an FT psetop (e.g. a REPLACE newcomer), that identity has already
+         * been removed from the job, so there is no modex data to connect to and
+         * add_procs would fail with OMPI_ERR_UNREACH. */
+        size_t nactive = 0;
+        for (size_t i = 0; i < nprocs; ++i) {
+            if (ompi_proc_is_active(procs[i])) {
+                procs[nactive++] = procs[i];
+            }
+        }
+        nprocs = nactive;
+#endif
+
         ret = MCA_PML_CALL(add_procs(procs, nprocs));
         free(procs);
         /* If we got "unreachable", then print a specific error message.
@@ -870,7 +1031,7 @@ static int ompi_mpi_instance_init_common (int argc, char **argv)
             active = true;
             OPAL_POST_OBJECT(&active);
             PMIX_INFO_LOAD(&info[0], PMIX_COLLECT_DATA, &flag, PMIX_BOOL);
-            rc = PMIx_Fence_nb(NULL, 0, info, 1, fence_release, (void*)&active);
+            rc = PMIx_Fence_nb(fence_procs, fence_nprocs, info, 1, fence_release, (void*)&active);
             if (PMIX_SUCCESS != rc) {
                 active = false;
                 if (PMIX_OPERATION_SUCCEEDED == rc) {
@@ -884,6 +1045,10 @@ static int ompi_mpi_instance_init_common (int argc, char **argv)
                 OMPI_LAZY_WAIT_FOR_COMPLETION(active);
             }
         }
+    }
+
+    if(NULL != fence_procs){
+        free(fence_procs);
     }
 
     /* check for timing request - get stop time and report elapsed
@@ -1160,11 +1325,289 @@ int ompi_mpi_instance_init (int ts_level,  opal_info_t *info, ompi_errhandler_t 
     return OMPI_SUCCESS;
 }
 
+int opal_pmix_lookup(pmix_key_t key, pmix_value_t *value, pmix_info_t *lookup_info, size_t ninfo){
+
+    int rc;
+    pmix_pdata_t lookup_data;
+
+    PMIX_PDATA_CONSTRUCT(&lookup_data);
+    PMIX_LOAD_KEY(lookup_data.key, key);
+
+    rc = PMIx_Lookup(&lookup_data, 1, lookup_info, ninfo);
+
+    PMIX_VALUE_XFER(rc, value, &lookup_data.value);
+
+    PMIX_PDATA_DESTRUCT(&lookup_data);
+
+    return rc;
+}
+
+int opal_pmix_lookup_string_wait(char * key, char *val, int val_length){
+    int rc;
+    bool wait = true;
+    pmix_key_t pmix_key;
+    pmix_value_t pmix_value;
+    pmix_info_t info;
+
+    if(strlen(key) > PMIX_MAX_KEYLEN){
+        return OMPI_ERR_BAD_PARAM;
+    }
+    strcpy(pmix_key, key);
+
+    PMIX_INFO_CONSTRUCT(&info);
+    PMIX_INFO_LOAD(&info, PMIX_WAIT, &wait, PMIX_BOOL);
+
+    PMIX_VALUE_CONSTRUCT(&pmix_value);
+
+    rc = opal_pmix_lookup(pmix_key, &pmix_value, &info, 1);
+
+    
+    if(PMIX_SUCCESS == rc){
+        strncpy(val, pmix_value.data.string, strlen(pmix_value.data.string) < (size_t) val_length ? strlen(pmix_value.data.string) + 1 : (size_t) val_length);
+    }
+
+    PMIX_INFO_DESTRUCT(&info);
+    PMIX_VALUE_DESTRUCT(&pmix_value);
+
+    return rc;
+}
+
+int opal_pmix_lookup_string(char * key, char *val, int val_length){
+    int rc;
+    pmix_key_t pmix_key;
+    pmix_value_t pmix_value;
+
+    if(strlen(key) > PMIX_MAX_KEYLEN){
+        return OMPI_ERR_BAD_PARAM;
+    }
+
+    strcpy(pmix_key, key);
+
+    PMIX_VALUE_CONSTRUCT(&pmix_value);
+
+    rc = opal_pmix_lookup(pmix_key, &pmix_value, NULL, 0);
+    
+    if(PMIX_SUCCESS == rc){
+        strncpy(val, pmix_value.data.string, strlen(pmix_value.data.string) < (size_t) val_length ? strlen(pmix_value.data.string) + 1 : (size_t) val_length);
+    }
+
+    PMIX_VALUE_DESTRUCT(&pmix_value);
+
+    return rc;
+}
+
+/* TODO: handle PMIX_PSET_INFO on higher level */
+int opal_pmix_lookup_pset_info(char **keys, size_t nkeys, pmix_info_t *info, size_t ninfo, char *pset_name, pmix_info_t **results, size_t *nresults){
+
+    int rc;
+    size_t n, i = 0, k, info_size, darray_size;
+    pmix_pdata_t *lookup_data;
+    pmix_info_t *lookup_info;
+    pmix_info_t *_results, *darray_info;
+    pmix_value_t *result_value;
+
+    *nresults = 0;
+    info_size = ninfo + (pset_name == NULL ? 0 : 1);
+
+    PMIX_PDATA_CREATE(lookup_data, nkeys);
+    PMIX_INFO_CREATE(lookup_info, info_size);
+    
+
+    for(n = 0; n < nkeys; n++){
+        PMIX_LOAD_KEY(lookup_data[n].key, keys[n]); 
+    }
+
+    for(n = 0; n < ninfo; n++){
+        PMIX_INFO_XFER(&lookup_info[n], &info[n]);
+    }
+
+    if(NULL != pset_name){
+        PMIX_INFO_LOAD(&lookup_info[ninfo], PMIX_PSET_NAME, (void *) pset_name, PMIX_STRING);
+    }
+
+    rc = PMIx_Lookup(lookup_data, nkeys, lookup_info, info_size);
+    if(rc != PMIX_SUCCESS && rc != PMIX_ERR_PARTIAL_SUCCESS){
+        return rc;
+    }
+
+    for(n = 0; n < nkeys; n++){
+        if(PMIX_UNDEF != lookup_data[n].value.type){
+            if(0 == strcmp(lookup_data[n].key, PMIX_PSET_INFO)){
+                *nresults += lookup_data[n].value.data.darray->size;
+            }else{
+                 ++*nresults;
+            }
+        }
+    }
+    PMIX_INFO_CREATE(_results, *nresults);
+    *results = _results;
+    for(n = 0; n < *nresults; n++){
+        if(PMIX_UNDEF == lookup_data[n].value.type){
+            continue;
+        }
+        if(0 == strcmp(lookup_data[n].key, PMIX_PSET_INFO)){
+            darray_info = (pmix_info_t *) lookup_data[n].value.data.darray->array;
+            darray_size = lookup_data[n].value.data.darray->size;
+            for(k = 0; k < darray_size; k++){
+                PMIX_INFO_XFER(&_results[i], &darray_info[k]);
+                i++;
+            }
+            continue;
+        }
+
+        PMIX_LOAD_KEY( _results[i].key, lookup_data[n].key);
+        result_value = &_results[i].value;
+        PMIX_VALUE_XFER(rc, result_value, &lookup_data[n].value);
+        if(PMIX_SUCCESS != rc){
+            PMIX_INFO_FREE(_results, *nresults);
+            break;
+        }
+        ++i;
+    }
+    PMIX_PDATA_FREE(lookup_data, nkeys);
+    PMIX_INFO_FREE(lookup_info, info_size);
+
+    return rc;
+}
+
+
+int opal_pmix_publish(pmix_key_t key, pmix_value_t value){
+    int rc;
+    pmix_info_t publish_data;
+
+    PMIX_INFO_CONSTRUCT(&publish_data);
+    PMIX_LOAD_KEY(publish_data.key, key);
+    PMIX_VALUE_XFER_DIRECT(rc, &publish_data.value, &value);
+
+    rc = PMIx_Publish(&publish_data, 1);
+
+    PMIX_INFO_DESTRUCT(&publish_data);
+
+    return rc;
+}
+
+
+int opal_pmix_publish_string(char * key, char *val, int val_length){
+
+    int rc;
+    pmix_key_t pmix_key;
+    pmix_value_t pmix_value;
+    PMIX_VALUE_CONSTRUCT(&pmix_value);
+
+    strncpy(pmix_key, key, strlen(key) < PMIX_MAX_KEYLEN ? strlen(key) + 1 : PMIX_MAX_KEYLEN);
+    PMIX_VALUE_LOAD(&pmix_value, (void *) val, PMIX_STRING);
+
+    rc = opal_pmix_publish(pmix_key, pmix_value);
+
+    PMIX_VALUE_DESTRUCT(&pmix_value);
+
+    return rc;
+
+}
+
+int opal_pmix_publish_pset_info(char **keys, pmix_value_t *values, int nkv, char *pset_name){
+    int rc, n, length;
+    pmix_info_t *publish_data;
+
+    length = nkv + (pset_name == NULL ? 0 : 1);
+
+    PMIX_INFO_CREATE(publish_data, length);
+
+    for(n = 0; n < nkv; n++){
+        PMIX_LOAD_KEY(publish_data[n].key, keys[n]);
+        PMIX_VALUE_XFER_DIRECT(rc, &publish_data[n].value, &values[n]);
+    }
+
+    if(NULL != pset_name){
+        PMIX_LOAD_KEY(publish_data[nkv].key, PMIX_PSET_NAME);
+        PMIX_VALUE_LOAD(&publish_data[nkv].value, (void *) pset_name, PMIX_STRING);
+    }
+
+    rc = PMIx_Publish(publish_data, length);
+
+    PMIX_INFO_FREE(publish_data, (size_t) length);
+    return rc;
+}
+
+
+/* DPP: publish the key/value pairs of info for the given pset
+ * (MPI_Session_set_pset_data) */
+int ompi_instance_set_pset_info(ompi_instance_t *instance, char *pset_name, ompi_info_t *info){
+    int n, nkeys, rc, val_len, flag;
+    pmix_value_t *values;
+    opal_cstring_t *key, *value;
+    char **keys = NULL;
+    ompi_mpi_instance_pset_t *pset_ptr;
+    (void) instance;
+
+    refresh_pmix_psets(PMIX_QUERY_PSET_NAMES);
+    pset_ptr = get_pset_by_name(pset_name);
+
+    if (OMPI_SUCCESS != (rc = ompi_info_get_nkeys(info, &nkeys)) || 1 > nkeys) {
+        return rc;
+    }
+
+    PMIX_VALUE_CREATE(values, nkeys);
+    keys = calloc(nkeys, sizeof(char *));
+    for (n = 0; n < nkeys; n++) {
+        if (OMPI_SUCCESS != (rc = ompi_info_get_nthkey(info, n, &key))) {
+            goto CLEANUP;
+        }
+        keys[n] = strdup(key->string);
+        OBJ_RELEASE(key);
+
+        if (OMPI_SUCCESS != (rc = ompi_info_get_valuelen(info, keys[n], &val_len, &flag))) {
+            goto CLEANUP;
+        }
+        if (!flag) {
+            rc = OMPI_ERR_BAD_PARAM;
+            goto CLEANUP;
+        }
+        if (OMPI_SUCCESS != (rc = ompi_info_get(info, keys[n], &value, &flag))) {
+            goto CLEANUP;
+        }
+        if (!flag) {
+            rc = OMPI_ERR_BAD_PARAM;
+            goto CLEANUP;
+        }
+        PMIX_VALUE_LOAD(&values[n], value->string, PMIX_STRING);
+        OBJ_RELEASE(value);
+    }
+
+    rc = opal_pmix_publish_pset_info(keys, values, nkeys, NULL != pset_ptr ? pset_ptr->name : pset_name);
+
+CLEANUP:
+    PMIX_VALUE_FREE(values, (size_t) nkeys);
+    for (n = 0; n < nkeys; n++) {
+        free(keys[n]);
+    }
+    free(keys);
+    return rc;
+}
+
 static int ompi_mpi_instance_finalize_common (void)
 {
     uint32_t key;
     ompi_datatype_t *datatype;
     int ret;
+    ompi_mpi_instance_pset_t *mpi_self_pset;
+
+    OBJ_DESTRUCT(&tracking_structures_lock);
+
+    if(NULL != (mpi_self_pset = get_pset_by_name("mpi://SELF"))){
+        free(mpi_self_pset->members);
+    }
+    
+
+    if (OMPI_SUCCESS != (ret = ompi_instance_psets_finalize())){
+        return ret;
+    }
+    if (OMPI_SUCCESS != (ret = ompi_instance_res_changes_finalize())){
+        return ret;
+    }
+    if (OMPI_SUCCESS != (ret = ompi_instance_collectives_finalize())){
+        return ret;
+    }
 
     /* As finalize is the last legal MPI call, we are allowed to force the release
      * of the user buffer used for bsend, before going anywhere further.
@@ -1298,174 +1741,840 @@ int ompi_mpi_instance_finalize (ompi_instance_t **instance)
     return ret;
 }
 
-static void ompi_instance_get_num_psets_complete (pmix_status_t status, 
-		                                  pmix_info_t *info,
-		                                  size_t ninfo,
-                                                  void *cbdata, 
-                                                  pmix_release_cbfunc_t release_fn,
-                                                  void *release_cbdata)
+
+int ompi_instance_dyn_v2a_query_psetop(ompi_instance_t *instance, char *coll_pset_name, char *input_name, ompi_psetop_type_t *type, char ***output_names, size_t *noutputs, bool get_by_delta_name){
+    int rc, incl;
+    size_t n_coll_procs;
+    ompi_rc_status_t status;
+    pmix_proc_t *coll_procs;
+    opal_process_name_t *opal_coll_procs;
+    ompi_mpi_instance_pset_t *pset_ptr;
+
+    if(0 == strcmp(coll_pset_name, "mpi://SELF")){
+        if(NULL == (pset_ptr = get_pset_by_name(input_name))){
+            return OMPI_ERR_NOT_FOUND;
+        }
+        rc = get_res_change_info(pset_ptr->name, type, output_names, noutputs, &incl, &status, NULL, get_by_delta_name);
+    }else{
+
+        if(NULL == (pset_ptr = get_pset_by_name(coll_pset_name))){
+            return OMPI_ERR_NOT_FOUND;
+        }
+
+        rc = get_pset_membership(pset_ptr->name, &opal_coll_procs, &n_coll_procs);
+        if(rc != OMPI_SUCCESS){
+            return rc;
+        }
+        
+        PMIX_PROC_CREATE(coll_procs, n_coll_procs);
+        opal_pmix_proc_array_conv(opal_coll_procs, &coll_procs, n_coll_procs);
+
+        ompi_instance_free_pset_membership(coll_pset_name);
+
+        if(NULL == (pset_ptr = get_pset_by_name(input_name))){
+            free(coll_procs);
+            return OMPI_ERR_NOT_FOUND;
+        }
+        
+        rc = get_res_change_info_collective(coll_procs, n_coll_procs, pset_ptr->name, type, output_names, noutputs, &incl, &status, NULL, get_by_delta_name);
+
+        free(coll_procs);
+    }
+    if(rc != OMPI_SUCCESS && rc != OMPI_ERR_NOT_FOUND){
+        return rc;
+    }
+    return OMPI_SUCCESS;
+}
+
+int ompi_instance_dyn_v2a_query_psetop_nb(ompi_instance_t *instance, char *coll_pset_name, char *input_name, int *type, char ***output_names, int *noutputs, bool get_by_delta_name, ompi_request_t **request){
+    int rc;
+    size_t n_coll_procs;
+    pmix_proc_t *coll_procs;
+    opal_process_name_t *opal_coll_procs;
+    ompi_mpi_instance_pset_t *pset_ptr;
+    nb_chain_info *chain_info;
+
+    if(NULL == (pset_ptr = get_pset_by_name(coll_pset_name))){
+        return OMPI_ERR_NOT_FOUND;
+    }
+    rc = get_pset_membership(pset_ptr->name, &opal_coll_procs, &n_coll_procs);
+    if(rc != OMPI_SUCCESS){
+        return rc;
+    }
+    
+    PMIX_PROC_CREATE(coll_procs, n_coll_procs);
+    opal_pmix_proc_array_conv(opal_coll_procs, &coll_procs, n_coll_procs);
+    ompi_instance_free_pset_membership(coll_pset_name);
+
+    if(NULL == (pset_ptr = get_pset_by_name(input_name))){
+        free(coll_procs);
+        return OMPI_ERR_NOT_FOUND;
+    }
+
+    /* Construct the nb_chain handle */
+    v2a_query_psetop_results *query_psetop_res = malloc(sizeof(v2a_query_psetop_results));
+    ompi_instance_nb_req_create(request);
+    chain_info = &query_psetop_res->chain_info;
+    chain_info->func = V2A_QUERY_PSETOP;
+    chain_info->nstages = 2;
+    chain_info->cur_stage = 0;
+    chain_info->stages = malloc(2 * sizeof(nb_chain_stage));
+    chain_info->stages[0] = QUERY_PSETOP_STAGE;
+    chain_info->stages[1] = LAST_STAGE;
+    chain_info->req = *request;
+
+    query_psetop_res->get_by_delta_name = get_by_delta_name;
+    query_psetop_res->input_name = pset_ptr->name;
+    query_psetop_res->output = output_names;
+    query_psetop_res->noutput = noutputs;
+    query_psetop_res->type = type;
+    
+    
+    rc = get_res_change_info_collective_nb(coll_procs, n_coll_procs, pset_ptr->name, pmix_info_cb_nb, (void *) query_psetop_res);
+    free(coll_procs);
+    
+    if(rc != OMPI_SUCCESS && rc != OMPI_ERR_NOT_FOUND){
+        return rc;
+    }
+
+    return OMPI_SUCCESS;
+}
+
+/* The runtime needs the locally known failures for the FT op, which acts on
+ * them, and for ops that fail if one of their input PSets contains failed procs */
+static bool ompi_instance_psetop_reports_failures(int op, ompi_info_t *info)
 {
-    size_t n;
+    bool fail_on_dead = false;
+    int flag = 0;
+
+    if (MPI_PSETOP_FT == op) {
+        return true;
+    }
+    if (NULL == info || MPI_INFO_NULL == info) {
+        return false;
+    }
+    if (OMPI_SUCCESS != ompi_info_get_bool(info, MPI_KEY_PSETOP_FT_FAIL_ON_DEAD, &fail_on_dead, &flag)) {
+        return false;
+    }
+    return flag && fail_on_dead;
+}
+
+int ompi_instance_dyn_v2a_pset_op(ompi_instance_t *session, int *op, char **input_sets, int ninput, char *** output_sets, int *noutput, ompi_info_t *info){
     pmix_status_t rc;
-    size_t sz;
-    size_t num_pmix_psets = 0, *num_pmix_psets_ptr;
-    char *pset_names = NULL;
+    pmix_info_t *results, *pmix_info;
+    size_t nresults, noutput_names = 0, n, ninfo;
+    int i;
+    char **output_names = NULL;
 
-    opal_pmix_lock_t *lock = (opal_pmix_lock_t *) cbdata;
+    ompi_instance_rc_op_handle_t *rc_op_handle;
+    rc_op_handle_create(&rc_op_handle);
 
-    num_pmix_psets_ptr = &num_pmix_psets;
+    if(0 == *noutput){
+        rc_op_handle_add_op(MPI_OMPI_CONV_PSET_OP(*op), input_sets, ninput, NULL, 0, info, rc_op_handle);
+    }else{
+        rc_op_handle_add_op(MPI_OMPI_CONV_PSET_OP(*op), input_sets, ninput, *output_sets, *noutput, info, rc_op_handle);
+    }
 
-    for (n=0; n < ninfo; n++) {
-        if (0 == strcmp(info[n].key,PMIX_QUERY_NUM_PSETS)) {
-            PMIX_VALUE_UNLOAD(rc,
-                              &info[n].value,
-                              (void **)&num_pmix_psets_ptr,
-                              &sz);
-            if (rc != PMIX_SUCCESS) {
-                opal_argv_free (ompi_mpi_instance_pmix_psets);
-                ompi_mpi_instance_pmix_psets = NULL;
-                goto done;
+    if(ompi_instance_psetop_reports_failures(*op, info)){
+        ompi_instance_rc_op_handle_add_failed_procs(rc_op_handle);
+    }
+
+    rc_op_handle_serialize(rc_op_handle, &pmix_info, &ninfo);
+    rc = PMIx_Allocation_request(MPI_SETOP_REQUEST, pmix_info, ninfo, &results, &nresults);
+    rc_op_handle_free(&rc_op_handle);
+
+    if(PMIX_SUCCESS == rc){
+        /* Get the output names*/
+        for(n = 0; n < nresults; n++){
+            if(PMIX_CHECK_KEY(&results[n], PMIX_PSETOP_OUTPUT)){
+                output_names = opal_argv_split_with_empty(results[n].value.data.string, ',');
+                noutput_names = opal_argv_count(output_names);
+                break;
             }
-            if (num_pmix_psets != ompi_mpi_instance_num_pmix_psets) {
-                opal_argv_free (ompi_mpi_instance_pmix_psets);
-                ompi_mpi_instance_pmix_psets = NULL;
+        }
+        if((0 == noutput_names || NULL == output_names) && *op != MPI_PSETOP_CANCEL && *op != MPI_PSETOP_UPDATE){
+            rc = OMPI_ERR_BAD_PARAM;
+            goto CLEANUP;
+        }
+
+        /* Fill in the output for the "resource operation" */
+        if(0 == *noutput){
+            *output_sets = (char **) malloc(noutput_names * sizeof(char *));
+        }else{
+            for(i = 0; i < *noutput; i++){
+                free((*output_sets)[i]);
+            }            
+        }
+        for(n = 0; n < noutput_names; n++){
+            (*output_sets)[n] = (char *) malloc(OPAL_MAX_PSET_NAME_LEN);
+            strcpy((*output_sets)[n], output_names[n]);
+        }
+        *noutput = noutput_names;
+
+    /* Indicate pending PSet operation or failue to aquire enough resources with noutput = 0 instead of an error code */
+    }else if(PMIX_ERR_EXISTS == rc || PMIX_ERR_OUT_OF_RESOURCE == rc || PMIX_ERR_ALLOC_CANCELED == rc){
+        *op = MPI_PSETOP_NULL;
+        *noutput = 0;
+        rc = OMPI_SUCCESS;
+    }else if(PMIX_ERR_PSET_PROC_FAILED == rc){
+        /* An input PSet contains failed procs */
+        rc = MPI_ERR_PROC_FAILED;
+    }
+
+CLEANUP:
+    PMIX_INFO_FREE(pmix_info, ninfo);
+    if(0 < nresults){
+        PMIX_INFO_FREE(results, nresults);
+    }
+
+    return rc;
+}
+
+int ompi_instance_dyn_v2a_pset_op_nb(ompi_instance_t *session, int *op, char **input_sets, int ninput, char *** output_sets, int *noutput, ompi_info_t *info, ompi_request_t **request){
+    
+    size_t ninfo;
+    pmix_status_t rc;
+    pmix_info_t *pmix_info;
+    ompi_instance_rc_op_handle_t *rc_op_handle;
+    v2a_psetop_results *req_rc_results = malloc(sizeof(v2a_psetop_results));
+
+    ompi_instance_nb_req_create(request);
+    nb_chain_info *chain_info = &req_rc_results->chain_info;
+
+    chain_info->func = V2A_PSETOP;
+    chain_info->nstages = 2;
+    chain_info->cur_stage = 0;
+    chain_info->stages = malloc(2 * sizeof(nb_chain_stage));
+    chain_info->stages[0] = PSETOP_STAGE;
+    chain_info->stages[1] = LAST_STAGE;
+    chain_info->req = *request;
+
+    req_rc_results->output = output_sets;
+    req_rc_results->noutput = noutput;
+    req_rc_results->psetop = op;
+;
+    rc_op_handle_create(&rc_op_handle);
+    if(0 == *noutput){
+        rc_op_handle_add_op(MPI_OMPI_CONV_PSET_OP(*op), input_sets, ninput, NULL, 0, info, rc_op_handle);
+    }else{
+        rc_op_handle_add_op(MPI_OMPI_CONV_PSET_OP(*op), input_sets, ninput, *output_sets, *noutput, info, rc_op_handle);
+    }
+    if(ompi_instance_psetop_reports_failures(*op, info)){
+        ompi_instance_rc_op_handle_add_failed_procs(rc_op_handle);
+    }
+    
+    rc_op_handle_serialize(rc_op_handle, &pmix_info, &ninfo);
+
+    rc = PMIx_Allocation_request_nb(MPI_SETOP_REQUEST, pmix_info, ninfo, pmix_info_cb_nb, (void *) req_rc_results);
+    rc_op_handle_free(&rc_op_handle);
+    PMIX_INFO_FREE(pmix_info, ninfo);
+
+    return rc;    
+}
+
+int ompi_instance_dyn_v2b_rc_op_handle_create(ompi_instance_t *instance, ompi_instance_rc_op_handle_t **rc_op_handle){
+    int rc;
+
+    rc = rc_op_handle_create(rc_op_handle);
+
+    return rc;
+}
+
+int ompi_instance_dyn_v2b_rc_op_handle_add_op(ompi_instance_t *instance, ompi_psetop_type_t rc_type, char **input_names, size_t n_input_names, char **output_names, size_t n_output_names, ompi_info_t *info, ompi_instance_rc_op_handle_t *rc_op_handle){
+    int rc;
+    rc = rc_op_handle_add_op(rc_type, input_names, n_input_names, output_names, n_output_names, info, rc_op_handle);
+
+    return rc;
+}
+
+int ompi_instance_dyn_v2b_rc_op_handle_add_pset_info(ompi_instance_t *instance, ompi_instance_rc_op_handle_t * rc_op_handle, char *pset_name, ompi_info_t * info){
+    int n, nkeys, rc, val_len, flag;
+    pmix_info_t *infos;
+    opal_cstring_t *key, *value;
+
+    if(OMPI_SUCCESS != (rc = ompi_info_get_nkeys(info, &nkeys)) || 1 > nkeys ){
+        printf("get nkeys failed with %d\n", rc);
+        return rc;
+    }
+
+    PMIX_INFO_CREATE(infos, nkeys);
+
+    for(n = 0; n < nkeys; n++){
+        if(OMPI_SUCCESS != (rc = ompi_info_get_nthkey(info, n, &key))){
+            printf("get nthkey failed with %d\n", rc);
+            PMIX_INFO_FREE(infos, (size_t) nkeys);
+            return rc;
+        }
+
+        if(OMPI_SUCCESS != (rc = ompi_info_get_valuelen(info, key->string, &val_len, &flag))){
+            printf("get val len failed with %d\n", rc);
+            OBJ_RELEASE(key);
+            PMIX_INFO_FREE(infos, (size_t) nkeys);
+            return rc;
+        }
+
+        if(!flag){
+            printf("key not found\n");
+            OBJ_RELEASE(key);
+            PMIX_INFO_FREE(infos, (size_t) nkeys);
+            return OMPI_ERR_BAD_PARAM;
+        }
+
+        if(OMPI_SUCCESS != (rc = ompi_info_get(info, key->string, &value, &flag))){
+            printf("info get failed with %d\n", rc);
+            OBJ_RELEASE(key);
+            PMIX_INFO_FREE(infos, (size_t) nkeys);
+            return rc;
+        }
+
+        if(!flag){
+            printf("value not found for key '%s'\n", key->string);
+            OBJ_RELEASE(key);
+            PMIX_INFO_FREE(infos, (size_t) nkeys);
+            return OMPI_ERR_BAD_PARAM;
+        }
+
+        PMIX_INFO_LOAD(&infos[n], key->string, value->string, PMIX_STRING);
+
+    }
+
+    rc = rc_op_handle_add_pset_infos(rc_op_handle, pset_name, infos, nkeys);
+
+    PMIX_INFO_FREE(infos, (size_t) nkeys);
+
+    return rc;
+
+}
+
+int ompi_instance_dyn_v2b_rc_op_handle_free(ompi_instance_t * instance, ompi_instance_rc_op_handle_t ** rc_op_handle){
+    int rc;
+
+    rc = rc_op_handle_free(rc_op_handle);
+
+    return rc;
+}
+
+int ompi_instance_dyn_v2b_rc_op_handle_get_op_type(ompi_instance_t * instance, ompi_instance_rc_op_handle_t * rc_op_handle, int op_index, int *op_type){
+    int rc;
+    ompi_psetop_type_t op;
+
+    if(0 > op_index){
+        return OMPI_ERR_BAD_PARAM;
+    }
+    
+    if(OMPI_SUCCESS != (rc = rc_op_handle_get_get_op_type(rc_op_handle, (size_t) op_index, &op))){
+        return rc;
+    }
+
+    *op_type = MPI_OMPI_CONVT_PSET_OP(op);
+
+    return OMPI_SUCCESS;
+}
+
+int ompi_instance_dyn_v2b_rc_op_handle_get_num_ops(ompi_instance_t * instance, ompi_instance_rc_op_handle_t * rc_op_handle, size_t *num_ops){
+
+    *num_ops = rc_op_handle_get_num_ops(rc_op_handle);
+
+    return OMPI_SUCCESS;
+}
+
+int ompi_instance_dyn_v2b_rc_op_handle_get_num_output(ompi_instance_t * instance, ompi_instance_rc_op_handle_t * rc_op_handle, size_t op_index, size_t *num_output){
+    int rc;
+
+    rc = rc_op_handle_get_num_output(rc_op_handle, op_index, num_output);
+
+    return rc;
+}
+
+int ompi_instance_dyn_v2b_rc_op_handle_get_ouput_name(ompi_instance_t * instance, ompi_instance_rc_op_handle_t *rc_op_handle, size_t op_index, size_t name_index, int *pset_len, char *pset_name){
+    int rc;
+
+    rc = rc_op_handle_get_ouput_name(rc_op_handle, op_index, name_index, pset_len, pset_name);
+
+    return rc;
+}
+
+/* setops */
+int ompi_instance_dyn_v2b_query_psetop(ompi_instance_t * instance, char *coll_pset_name, char *input_name, ompi_instance_rc_op_handle_t **rc_op_handle){
+    int rc, incl;
+    size_t n, n_coll_procs, ninput = 0, noutput = 0;
+    char **input_names = NULL, **output_names = NULL;
+    pmix_proc_t *coll_procs;
+    opal_process_name_t *opal_coll_procs;
+    ompi_mpi_instance_pset_t *pset_ptr;
+    ompi_psetop_type_t type;
+    ompi_rc_status_t status;
+
+
+    if(NULL == (pset_ptr = get_pset_by_name(coll_pset_name))){
+        return OMPI_ERR_NOT_FOUND;
+    }
+
+    rc = get_pset_membership(pset_ptr->name, &opal_coll_procs, &n_coll_procs);
+    if(rc != OMPI_SUCCESS){
+        return rc;
+    }
+    
+    PMIX_PROC_CREATE(coll_procs, n_coll_procs);
+    opal_pmix_proc_array_conv(opal_coll_procs, &coll_procs, n_coll_procs);
+    ompi_instance_free_pset_membership(coll_pset_name);
+    
+    if(NULL == (pset_ptr = get_pset_by_name(input_name))){
+        free(coll_procs);
+        return OMPI_ERR_NOT_FOUND;
+    }
+
+    if(OMPI_SUCCESS != (rc = rc_op_handle_create(rc_op_handle))){
+        *rc_op_handle = MPI_RC_HANDLE_NULL;
+        return rc;
+    }
+    
+    rc = get_res_change_info_collective(coll_procs, n_coll_procs, pset_ptr->name, &type, &output_names, &noutput, &incl, &status, NULL, false);
+    if(rc != OMPI_SUCCESS){
+        rc_op_handle_free(rc_op_handle);
+        *rc_op_handle = MPI_RC_HANDLE_NULL;
+        if(rc == OPAL_ERR_NOT_FOUND){
+            return OMPI_SUCCESS;
+        }
+        return rc;
+    }
+
+    rc = get_res_change_info_collective(coll_procs, n_coll_procs, pset_ptr->name, &type, &input_names, &ninput, &incl, &status, NULL, true);
+    if(rc != OMPI_SUCCESS){
+        rc_op_handle_free(rc_op_handle);
+        *rc_op_handle = MPI_RC_HANDLE_NULL;
+        if(rc == OPAL_ERR_NOT_FOUND){
+            return OMPI_SUCCESS;
+        }
+        return rc;
+    }
+
+    if(OMPI_SUCCESS != (rc = rc_op_handle_add_op(type, input_names, ninput, output_names, noutput, NULL, *rc_op_handle))){
+        rc_op_handle_free(rc_op_handle);
+        *rc_op_handle = MPI_RC_HANDLE_NULL;
+        return rc;
+    }
+    free(coll_procs);
+
+    for(n = 0; n < ninput; n++){
+        free(input_names[n]);
+    }
+    free(input_names);
+
+    for(n = 0; n < noutput; n++){
+        free(output_names[n]);
+    }
+    free(output_names);
+
+    
+    return OMPI_SUCCESS;
+}
+
+int ompi_instance_dyn_v2b_query_psetop_nb(ompi_instance_t * instance, char *coll_pset_name, char *input_name, ompi_instance_rc_op_handle_t **rc_op_handle, ompi_request_t **request){
+    int rc;
+    size_t n_coll_procs;
+    pmix_proc_t *coll_procs;
+    opal_process_name_t *opal_coll_procs;
+    ompi_mpi_instance_pset_t *pset_ptr;
+    nb_chain_info *chain_info;
+
+    if(NULL == (pset_ptr = get_pset_by_name(coll_pset_name))){
+        return OMPI_ERR_NOT_FOUND;
+    }
+    rc = get_pset_membership(pset_ptr->name, &opal_coll_procs, &n_coll_procs);
+    if(rc != OMPI_SUCCESS){
+        return rc;
+    }
+    
+    PMIX_PROC_CREATE(coll_procs, n_coll_procs);
+    opal_pmix_proc_array_conv(opal_coll_procs, &coll_procs, n_coll_procs);
+    ompi_instance_free_pset_membership(coll_pset_name);
+
+    if(NULL == (pset_ptr = get_pset_by_name(input_name))){
+        free(coll_procs);
+        return OMPI_ERR_NOT_FOUND;
+    }
+
+    /* Construct the nb_chain handle */
+    v2b_query_psetop_results *query_psetop_res = malloc(sizeof(v2b_query_psetop_results));
+    ompi_instance_nb_req_create(request);
+    chain_info = &query_psetop_res->chain_info;
+    chain_info->func = V2B_QUERY_PSETOP;
+    chain_info->nstages = 2;
+    chain_info->cur_stage = 0;
+    chain_info->stages = malloc(2 * sizeof(nb_chain_stage));
+    chain_info->stages[0] = QUERY_PSETOP_STAGE;
+    chain_info->stages[1] = LAST_STAGE;
+    chain_info->req = *request;
+
+    query_psetop_res->input_name = pset_ptr->name;
+    query_psetop_res->rc_op_handle = rc_op_handle;
+    
+    
+    rc = get_res_change_info_collective_nb(coll_procs, n_coll_procs, pset_ptr->name, pmix_info_cb_nb, (void *) query_psetop_res);
+    free(coll_procs);
+    
+    if(rc != OMPI_SUCCESS && rc != OMPI_ERR_NOT_FOUND){
+        return rc;
+    }
+
+    return OMPI_SUCCESS;
+}
+
+int ompi_instance_dyn_v2b_psetop(ompi_instance_t * instance, ompi_instance_rc_op_handle_t * rc_op_handle){
+
+    pmix_status_t rc;
+    pmix_info_t *info, *results;
+    char **output_names = NULL;
+    ompi_instance_set_op_handle_t *setop;
+    size_t nresults, n, k = 0;
+    size_t ninfo;
+
+    rc_op_handle_serialize(rc_op_handle, &info, &ninfo);
+
+    rc = PMIx_Allocation_request(MPI_SETOP_REQUEST, info, ninfo, &results, &nresults);
+
+    if(PMIX_SUCCESS == rc){
+        
+        /* Get the array of pmix_value_t containing the output names*/
+        for(n = 0; n < nresults; n++){
+            if(PMIX_CHECK_KEY(&results[n], PMIX_PSETOP_OUTPUT)){
+                output_names = opal_argv_split_with_empty(results[n].value.data.string, ',');
+                break;
             }
-            ompi_mpi_instance_num_pmix_psets = num_pmix_psets;
-        } else if (0 == strcmp (info[n].key, PMIX_QUERY_PSET_NAMES)) {
-            if (ompi_mpi_instance_pmix_psets) {
-                opal_argv_free (ompi_mpi_instance_pmix_psets);
+        }
+
+        if(NULL == output_names && rc_op_handle->rc_type != MPI_PSETOP_CANCEL && rc_op_handle->rc_type != MPI_PSETOP_UPDATE){
+            rc = OMPI_ERR_BAD_PARAM;
+            goto CLEANUP;
+        }
+
+        /* Fill in the output for the "resource operation" */
+        if(0 == rc_op_handle->rc_op_info.n_output_names){
+            rc_op_handle_init_output(rc_op_handle->rc_type, &rc_op_handle->rc_op_info.output_names, &rc_op_handle->rc_op_info.n_output_names);
+        }
+        for(n = 0; n < rc_op_handle->rc_op_info.n_output_names; n++){
+            free(rc_op_handle->rc_op_info.output_names[n]);
+            rc_op_handle->rc_op_info.output_names[n] = strdup(output_names[n]);
+        }
+
+        /* Fill in the output names for the "set operations" */
+        OPAL_LIST_FOREACH(setop, &rc_op_handle->set_ops, ompi_instance_set_op_handle_t){
+            if(0 == setop->set_op_info.n_output_names){
+                rc_op_handle_init_output(setop->psetop, &setop->set_op_info.output_names, &setop->set_op_info.n_output_names);
             }
-            if (NULL != pset_names) {
-                free(pset_names);
-                pset_names = NULL;
+            for(k = 0; k < setop->set_op_info.n_output_names; k++){
+                free(setop->set_op_info.output_names[k]);
+                
+                setop->set_op_info.output_names[k] = (char *) malloc(OPAL_MAX_PSET_NAME_LEN);
+                strcpy(setop->set_op_info.output_names[k], output_names[n]);
+                //setop->set_op_info.output_names[k] = strdup(out_name_vals[n++].data.string);
             }
-            PMIX_VALUE_UNLOAD(rc,
-                              &info[n].value,
-                              (void **)&pset_names,
-                              &sz);
-            if (rc != PMIX_SUCCESS) {
-                opal_argv_free (ompi_mpi_instance_pmix_psets);
-                ompi_mpi_instance_pmix_psets = NULL;
-                goto done;
+        }
+    }else{
+        if(PMIX_ERR_EXISTS == rc || PMIX_ERR_OUT_OF_RESOURCE == rc || PMIX_ERR_ALLOC_CANCELED == rc){
+            rc = OMPI_SUCCESS;
+            rc_op_handle->rc_type = MPI_PSETOP_NULL;
+            rc_op_handle->rc_op_info.n_output_names = 0;
+            OPAL_LIST_FOREACH(setop, &rc_op_handle->set_ops, ompi_instance_set_op_handle_t){
+                setop->psetop = MPI_PSETOP_NULL;
+                setop->set_op_info.n_output_names = 0;
             }
-            ompi_mpi_instance_pmix_psets = opal_argv_split (pset_names, ',');
-            ompi_mpi_instance_num_pmix_psets = opal_argv_count (ompi_mpi_instance_pmix_psets);
+        }else if(PMIX_ERR_PSET_PROC_FAILED == rc){
+            rc = MPI_ERR_PROC_FAILED;
         }
     }
 
-done:
-    if (NULL != pset_names) {
-        free(pset_names);
+CLEANUP:
+    PMIX_INFO_FREE(info, ninfo);
+    if(0 < nresults){
+        PMIX_INFO_FREE(results, nresults);
     }
 
-    if (NULL != release_fn) {
-        release_fn(release_cbdata);
-    }
-    OPAL_PMIX_WAKEUP_THREAD(lock);
+    return rc;
 }
 
-static void ompi_instance_refresh_pmix_psets (const char *key)
-{
+int ompi_instance_dyn_v2b_psetop_nb(ompi_instance_t * instance, ompi_instance_rc_op_handle_t * rc_op_handle, ompi_request_t **request){
+
     pmix_status_t rc;
-    pmix_query_t query;
-    opal_pmix_lock_t lock;
-    bool refresh = true;
+    pmix_info_t *info;
+    size_t ninfo;
 
-    ompi_mpi_instance_lock ();
+    v2b_psetop_results *req_rc_results = malloc(sizeof(v2b_psetop_results));
 
-    PMIX_QUERY_CONSTRUCT(&query);
-    PMIX_ARGV_APPEND(rc, query.keys, key);
-    PMIX_INFO_CREATE(query.qualifiers, 1);
-    query.nqual = 1;
-    PMIX_INFO_LOAD(&query.qualifiers[0], PMIX_QUERY_REFRESH_CACHE, &refresh, PMIX_BOOL);
+    ompi_instance_nb_req_create(request);
+    nb_chain_info *chain_info = &req_rc_results->chain_info;
 
-    OPAL_PMIX_CONSTRUCT_LOCK(&lock);
+    chain_info->func = V2B_PSETOP;
+    chain_info->nstages = 2;
+    chain_info->cur_stage = 0;
+    chain_info->stages = malloc(2 * sizeof(nb_chain_stage));
+    chain_info->stages[0] = PSETOP_STAGE;
+    chain_info->stages[1] = LAST_STAGE;
+    chain_info->req = *request;
 
-    /*
-     * TODO: need to handle this better
-     */
-    if (PMIX_SUCCESS != (rc = PMIx_Query_info_nb(&query, 1, 
-                                                 ompi_instance_get_num_psets_complete,
-                                                 (void*)&lock))) {
-       ompi_mpi_instance_unlock ();
-       return;
+    req_rc_results->rc_op_handle = rc_op_handle;
+
+    rc_op_handle_serialize(rc_op_handle, &info, &ninfo);
+
+    rc = PMIx_Allocation_request_nb(MPI_SETOP_REQUEST, info, ninfo, pmix_info_cb_nb, (void *) req_rc_results);
+
+    PMIX_INFO_FREE(info, ninfo);
+
+    return rc;
+}
+
+int ompi_instance_dyn_finalize_psetop(ompi_instance_t *instance, char *pset_name){
+    ompi_mpi_instance_pset_t *pset;
+    int rc;
+
+    if(NULL == (pset = get_pset_by_name(pset_name))){
+        if(OMPI_SUCCESS != (rc = refresh_pmix_psets(PMIX_QUERY_PSET_NAMES))){
+            return rc;
+        }
+
+        if(NULL == (pset = get_pset_by_name(pset_name))){
+            return OMPI_ERR_NOT_FOUND;
+        }
+    }
+        
+    bool non_default = true;
+    pmix_info_t *event_info;
+    PMIX_INFO_CREATE(event_info, 2);
+    (void)snprintf(event_info[0].key, PMIX_MAX_KEYLEN, "%s", PMIX_EVENT_NON_DEFAULT);
+    PMIX_VALUE_LOAD(&event_info[0].value, &non_default, PMIX_BOOL);
+    (void)snprintf(event_info[1].key, PMIX_MAX_KEYLEN, "%s", PMIX_PSET_NAME);
+    PMIX_VALUE_LOAD(&event_info[1].value, pset->name, PMIX_STRING);
+    { pmix_status_t nrc = PMIx_Notify_event(PMIX_PSETOP_FINALIZED, NULL, PMIX_RANGE_RM, event_info, 2, dpp_notify_release, event_info);
+        if (PMIX_SUCCESS != nrc) { PMIX_INFO_FREE(event_info, 2); }
+        (void) nrc; }
+
+
+    //ompi_instance_clear_rc_cache(pset->name);
+
+    return OMPI_SUCCESS;
+}
+
+
+int ompi_instance_set_pset_data(ompi_instance_t *instance, char *pset_name, ompi_info_t *info){
+    
+    int n, nkeys, rc, val_len, flag;
+    pmix_value_t *values;
+    opal_cstring_t *key, *value;
+    char **keys = NULL;
+    ompi_mpi_instance_pset_t *pset_ptr;
+
+    refresh_pmix_psets(PMIX_QUERY_PSET_NAMES);
+    pset_ptr = get_pset_by_name(pset_name);
+
+    if(OMPI_SUCCESS != (rc = ompi_info_get_nkeys(info, &nkeys)) || 1 > nkeys ){
+        return rc;
     }
 
-    OPAL_PMIX_WAIT_THREAD(&lock);
-    OPAL_PMIX_DESTRUCT_LOCK(&lock);
+    PMIX_VALUE_CREATE(values, nkeys);
+    keys = malloc( nkeys * sizeof(char *) );
+    for(n = 0; n < nkeys; n++){
+        if(OMPI_SUCCESS != (rc = ompi_info_get_nthkey(info, n, &key))){
+            goto CLEANUP;
+        }
 
-    ompi_mpi_instance_unlock ();
+        keys[n] = strdup(key->string);
+        OBJ_RELEASE(key);
+
+        if(OMPI_SUCCESS != (rc = ompi_info_get_valuelen(info, key->string, &val_len, &flag))){
+            goto CLEANUP;
+        }
+
+        if(!flag){
+            rc = OMPI_ERR_BAD_PARAM;
+            goto CLEANUP;
+        }
+
+        if(OMPI_SUCCESS != (rc = ompi_info_get(info, key->string, &value, &flag))){
+            goto CLEANUP;
+        }
+
+        if(!flag){
+            rc = OMPI_ERR_BAD_PARAM;
+            goto CLEANUP;
+        }
+
+        PMIX_VALUE_LOAD(&values[n], value->string, PMIX_STRING);
+        OBJ_RELEASE(value);
+
+    }
+
+    rc = opal_pmix_publish_pset_info(keys, values, nkeys, NULL != pset_ptr ? pset_ptr->name : pset_name);
+
+CLEANUP:
+    PMIX_VALUE_FREE(values, (size_t) nkeys);
+    if(NULL != keys){
+        for(n = 0; n < nkeys; n++){
+            if(NULL != keys[n]){
+                free(keys[n]);
+            }
+        }
+        free(keys);
+    }
+    return rc;    
+}
+
+int ompi_instance_pset_barrier(char **pset_names, int num_psets, ompi_info_t *info){
+    return ompi_instance_pset_fence_multiple(pset_names, num_psets, info);
+}
+
+int ompi_instance_pset_barrier_nb(char ** pset_names, int num_psets, ompi_info_t *info, ompi_request_t **request){
+    fence_results *f_results = malloc(sizeof(v2b_psetop_results));
+
+    ompi_instance_nb_req_create(request);
+    nb_chain_info *chain_info = &f_results->chain_info;
+
+    chain_info->func = PSET_FENCE;
+    chain_info->nstages = 2;
+    chain_info->cur_stage = 0;
+    chain_info->stages = malloc(5 * sizeof(nb_chain_stage));
+    chain_info->stages[0] = FENCE_STAGE;
+    chain_info->stages[1] = LAST_STAGE;
+    chain_info->req = *request;
+
+    return pset_fence_multiple_nb(pset_names, num_psets, info, pmix_op_cb_nb, f_results);
 }
 
 
 int ompi_instance_get_num_psets (ompi_instance_t *instance, int *npset_names)
 {
-    ompi_instance_refresh_pmix_psets (PMIX_QUERY_NUM_PSETS);
-    *npset_names = ompi_instance_builtin_count + ompi_mpi_instance_num_pmix_psets;
+    int rc;
+    if(OMPI_SUCCESS != ( rc = refresh_pmix_psets (PMIX_QUERY_PSET_NAMES))){
+        return rc;
+    }
+    *npset_names = get_num_builtin_psets() + get_num_pmix_psets();
 
     return OMPI_SUCCESS;
 }
 
+/* TODO: Search in list*/
 int ompi_instance_get_nth_pset (ompi_instance_t *instance, int n, int *len, char *pset_name)
 {
-    if (NULL == ompi_mpi_instance_pmix_psets ||
-        (size_t) n >= (ompi_instance_builtin_count + ompi_mpi_instance_num_pmix_psets)) {
-        ompi_instance_refresh_pmix_psets (PMIX_QUERY_PSET_NAMES);
+    int rc;
+    if (n >= (int) (get_num_builtin_psets() + get_num_pmix_psets())) {
+        if(OMPI_SUCCESS != ( rc = refresh_pmix_psets (PMIX_QUERY_PSET_NAMES))){
+            return rc;
+        }
     }
 
-    if ((size_t) n >= (ompi_instance_builtin_count + ompi_mpi_instance_num_pmix_psets) || n < 0) {
+    if ((size_t) n >= (get_num_builtin_psets() + get_num_pmix_psets()) || n < 0) {
         return OMPI_ERR_BAD_PARAM;
     }
 
+
     if (0 == *len) {
-        if (n < ompi_instance_builtin_count) {
-            *len = strlen(ompi_instance_builtin_psets[n]) + 1;
-        } else {
-            *len = strlen (ompi_mpi_instance_pmix_psets[n - ompi_instance_builtin_count]) + 1;
-        }
+        *len = get_nth_pset_name_length(n);
         return OMPI_SUCCESS;
     }
 
-    if (n < ompi_instance_builtin_count) {
-        strncpy (pset_name, ompi_instance_builtin_psets[n], *len);
-    } else {
-        strncpy (pset_name, ompi_mpi_instance_pmix_psets[n - ompi_instance_builtin_count], *len);
+    get_nth_pset_name(n, pset_name, *len);
+
+    return OMPI_SUCCESS;
+}
+
+static int ompi_instance_group_pmix_pset (ompi_instance_t *instance, const char *pset_name, ompi_group_t **group_out)
+{
+    pmix_status_t rc = OPAL_ERR_NOT_FOUND;
+    ompi_group_t *group;
+    size_t size = 0;
+    opal_process_name_t *pset_members = NULL;
+    size_t pset_nmembers = 0;
+
+    struct timespec ts;
+    ts.tv_sec = 0;
+    ts.tv_nsec = 100000000;
+
+    if(0 == strcmp(pset_name, "")){
+        *group_out = &ompi_mpi_group_empty.group;
+        return OMPI_SUCCESS;
     }
 
+    if(OMPI_SUCCESS != (rc = refresh_pmix_psets(PMIX_QUERY_PSET_NAMES))){
+        return rc;
+    }
+
+    while (pset_members == NULL){
+        if(OPAL_SUCCESS != (rc = get_pset_membership((char *) pset_name, &pset_members, &pset_nmembers))){
+            return OPAL_ERR_BAD_PARAM;
+        }
+        if(pset_members == NULL){
+            printf("Pset membership not yet defined. Need to sleep.");
+            nanosleep(&ts, NULL);
+        }
+    }
+    
+    opal_mutex_lock (&tracking_structures_lock);
+    if(PMIX_SUCCESS != rc){
+        opal_mutex_unlock (&tracking_structures_lock);
+        if(PMIX_ERR_NOT_FOUND == rc){
+            return MPI_ERR_ARG;
+        }
+        return MPI_ERR_INTERN;
+    }
+    if(0 < pset_nmembers){
+        group = ompi_group_allocate (NULL, pset_nmembers);
+        if (OPAL_UNLIKELY(NULL == group)) {
+             opal_mutex_unlock (&tracking_structures_lock);
+            return OMPI_ERR_OUT_OF_RESOURCE;
+        }
+
+        for (size_t i = 0 ; i < pset_nmembers ; ++i) {
+            opal_process_name_t name = pset_members[i];
+
+            /* look for existing ompi_proc_t that matches this name */
+            group->grp_proc_pointers[size] = (ompi_proc_t *) ompi_proc_lookup (name);
+            if (NULL == group->grp_proc_pointers[size]) {
+                /* set sentinel value */
+                group->grp_proc_pointers[size] = (ompi_proc_t *) ompi_proc_name_to_sentinel (name);
+            } else {
+                OBJ_RETAIN (group->grp_proc_pointers[size]);
+            }  
+            ++size;
+        }
+
+
+        ompi_set_group_rank (group, ompi_proc_local());
+
+        group->grp_instance = instance;
+    }else{
+        group = &ompi_mpi_group_empty.group;
+    }
+    *group_out = group;
+    ompi_instance_free_pset_membership((char *) pset_name);
+    opal_mutex_unlock (&tracking_structures_lock);
     return OMPI_SUCCESS;
 }
 
 static int ompi_instance_group_world (ompi_instance_t *instance, ompi_group_t **group_out)
 {
-    ompi_group_t *group;
-    size_t size;
+    pmix_status_t rc;
+    ompi_mpi_instance_pset_t *pset_ptr;
+    char *pmix_pset;
 
-    size = ompi_process_info.num_procs;
+    /* Get the locally stored alias PSET for mpi://WORLD */
+    pset_ptr = get_pset_by_name("mpi://WORLD");
 
-    group = ompi_group_allocate (NULL,size);
-    if (OPAL_UNLIKELY(NULL == group)) {
-        return OMPI_ERR_OUT_OF_RESOURCE;
-    }
-
-    for (size_t i = 0 ; i < size ; ++i) {
-        opal_process_name_t name = {.vpid = i, .jobid = OMPI_PROC_MY_NAME->jobid};
-        /* look for existing ompi_proc_t that matches this name */
-        group->grp_proc_pointers[i] = (ompi_proc_t *) ompi_proc_lookup (name);
-        if (NULL == group->grp_proc_pointers[i]) {
-            /* set sentinel value */
-            group->grp_proc_pointers[i] = (ompi_proc_t *) ompi_proc_name_to_sentinel (name);
-        } else {
-            OBJ_RETAIN (group->grp_proc_pointers[i]);
+    /* If alias is not stored locally, try to get the launch Pset from the RTE. This should not happen but we nethertheless provide this fallback */
+    if(NULL != pset_ptr){
+        pmix_pset = strdup(pset_ptr->name);       
+    }else{
+        rc = ompi_instance_get_launch_pset(&pmix_pset, &opal_process_info.myprocid);
+        if(PMIX_SUCCESS != rc){
+            return rc;
         }
     }
 
-    ompi_set_group_rank (group, ompi_proc_local());
+    rc = ompi_instance_group_pmix_pset(instance, pmix_pset, group_out);
+    free(pmix_pset);
 
-    group->grp_instance = instance;
-
-    *group_out = group;
-    return OMPI_SUCCESS;
+    return rc;
 }
+
 
 static int ompi_instance_group_shared (ompi_instance_t *instance, ompi_group_t **group_out)
 {
@@ -1545,149 +2654,7 @@ static int ompi_instance_group_self (ompi_instance_t *instance, ompi_group_t **g
     return OMPI_SUCCESS;
 }
 
-static int ompi_instance_group_pmix_pset (ompi_instance_t *instance, const char *pset_name, ompi_group_t **group_out)
-{
-    int ret = OMPI_SUCCESS;
-    size_t i,n;
-    bool isnew, try_again = false, refresh = true;
-    pmix_status_t rc;
-    ompi_group_t *group = NULL;
-    pmix_query_t query;
-    pmix_info_t *info = NULL;
-    size_t ninfo;
-    opal_process_name_t pname;
-
-    PMIX_QUERY_CONSTRUCT(&query);
-    PMIX_ARGV_APPEND(rc, query.keys, PMIX_QUERY_PSET_MEMBERSHIP);
-    PMIX_INFO_CREATE(query.qualifiers, 1);
-    query.nqual = 1;
-    PMIX_INFO_LOAD(&query.qualifiers[0], PMIX_PSET_NAME, pset_name, PMIX_STRING);
-
-    /*
-     * First try finding in the local PMIx cache, if not found, try a refresh
-     */
-fn_try_again:
-    if (PMIX_SUCCESS != (rc = PMIx_Query_info(&query, 1, &info, &ninfo)) || 0 == ninfo) {
-        if ((PMIX_ERR_NOT_FOUND == rc) && (false == try_again)) {
-            try_again = true;
-            PMIX_QUERY_DESTRUCT(&query);
-            PMIX_QUERY_CONSTRUCT(&query);
-            PMIX_ARGV_APPEND(rc, query.keys, PMIX_QUERY_PSET_MEMBERSHIP);
-            PMIX_INFO_CREATE(query.qualifiers, 2);
-            PMIX_INFO_LOAD(&query.qualifiers[0], PMIX_PSET_NAME, pset_name, PMIX_STRING);
-            PMIX_INFO_LOAD(&query.qualifiers[1], PMIX_QUERY_REFRESH_CACHE, &refresh, PMIX_BOOL);
-            query.nqual = 2;
-            goto fn_try_again;
-        }	    
-    }
-
-    if (PMIX_SUCCESS != rc) {
-        char msg_string[1024];
-        switch (rc) {
-        case PMIX_ERR_NOT_FOUND:
-            ret = MPI_ERR_ARG; /* pset_name not valid */
-            break;
-        case PMIX_ERR_UNREACH:
-            snprintf(msg_string, sizeof(msg_string), "PMIx server unreachable");
-            opal_show_help("help-comm.txt",
-                           "MPI function not supported",
-                           true,
-                           "MPI_Group_from_session_pset",
-                           msg_string);
-            ret = MPI_ERR_UNSUPPORTED_OPERATION;
-            break;
-        case PMIX_ERR_NOT_SUPPORTED:
-            snprintf(msg_string, sizeof(msg_string), "PMIx server does not support PMIX_QUERY_PSET_MEMBERSHIP operation");
-            opal_show_help("help-comm.txt",
-                           "MPI function not supported",
-                           true,
-                           "MPI_Group_from_session_pset",
-                           msg_string);
-            ret = MPI_ERR_UNSUPPORTED_OPERATION;
-            break;
-        default:
-            ret = opal_pmix_convert_status(rc);
-            break;
-        }
-        goto fn_w_query;
-    }
-
-    for(n = 0; n < ninfo; n++){
-        if(0 == strcmp(info[n].key, PMIX_QUERY_PSET_MEMBERSHIP)){
-            
-            pmix_data_array_t *data_array = info[n].value.data.darray;
-            pmix_proc_t *members_array = (pmix_proc_t*) data_array->array;
-
-            group = ompi_group_allocate (NULL, data_array->size);
-            if (OPAL_UNLIKELY(NULL == group)) {
-                ret = OMPI_ERR_OUT_OF_RESOURCE;
-                goto fn_w_info;
-            }
-
-            for(i = 0; i < data_array->size; i++){
-                OPAL_PMIX_CONVERT_PROCT(ret, &pname, &members_array[i]);
-		if (OPAL_SUCCESS == rc) {
-                    group->grp_proc_pointers[i] = ompi_proc_find_and_add(&pname,&isnew);
-                } else {
-                    ompi_group_free(&group);
-                    goto fn_w_info;
-                }
-            }
-            break;
-        }
-    }
-
-    if (NULL != group) {
-        ompi_set_group_rank (group, ompi_proc_local());
-        group->grp_instance = instance;
-        *group_out = group;
-    } else {
-        ret = OMPI_ERR_NOT_FOUND;
-    }
-
-fn_w_info:
-    PMIX_INFO_DESTRUCT(info);
-fn_w_query:
-    PMIX_QUERY_DESTRUCT(&query);
-
-    return ret;
-}
-
-static int ompi_instance_get_pmix_pset_size (ompi_instance_t *instance, const char *pset_name, size_t *size_out)
-{
-    pmix_status_t rc;
-    pmix_proc_t p;
-    pmix_value_t *pval = NULL;
-    size_t size = 0;
-    char *stmp = NULL;
-
-    for (size_t i = 0 ; i < ompi_process_info.num_procs ; ++i) {
-        opal_process_name_t name = {.vpid = i, .jobid = OMPI_PROC_MY_NAME->jobid};
-
-        OPAL_PMIX_CONVERT_NAME(&p, &name);
-        rc = PMIx_Get(&p, PMIX_PSET_NAME, NULL, 0, &pval);
-        if (OPAL_UNLIKELY(PMIX_SUCCESS != rc)) {
-            return opal_pmix_convert_status(rc);
-        }
-
-        PMIX_VALUE_UNLOAD(rc,
-                          pval,
-                          (void **)&stmp,
-                          &size);
-
-        size += (0 == strcmp (pset_name, stmp));
-        PMIX_VALUE_RELEASE(pval);
-        free(stmp);
-        stmp = NULL;
-
-        ++size;
-    }
-
-    *size_out = size;
-
-    return OMPI_SUCCESS;
-}
-
+/* TODO: Need to introduce aliasing */
 int ompi_group_from_pset (ompi_instance_t *instance, const char *pset_name, ompi_group_t **group_out)
 {
     if (NULL == group_out) {
@@ -1714,9 +2681,352 @@ int ompi_group_from_pset (ompi_instance_t *instance, const char *pset_name, ompi
     return ompi_instance_group_pmix_pset (instance, pset_name, group_out);
 }
 
+int ompi_instance_pset_from_group(char * pset_name, MPI_Group group){
+    ompi_group_t * ompi_group = (ompi_group_t *) group;
+    pmix_status_t rc;
+    pmix_info_t *results, *pmix_info, *setop_info;
+    pmix_data_array_t darray;
+    size_t nresults;
+    pmix_proc_t *proc_array;
+    int k;
+    size_t ninfo;
+
+    PMIX_DATA_ARRAY_CONSTRUCT(&darray, (size_t) ompi_group->grp_proc_count, PMIX_PROC);
+    proc_array = (pmix_proc_t *) darray.array;
+    for(k = 0; k < ompi_group->grp_proc_count; k++){
+        OPAL_PMIX_CONVERT_NAME((pmix_proc_t*) &proc_array[k], &ompi_group->grp_proc_pointers[k]->super.proc_name);
+    }
+
+
+    PMIX_INFO_CREATE(setop_info, 1);
+    PMIX_INFO_LOAD(&setop_info[0], PMIX_PSET_MEMBERS, &darray, PMIX_DATA_ARRAY);
+
+
+    ompi_instance_rc_op_handle_t *rc_op_handle;
+    rc_op_handle_create(&rc_op_handle);
+
+
+    rc_op_handle_add_op(OMPI_PSETOP_DEFINE, NULL, 0, &pset_name, 1, MPI_INFO_NULL, rc_op_handle);
+    rc_op_handle_add_op_infos(rc_op_handle, setop_info, 1);
+    PMIX_INFO_FREE(setop_info, 1);
+
+    rc_op_handle_serialize(rc_op_handle, &pmix_info, &ninfo);
+
+    rc = PMIx_Allocation_request(MPI_SETOP_REQUEST, pmix_info, ninfo, &results, &nresults);
+
+    rc_op_handle_free(&rc_op_handle);
+
+    PMIX_INFO_FREE(pmix_info, ninfo);
+    if(0 < nresults){
+        PMIX_INFO_FREE(results, nresults);
+    }
+
+    return rc;
+
+}
+
+
+typedef struct _lookup_results{
+    pmix_status_t status;
+    pmix_info_t *results;
+    size_t nresults;
+}lookup_results_t;
+
+void coll_lookup_cb( pmix_status_t status, pmix_info_t *info, size_t ninfo, void *cbdata, pmix_release_cbfunc_t release_fn, void *release_cbdata){
+    size_t n;
+    lookup_results_t *lookup_results = (lookup_results_t *) cbdata;
+    
+    lookup_results->status = status;
+    lookup_results->nresults = ninfo;
+
+    if(0 < ninfo){
+        PMIX_INFO_CREATE(lookup_results->results, ninfo);
+        for(n = 0; n < ninfo; n++){
+            PMIX_INFO_XFER(&lookup_results->results[n], &info[n]);
+        }
+    }
+
+    if(NULL != release_fn){
+        release_fn(cbdata);
+    }
+    
+}
+
+int ompi_instance_get_pset_data (ompi_instance_t *instance, char *coll_pset, char *pset_name, char **keys, int nkeys, int wait, opal_info_t **info_used){
+    
+    ompi_info_t *info = NULL;
+    ompi_mpi_instance_pset_t *pset_ptr, *coll_pset_ptr;
+    pmix_info_t *pmix_info = NULL, *results = NULL;
+    pmix_proc_t *pset_members = NULL;
+    pmix_pdata_t *pdata;
+    lookup_results_t lookup_results;
+    size_t ninfo = 0, nresults = 0, n, pset_size = 0;
+    int rc = OMPI_SUCCESS;
+
+    bool b_wait = (1 == wait);
+    
+    refresh_pmix_psets(PMIX_QUERY_PSET_NAMES);
+    pset_ptr = get_pset_by_name(pset_name);
+
+
+    *info_used = (opal_info_t *) MPI_INFO_NULL;
+
+    if(nkeys < 0){
+        return OMPI_ERR_BAD_PARAM;
+    }
+
+    info = ompi_info_allocate ();
+
+    if(0 < nkeys){
+
+        if(NULL == (coll_pset_ptr = get_pset_by_name(coll_pset))){
+            ompi_info_free(&info);
+            goto CLEANUP;
+            rc = OMPI_ERR_NOT_FOUND;
+        }
+
+        if(!OMPI_PSET_FLAG_TEST(coll_pset_ptr, OMPI_PSET_FLAG_INIT)){
+            if(OMPI_SUCCESS != (rc = pset_init_flags(coll_pset_ptr->name))){
+                ompi_info_free(&info);
+                goto CLEANUP;
+            }
+        }
+        ninfo = 1 + wait;
+        PMIX_INFO_CREATE(pmix_info, ninfo);
+        if(NULL != pset_ptr){
+            PMIX_INFO_LOAD(&pmix_info[0], PMIX_PSET_NAME, pset_ptr->name, PMIX_STRING);
+        }else{
+            PMIX_INFO_LOAD(&pmix_info[0], PMIX_PSET_NAME, pset_name, PMIX_STRING);
+        }
+        if(wait){
+            PMIX_INFO_LOAD(&pmix_info[1], PMIX_WAIT, &b_wait, PMIX_BOOL);
+        }
+        PMIX_PDATA_CREATE(pdata, nkeys);
+        for(int i = 0; i < nkeys; i++){
+            PMIX_LOAD_KEY(pdata[i].key, keys[i]);
+        }
+
+        if(OMPI_PSET_FLAG_TEST(coll_pset_ptr, OMPI_PSET_FLAG_PRIMARY)){
+            rc = opal_pmix_lookup_pset_info(keys, nkeys, &pmix_info[wait], wait, NULL != pset_ptr ? pset_ptr->name : pset_name, &results, &nresults);
+            if(0 != strcmp(coll_pset, "mpi://SELF")){
+                if(OMPI_SUCCESS != (rc = get_pset_members(coll_pset, &pset_members, &pset_size))) {
+                    ompi_info_free(&info);
+                    goto CLEANUP;            
+                }
+                send_collective_data_lookup(pset_members, rc, pset_size, pdata, nkeys, pmix_info, ninfo, results, nresults);
+            }
+            
+            if(OMPI_SUCCESS != rc){
+                ompi_info_free(&info);
+                goto CLEANUP;
+            }
+        }else{
+            if(OMPI_SUCCESS != (rc = get_pset_members(coll_pset, &pset_members, &pset_size))) {
+                ompi_info_free(&info);
+                goto CLEANUP;            
+            }
+            
+            
+            rc = recv_collective_data_lookup(pset_members, pset_size, pdata, nkeys, pmix_info, ninfo, coll_lookup_cb, &lookup_results);
+            if(OMPI_SUCCESS != rc || OMPI_SUCCESS != lookup_results.status){
+                ompi_info_free(&info);
+                goto CLEANUP;
+            }
+            results = lookup_results.results;
+            nresults = lookup_results.nresults;
+        }
+
+        /* For now we only support string values */
+        for(n = 0; n < nresults; n++){
+            if(results[n].value.type != PMIX_STRING){
+                continue;
+            }
+            rc = ompi_info_set(info, results[n].key, results[n].value.data.string);
+            if(rc != OMPI_SUCCESS){
+                printf("error in ompi_info_set\n");
+                ompi_info_free(&info);
+                goto CLEANUP;
+            }
+        }
+    }
+
+
+    *info_used = &info->super;
+
+CLEANUP:
+    if(0 != ninfo){
+        PMIX_INFO_FREE(pmix_info, ninfo);
+    }
+    if(0 != nresults){
+        PMIX_INFO_FREE(results, nresults);
+    }
+    if(0 != pset_size && NULL != pset_members){
+        PMIX_PROC_FREE(pset_members, pset_size);
+    }
+
+    return rc;
+}
+
+
+
+int ompi_instance_get_pset_data_nb (ompi_instance_t *instance, char *coll_pset, char *pset_name, char **keys, int nkeys, int wait, opal_info_t **info_used, ompi_request_t **req){
+    
+    ompi_info_t *info = NULL;
+    ompi_mpi_instance_pset_t *pset_ptr, *coll_pset_ptr;
+    pmix_info_t *pmix_info = NULL;
+    pmix_proc_t *pset_members = NULL;
+    pmix_pdata_t *pdata;
+    pset_data_results *pdata_results;
+    size_t ninfo = 0, pset_size = 0;
+    char ** argv = NULL;
+    int n, rc = OMPI_SUCCESS;
+
+    bool b_wait = (1 == wait);
+
+    refresh_pmix_psets(PMIX_QUERY_PSET_NAMES);
+    pset_ptr = get_pset_by_name(pset_name);
+
+    *info_used = (opal_info_t *) MPI_INFO_NULL;
+
+    if(nkeys < 0){
+        return OMPI_ERR_BAD_PARAM;
+    }
+
+    info = ompi_info_allocate ();
+
+
+    if(NULL == (coll_pset_ptr = get_pset_by_name(coll_pset))){
+        ompi_info_free(&info);
+        goto CLEANUP;  
+    }
+    
+    if(!OMPI_PSET_FLAG_TEST(coll_pset_ptr, OMPI_PSET_FLAG_INIT)){
+        if(OMPI_SUCCESS != (rc = pset_init_flags(coll_pset_ptr->name))){
+            ompi_info_free(&info);
+            goto CLEANUP;
+        }
+    }
+
+    /* Get the procs in the collective PSet */
+    if(OMPI_SUCCESS != (rc = get_pset_members(coll_pset_ptr->name, &pset_members, &pset_size))) {
+        ompi_info_free(&info);
+        goto CLEANUP;            
+    }
+
+    ompi_instance_nb_req_create(req);
+    
+
+    if(0 < nkeys){
+
+        pdata_results = (pset_data_results *) malloc(sizeof(pset_data_results));
+        nb_chain_info *chain_info = &pdata_results->chain_info;
+        chain_info->func = GET_PSET_DATA;
+        chain_info->nstages = 2;
+        chain_info->cur_stage = 0;
+        chain_info->stages = malloc(2 * sizeof(nb_chain_stage));
+        chain_info->stages[0] = LOOKUP_STAGE;
+        chain_info->stages[1] = LAST_STAGE;
+        chain_info->req = *req;
+        pdata_results->coll_pset = coll_pset_ptr->name;
+        pdata_results->coll_procs = pset_members;
+        pdata_results->n_coll_procs = pset_size;
+        pdata_results->nkeys = (size_t) nkeys;
+        pdata_results->info = info;
+        pdata_results->info_used = (ompi_info_t **) info_used;
+
+        ninfo = 1 + wait;
+        PMIX_INFO_CREATE(pmix_info, ninfo);
+        if(NULL != pset_ptr){
+            PMIX_INFO_LOAD(&pmix_info[0], PMIX_PSET_NAME, pset_ptr->name, PMIX_STRING);
+        }else{
+            PMIX_INFO_LOAD(&pmix_info[0], PMIX_PSET_NAME, pset_name, PMIX_STRING);
+        }
+        if(wait){
+            PMIX_INFO_LOAD(&pmix_info[1], PMIX_WAIT, &b_wait, PMIX_BOOL);
+        }
+        PMIX_PDATA_CREATE(pdata, nkeys);
+        for(n = 0; n < nkeys; n++){
+            PMIX_LOAD_KEY(pdata[n].key, keys[n]);
+            PMIX_ARGV_APPEND(rc, argv, keys[n]);
+        }
+
+        pdata_results->pdata = pdata;
+        pdata_results->pmix_info = pmix_info;
+        pdata_results->ninfo = ninfo;
+
+        if(OMPI_PSET_FLAG_TEST(coll_pset_ptr, OMPI_PSET_FLAG_PRIMARY)){
+
+            if(PMIX_SUCCESS != (rc = PMIx_Lookup_nb(argv, pmix_info, ninfo, pmix_lookup_cb_nb, (void *) pdata_results))){
+                free(pdata_results);
+                ompi_info_free(&info);
+                goto CLEANUP;
+            }
+        }else{
+
+            if(OMPI_SUCCESS != (rc = recv_collective_data_lookup_nb(pset_members, pset_size, pdata, (size_t) nkeys, pmix_info, ninfo, pmix_info_cb_nb, (void *) pdata_results))){
+                free(pdata_results);
+                ompi_info_free(&info);
+                goto CLEANUP;
+            }
+        
+        }
+    }else{
+
+        (*req)->req_status.MPI_ERROR = OMPI_SUCCESS;                    
+        (*req)->req_complete = REQUEST_COMPLETED;
+        (*req)->req_state = OMPI_REQUEST_INVALID;
+        *info_used = &info->super;
+    }
+
+CLEANUP:
+    if(OMPI_SUCCESS != rc && 0 != ninfo){
+        PMIX_INFO_FREE(pmix_info, ninfo);
+    }
+
+    if(OMPI_SUCCESS != rc && 0 != pset_size && NULL != pset_members){
+        PMIX_PROC_FREE(pset_members, pset_size);
+    }
+
+    PMIX_ARGV_FREE(argv);
+    return rc;
+}
+
+/* TODO: Need to get info from PMIx */
+int ompi_instance_rc_op_handle_add_failed_procs(ompi_instance_rc_op_handle_t *rc_op_handle)
+{
+    pmix_data_array_t darray;
+    pmix_info_t info;
+    pmix_proc_t *procs;
+    int i, size, rc;
+
+    opal_mutex_lock(&ompi_group_afp_mutex);
+    size = ompi_group_size(ompi_group_all_failed_procs);
+    if (0 == size) {
+        opal_mutex_unlock(&ompi_group_afp_mutex);
+        return OMPI_SUCCESS;            /* nothing known locally */
+    }
+
+    PMIX_DATA_ARRAY_CONSTRUCT(&darray, (size_t) size, PMIX_PROC);
+    procs = (pmix_proc_t *) darray.array;
+    for (i = 0; i < size; i++) {
+        /* accessor instead of grp_proc_pointers[i] so sentinels get resolved */
+        ompi_proc_t *p = ompi_group_get_proc_ptr(ompi_group_all_failed_procs, i, true);
+        OPAL_PMIX_CONVERT_NAME(&procs[i], &p->super.proc_name);
+    }
+    opal_mutex_unlock(&ompi_group_afp_mutex);
+
+    PMIX_INFO_LOAD(&info, PMIX_PSETOP_FT_FAILED_PROCS, &darray, PMIX_DATA_ARRAY);
+    PMIX_DATA_ARRAY_DESTRUCT(&darray);   /* INFO_LOAD deep-copies */
+
+    rc = rc_op_handle_add_op_infos(rc_op_handle, &info, 1);
+    PMIX_INFO_DESTRUCT(&info);
+    return rc;
+}
+
 int ompi_instance_get_pset_info (ompi_instance_t *instance, const char *pset_name, opal_info_t **info_used)
 {
     ompi_info_t *info = ompi_info_allocate ();
+    ompi_mpi_instance_pset_t *pset_ptr;
     char tmp[16];
     size_t size = 0UL;
     int ret = OMPI_SUCCESS ;
@@ -1727,33 +3037,79 @@ int ompi_instance_get_pset_info (ompi_instance_t *instance, const char *pset_nam
         return OMPI_ERR_OUT_OF_RESOURCE;
     }
 
-    if (0 == strncmp (pset_name, "mpi://", 6)) {
-        pset_name += 6;
-        if (0 == strcasecmp (pset_name, "WORLD")) {
-            size = ompi_process_info.num_procs;
-        } else if (0 == strcasecmp (pset_name, "SELF")) {
-            size = 1;
-        } 
-    } else if (0 == strncmp (pset_name, "mpix://", 7)) {
-        pset_name += 7;
-        if (0 == strcasecmp (pset_name, "SHARED")) {
-            size = ompi_process_info.num_local_peers + 1;
+    int num_try = 0;
+    while(NULL == (pset_ptr = get_pset_by_name((char *) pset_name))){
+        refresh_pmix_psets(PMIX_QUERY_PSET_NAMES);
+        if(NULL == (pset_ptr = get_pset_by_name((char *) pset_name))){
+            usleep(10000);
         }
-    } else {
-        ret = ompi_instance_get_pmix_pset_size (instance, pset_name, &size);
+        if(num_try >= 500){
+            if(NULL == pset_ptr){
+                printf("ERROR: pset was not found\n");
+                return OMPI_ERR_BAD_PARAM;
+            }
+            break;
+        }
+        num_try++;
     }
 
-    if (OMPI_SUCCESS == ret) {
-        snprintf (tmp, 16, "%" PRIsize_t, size);
-        ret = opal_info_set (&info->super, MPI_INFO_KEY_SESSION_PSET_SIZE, tmp);
-        if (OPAL_UNLIKELY(OPAL_SUCCESS != ret)) {
-            ompi_info_free (&info);
+
+    if(!OMPI_PSET_FLAG_TEST(pset_ptr, OMPI_PSET_FLAG_INIT)){
+        if(OMPI_SUCCESS != (ret = pset_init_flags(pset_ptr->name))){
+            ompi_info_free(&info);
             return ret;
         }
-        *info_used = &info->super;
-    } else { 
-        ompi_info_free (&info);
     }
+
+    if (0 == strcmp (pset_name, "mpi://self")) {
+        size = 1;
+    } else if (0 == strcmp (pset_name, "mpi://shared")) {
+        size = ompi_process_info.num_local_peers + 1;
+    }else{
+         if(OMPI_SUCCESS != (ret = get_pset_size(pset_ptr->name, &size))){
+            /* "mpi_size" is madatory, so this is an error */
+            ompi_info_free(&info);
+            return ret;
+        }
+    }  
+
+    snprintf (tmp, 16, "%" PRIsize_t, size);
+    ret = opal_info_set (&info->super, MPI_INFO_KEY_SESSION_PSET_SIZE, tmp);
+    if (OPAL_UNLIKELY(OPAL_SUCCESS != ret)) {
+        ompi_info_free (&info);
+        return ret;
+    }
+
+    ret = ompi_info_set(info, "mpi_dyn", OMPI_PSET_FLAG_TEST(pset_ptr, OMPI_PSET_FLAG_DYN) ? "True" : "False");
+    if(ret != OMPI_SUCCESS){
+        printf("error in ompi_info_set\n");
+        ompi_info_free(&info);
+        return ret;
+    }
+
+    ret = ompi_info_set(info, "mpi_included", OMPI_PSET_FLAG_TEST(pset_ptr, OMPI_PSET_FLAG_INCLUDED) ? "True" : "False");
+    if(ret != OMPI_SUCCESS){
+        printf("error in ompi_info_set\n");
+        ompi_info_free(&info);
+        return ret;
+    }
+
+    ret = ompi_info_set(info, "mpi_primary", OMPI_PSET_FLAG_TEST(pset_ptr, OMPI_PSET_FLAG_PRIMARY) ? "True" : "False");
+    if(ret != OMPI_SUCCESS){
+        printf("error in ompi_info_set\n");
+        ompi_info_free(&info);
+        return ret;
+    }
+
+    ret = ompi_info_set(info, "mpi_alias", pset_ptr->alias != NULL ? pset_ptr->alias : pset_ptr->name);
+    if(ret != OMPI_SUCCESS){
+        printf("error in ompi_info_set\n");
+        ompi_info_free(&info);
+        return ret;
+    }
+
+    *info_used = &info->super;
 
     return ret;
 }
+

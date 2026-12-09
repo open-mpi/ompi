@@ -37,7 +37,6 @@ int ompi_request_default_test(ompi_request_t ** rptr,
 
 #if OPAL_ENABLE_PROGRESS_THREADS == 0
     int do_it_once = 0;
-
 recheck_request_status:
 #endif
     if( request->req_state == OMPI_REQUEST_INACTIVE ) {

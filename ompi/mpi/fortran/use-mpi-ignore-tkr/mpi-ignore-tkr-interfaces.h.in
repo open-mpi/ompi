@@ -3757,6 +3757,16 @@ subroutine MPI_Session_get_num_psets(session, info, npset_names, ierror)
 end subroutine MPI_Session_get_num_psets
 end interface
 
+interface MPI_Session_get_nth_psetlen
+subroutine MPI_Session_get_nth_psetlen(session, n, pset_len, ierror)
+   implicit none
+   integer, INTENT(IN) :: session
+   INTEGER, INTENT(IN) :: n
+   INTEGER, INTENT(OUT) :: pset_len
+   INTEGER, INTENT(OUT) :: ierror
+end subroutine MPI_Session_get_nth_psetlen
+end interface 
+
 interface MPI_Session_get_pset_info
 subroutine MPI_Session_get_pset_info(session, pset_name, info, ierror)
    integer, INTENT(IN) :: session
@@ -3765,6 +3775,144 @@ subroutine MPI_Session_get_pset_info(session, pset_name, info, ierror)
    INTEGER, INTENT(OUT) :: ierror
 end subroutine MPI_Session_get_pset_info
 end interface
+
+interface
+subroutine MPI_Session_pset_barrier(session, psets, n_psets, info, ierror)
+   implicit none
+   integer, intent(in) :: session
+   character(len=*), dimension(*), intent(in) :: psets
+   integer, intent(in) :: n_psets
+   integer, intent(in) :: info
+   integer, intent(out) :: ierror
+end subroutine MPI_Session_pset_barrier
+end interface
+
+interface
+subroutine MPI_Session_dyn_finalize_psetop(session, pset_name, ierror)
+  implicit none
+  integer, intent(in) :: session
+  character(len=*), intent(in) :: pset_name
+  integer, intent(out) :: ierror
+end subroutine MPI_Session_dyn_finalize_psetop
+
+end interface
+
+
+interface
+
+!(MPI_Session session, int *op, char **input_sets, int ninput, char *** output_psets, int *noutput, MPI_Info info);
+!(MPI_Fint *session, MPI_Fint *op, char ***input_sets, MPI_Fint *ninput, char ***output_psets, MPI_Fint *noutput, MPI_Fint *info, MPI_Fint *ierr)
+subroutine MPI_Session_dyn_v2a_psetop (session, op, input_sets, ninput, output_psets, noutput, info, ierror)
+   integer, intent(in) :: session
+   integer, intent(inout) :: op
+   character(len=*), dimension(*), intent(in) :: input_sets
+   integer, intent(in) :: ninput
+   character(len=*), dimension(*), intent(inout) :: output_psets
+   integer, intent(inout) :: noutput
+   integer, intent(inout) :: info
+   integer, intent(out) :: ierror
+end subroutine MPI_Session_dyn_v2a_psetop
+
+end interface
+
+
+!interface
+!
+!!(MPI_Session session, int *op, char **input_sets, int ninput, char *** output_psets, int *noutput, MPI_Info info, MPI_Request *request);
+!!(MPI_Fint *session, MPI_Fint *op, char ***input_sets, MPI_Fint *ninput, char ***output_psets, MPI_Fint *noutput, MPI_Fint *info, MPI_Fint *request, MPI_Fint *ierr)
+!subroutine MPI_Session_dyn_v2a_psetop_nb (session, op, input_sets, ninput, output_psets, noutput, info, request, ierror)
+!   integer, intent(in) :: session
+!   integer, intent(in) :: op
+!   character(len=*), dimension(*), intent(in) :: input_sets
+!   integer, intent(in) :: ninput
+!   character(len=*), dimension(*), intent(inout) :: output_psets
+!   integer, intent(inout) :: noutput
+!   integer, intent(inout) :: info
+!   integer, intent(out) :: request
+!   integer, intent(out) :: ierror
+!end subroutine MPI_Session_dyn_v2a_psetop_nb
+!
+!end interface
+
+
+interface
+
+subroutine MPI_Session_dyn_v2a_query_psetop (session, coll_pset, input_pset, type, output_psets, noutput, ierror)
+  integer, intent(in) :: session
+  character(len=*), intent(in) :: coll_pset
+  character(len=*), intent(in) :: input_pset
+  integer, intent(out) :: type
+  character(len=*), dimension(*), intent(out) :: output_psets
+  integer, intent(inout) :: noutput
+  integer, intent(out) :: ierror
+end subroutine MPI_Session_dyn_v2a_query_psetop
+
+end interface
+
+
+!interface
+!
+!subroutine MPI_Session_dyn_v2a_query_psetop_nb (session, coll_pset, input_pset, type, output_psets, noutput, request, ierror)
+!  integer, intent(in) :: session
+!  character(len=*), intent(in) :: coll_pset
+!  character(len=*), intent(in) :: input_pset
+!  integer, intent(out) :: type
+!  character(len=*), dimension(*), intent(out) :: output_psets
+!  integer, intent(out) :: noutput
+!  integer, intent(out) :: request
+!  integer, intent(out) :: ierror
+!end subroutine MPI_Session_dyn_v2a_query_psetop_nb
+!
+!end interface
+
+
+interface
+
+subroutine MPI_Session_get_pset_data(session, coll_pset_name, pset_name, keys, nkeys, wait, info_used, ierror)
+  implicit none
+  integer, intent(in) :: session
+  character(len=*), intent(in) :: coll_pset_name
+  character(len=*), intent(in) :: pset_name
+  character(len=*), dimension(*), intent(in) :: keys
+  integer, intent(in) :: nkeys
+  integer, intent(in) :: wait
+  integer, intent(out) :: info_used
+  integer, intent(out) :: ierror
+end subroutine MPI_Session_get_pset_data
+
+end interface
+
+
+interface
+
+subroutine MPI_Session_get_pset_data_nb (session, coll_pset_name, pset_name, keys, nkeys, wait, info_used, request, ierror)
+  implicit none
+  integer, intent(in) :: session
+  character(len=*), intent(in) :: coll_pset_name
+  character(len=*), intent(in) :: pset_name
+  character(len=*), dimension(*), intent(in) :: keys
+  integer, intent(in) :: nkeys
+  integer, intent(in) :: wait
+  integer, intent(out) :: info_used
+  integer, intent(out) :: request
+  integer, intent(out) :: ierror
+end subroutine MPI_Session_get_pset_data_nb
+
+end interface
+
+
+interface
+
+subroutine MPI_Session_set_pset_data (session, pset_name, info_used, ierror)
+  implicit none
+  integer, intent(in) :: session
+  character(len=*), intent(in) :: pset_name
+  integer, intent(in) :: info_used
+  integer, intent(out) :: ierror
+end subroutine MPI_Session_set_pset_data
+
+end interface
+
 
 interface  MPI_Session_init
 subroutine MPI_Session_init(info,errhandler,session,ierror)
@@ -3860,6 +4008,7 @@ subroutine MPI_Status_set_cancelled(status, flag, ierror)
 end subroutine MPI_Status_set_cancelled
 
 end interface
+
 
 
 interface

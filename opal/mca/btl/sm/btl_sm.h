@@ -93,19 +93,6 @@ static inline void sm_memmove(void *dst, void *src, size_t size)
 }
 
 /**
- * Map the shared-memory segment of every local peer, and publish the
- * endpoint array once they are all there.
- *
- * The node is the unit, not the peer: posting a fragment chains it onto
- * the previous item in the destination's fifo, which lives in a third
- * local peer's segment. Only this btl's own job is covered.
- *
- * @return OPAL_SUCCESS once this btl can be used, OPAL_ERR_NOT_READY
- *         while some local peer's blob has not reached this process.
- */
-int mca_btl_sm_attach_local_peers(void);
-
-/**
  * Initiate a send to the peer.
  *
  * @param btl (IN)      BTL module
@@ -170,6 +157,13 @@ mca_btl_base_descriptor_t *mca_btl_sm_alloc(struct mca_btl_base_module_t *btl,
  * @param segment (IN)  Allocated segment.
  */
 int mca_btl_sm_free(struct mca_btl_base_module_t *btl, mca_btl_base_descriptor_t *des);
+
+/**
+ * DPP: take endpoints queued by retire_sm_endpoint() out of service. Only called
+ * where nobody else walks the fast box / pending lists (progress with its lock
+ * held, finalize).
+ */
+void mca_btl_sm_process_retired_endpoints(void);
 
 static inline bool mca_btl_is_self_endpoint(mca_btl_base_endpoint_t *endpoint) {
     return endpoint->peer_smp_rank == MCA_BTL_SM_LOCAL_RANK;

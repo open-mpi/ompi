@@ -235,3 +235,26 @@ int ompi_fortran_multiple_argvs_f2c(int num_argv_arrays, char *array,
     *argv = argv_array;
     return OMPI_SUCCESS;
 }
+
+/*
+ * Copies C string array into pre-allocated fortran string array
+ * The null byte is removed from each C string and the rest of the string is padded with blanks
+ */
+int ompi_fortran_string_array_c2f(char **c_array, int num_strings, char *fortran_array,
+                                  int fstr_len)
+{
+    int cstr_len;
+
+    for (int i = 0; i < num_strings; ++i) {
+        cstr_len = strlen(c_array[i]);
+        if (cstr_len > fstr_len) {
+            memcpy(fortran_array, c_array[i], fstr_len);
+        } else {
+            memcpy(fortran_array, c_array[i], cstr_len);
+            memset(fortran_array+cstr_len, ' ', fstr_len - cstr_len);
+        }
+        // assuming fortran array elements lay next to each other in memeory
+        fortran_array += fstr_len;
+    }
+    return OMPI_SUCCESS;
+}

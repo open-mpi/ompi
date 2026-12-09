@@ -31,7 +31,8 @@ typedef enum {
     OMPI_REQUEST_NOOP,     /**< A request that does nothing (e.g., to PROC_NULL) */
     OMPI_REQUEST_COMM,     /**< MPI-3 non-blocking communicator duplication */
     OMPI_REQUEST_PART,     /**< MPI-4 partitioned communication request */
-    OMPI_REQUEST_MAX       /**< Maximum request type */
+    OMPI_REQUEST_MAX,      /**< Maximum request type */
+    OMPI_REQUEST_DYN       /**< MPI-5 dynamic MPI Sessions request */
 } ompi_request_type_t;
 
 /**

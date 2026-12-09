@@ -554,9 +554,11 @@ static void *ompi_errhandler_event_cb(int fd, int flags, void *context) {
     pmix_proc_t *pprocs;
 
     switch( status ) {
+    case PMIX_ERR_EXIT_NONZERO_TERM:
     case PMIX_ERR_PROC_TERM_WO_SYNC:
     case PMIX_ERR_PROC_ABORTED_BY_SIG:
     case PMIX_ERR_PROC_ABORTED: /* that is, proc aborted by pmix_abort */
+    case PMIX_ERR_PROC_KILLED_BY_CMD: /* e.g. procs sharing a node with a failed proc that an FT psetop clears */
         /* A departure is reported as one PMIX_EVENT_AFFECTED_PROC - a
          * process, or a job's wildcard once all of it has gone - or, for
          * processes that departed together, as one PMIX_EVENT_AFFECTED_PROCS

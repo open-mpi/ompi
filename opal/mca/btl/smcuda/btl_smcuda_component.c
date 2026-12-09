@@ -856,6 +856,15 @@ mca_btl_smcuda_component_init(int *num_btls, bool enable_progress_threads, bool 
     mca_btl_smcuda_component.sm_mpool = NULL;
     mca_btl_smcuda_component.sm_mpool_base = NULL;
 
+    /* without an accelerator btl/sm covers host memory; smcuda would only add a
+     * second, static shared memory setup (its backing files are unlinked after
+     * init, so processes added later by PSet operations cannot attach) */
+    if (0 == strcmp(opal_accelerator_base_selected_component.base_version.mca_component_name,
+                    "null")) {
+        BTL_VERBOSE(("no accelerator available, disqualifying"));
+        return NULL;
+    }
+
     if (OPAL_SUCCESS != mca_btl_smcuda_accelerator_init()) {
         return NULL;
     }

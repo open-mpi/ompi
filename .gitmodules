@@ -1,14 +1,14 @@
 [submodule "prrte"]
 	path = 3rd-party/prrte
-	url = ../../open-mpi/prrte
-	branch = master
+	url = https://gitlab.inria.fr/dynres/dyn-procs/prrte.git
+	branch = main
 [submodule "openpmix"]
 	path = 3rd-party/openpmix
-	url = ../../openpmix/openpmix.git
-	branch = master
+	url = https://gitlab.inria.fr/dynres/dyn-procs/openpmix.git
+	branch = main
 [submodule "oac"]
 	path = config/oac
-	url = ../../open-mpi/oac
+	url = https://github.com/open-mpi/oac.git
 [submodule "3rd-party/pympistandard"]
 	path = 3rd-party/pympistandard
-	url = ../../mpi-forum/pympistandard
+	url = https://github.com/mpi-forum/pympistandard.git

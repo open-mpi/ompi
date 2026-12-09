@@ -233,6 +233,7 @@
 #define MPI_Remove_error_code PMPI_Remove_error_code
 #define MPI_Remove_error_string PMPI_Remove_error_string
 #define MPI_Request_free PMPI_Request_free
+#define MPI_Request_free PMPI_Request_free
 #define MPI_Rget PMPI_Rget
 #define MPI_Rget_accumulate PMPI_Rget_accumulate
 #define MPI_Rput PMPI_Rput
@@ -255,6 +256,17 @@
 #define MPI_Session_get_nth_pset PMPI_Session_get_nth_pset
 #define MPI_Session_get_num_psets PMPI_Session_get_num_psets
 #define MPI_Session_get_pset_info PMPI_Session_get_pset_info
+#define MPI_Session_get_nth_psetlen PMPI_Session_get_nth_psetlen
+#define MPI_Session_get_pset_info PMPI_Session_get_pset_info
+#define MPI_Session_pset_barrier PMPI_Session_pset_barrier
+#define MPI_Session_dyn_finalize_psetop PMPI_Session_dyn_finalize_psetop
+#define MPI_Session_dyn_v2a_psetop PMPI_Session_dyn_v2a_psetop
+#define MPI_Session_dyn_v2a_psetop_nb PMPI_Session_dyn_v2a_psetop_nb
+#define MPI_Session_dyn_v2a_query_psetop PMPI_Session_dyn_v2a_query_psetop
+#define MPI_Session_dyn_v2a_query_psetop_nb PMPI_Session_dyn_v2a_query_psetop_nb
+#define MPI_Session_get_pset_data PMPI_Session_get_pset_data
+#define MPI_Session_get_pset_data_nb PMPI_Session_get_pset_data_nb
+#define MPI_Session_set_pset_data PMPI_Session_set_pset_data
 #define MPI_Session_init PMPI_Session_init
 #define MPI_Session_finalize PMPI_Session_finalize
 #define MPI_Session_set_errhandler PMPI_Session_set_errhandler
@@ -265,6 +277,7 @@
 #define MPI_Status_f2f08 PMPI_Status_f2f08
 #define MPI_Status_f082f PMPI_Status_f082f
 #define MPI_Status_set_cancelled PMPI_Status_set_cancelled
+#define MPI_Status_set_elements PMPI_Status_set_elements
 #define MPI_Status_set_elements_x PMPI_Status_set_elements_x
 #define MPI_Test PMPI_Test
 #define MPI_Test_cancelled PMPI_Test_cancelled
