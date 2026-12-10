@@ -151,7 +151,9 @@ mca_btl_ofi_context_t *mca_btl_ofi_context_alloc_scalable(struct fi_info *info,
     struct fi_rx_attr rx_attr = {0};
 
     mca_btl_ofi_context_t *contexts;
-    tx_attr.op_flags = FI_DELIVERY_COMPLETE;
+    /* Same default as the endpoint: put and atomics ask for delivery
+     * complete per operation (see mca_btl_ofi_init_device). */
+    tx_attr.op_flags = info->tx_attr->op_flags;
 
     contexts = (mca_btl_ofi_context_t *) calloc(num_contexts, sizeof(*contexts));
     if (NULL == contexts) {
