@@ -60,7 +60,7 @@ mca_coll_accelerator_reduce_scatter(const void *sbuf, void *rbuf, ompi_count_arr
         return rc;
     }
     if ((MPI_IN_PLACE != sbuf) && (0 < rc)) {
-        sbuf1 = (char*)malloc(sbufsize);
+        sbuf1 = (char*)mca_coll_accelerator_get_host_buf(module, 0, sbufsize);
         if (NULL == sbuf1) {
             return OMPI_ERR_OUT_OF_RESOURCE;
         }
@@ -79,7 +79,7 @@ mca_coll_accelerator_reduce_scatter(const void *sbuf, void *rbuf, ompi_count_arr
      * doesn't read past the host allocation. */
     rbuf_in_size = (MPI_IN_PLACE == sbuf) ? sbufsize : rbufsize;
     if (0 < rc) {
-        rbuf1 = (char*)malloc(rbuf_in_size);
+        rbuf1 = (char*)mca_coll_accelerator_get_host_buf(module, 1, rbuf_in_size);
         if (NULL == rbuf1) {
             rc = OMPI_ERR_OUT_OF_RESOURCE;
 	    goto exit;
@@ -102,10 +102,10 @@ mca_coll_accelerator_reduce_scatter(const void *sbuf, void *rbuf, ompi_count_arr
 
  exit:
     if (NULL != sbuf1) {
-        free(sbuf1);
+        mca_coll_accelerator_release_host_buf(module, 0, sbuf1);
     }
     if (NULL != rbuf1) {
-        free(rbuf1);
+        mca_coll_accelerator_release_host_buf(module, 1, rbuf1);
     }
 
     return rc;
