@@ -26,7 +26,8 @@ AM_CPPFLAGS = -I$(top_srcdir)/test/support
 # uninstalled --enable-mca-dso build tree.
 include $(top_srcdir)/Makefile.mca-dso-check
 
-TESTS = opal_datatype_test opal_datatype_bigcount unpack_hetero opal_ddt_api
+TESTS = opal_datatype_test opal_datatype_bigcount unpack_hetero opal_ddt_api \
+        opal_ddt_contig_gaps
 
 check_PROGRAMS = $(TESTS)
 
@@ -48,6 +49,12 @@ unpack_hetero_LDADD = \
 opal_ddt_api_SOURCES = opal_ddt_api.c
 opal_ddt_api_LDFLAGS = $(OMPI_PKG_CONFIG_LDFLAGS)
 opal_ddt_api_LDADD = \
+        $(top_builddir)/opal/lib@OPAL_LIB_NAME@.la \
+        $(top_builddir)/test/support/libsupport.a
+
+opal_ddt_contig_gaps_SOURCES = opal_ddt_contig_gaps.c
+opal_ddt_contig_gaps_LDFLAGS = $(OMPI_PKG_CONFIG_LDFLAGS)
+opal_ddt_contig_gaps_LDADD = \
         $(top_builddir)/opal/lib@OPAL_LIB_NAME@.la \
         $(top_builddir)/test/support/libsupport.a
 

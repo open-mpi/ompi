@@ -560,6 +560,7 @@ test/class/opal_ring_buffer
 test/datatype/opal_datatype_test
 test/datatype/opal_datatype_bigcount
 test/datatype/opal_ddt_api
+test/datatype/opal_ddt_contig_gaps
 test/datatype/unpack_hetero
 
 test/event/signal-test
