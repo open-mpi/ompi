@@ -181,6 +181,7 @@ int32_t opal_pack_homogeneous_contig_with_gaps(opal_convertor_t *pConv, struct i
         if (remaining > iov[idx].iov_len) {
             remaining = iov[idx].iov_len;
         }
+        iov[idx].iov_len = remaining; /* report the amount of valid data in this iovec */
         packed_buffer = (unsigned char *) iov[idx].iov_base;
         pConv->bConverted += remaining;
         user_memory = pConv->pBaseBuf + pData->true_lb + stack[0].disp + stack[1].disp;
@@ -202,7 +203,8 @@ int32_t opal_pack_homogeneous_contig_with_gaps(opal_convertor_t *pConv, struct i
             stack[0].disp += extent;
             stack[1].disp = 0;
             if (0 == stack[0].count) {
-                break;
+                /* This iovec holds data: continue so it is counted in *out_size. */
+                continue;
             }
             user_memory = pConv->pBaseBuf + pData->true_lb + stack[0].disp;
         }
@@ -263,6 +265,7 @@ memcpy_path:
         if (remaining > iov[idx].iov_len) {
             remaining = iov[idx].iov_len;
         }
+        iov[idx].iov_len = remaining; /* report the amount of valid data in this iovec */
         packed_buffer = (unsigned char *) iov[idx].iov_base;
         pConv->bConverted += remaining;
         user_memory = pConv->pBaseBuf + pData->true_lb + stack[0].disp + stack[1].disp;
@@ -285,7 +288,8 @@ memcpy_path:
             stack[0].disp += extent;
             stack[1].disp = 0;
             if (0 == stack[0].count) {
-                break;
+                /* This iovec holds data: continue so it is counted in *out_size. */
+                continue;
             }
             user_memory = pConv->pBaseBuf + pData->true_lb + stack[0].disp;
         }
