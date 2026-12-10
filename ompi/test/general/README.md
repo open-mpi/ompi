@@ -203,7 +203,9 @@ for most of the uncovered lines above.
   sections that are not contiguous and `MPI_BOTTOM`), blocking,
   nonblocking and persistent collectives, pack/unpack, and one-sided
   communication.  With TS 29113 support these go to the generated
-  `_FTS` procedures and their own C wrappers.
+  `_FTS` procedures and their own C wrappers.  It also checks that
+  `MPI_Wait` and `MPI_Test` of a failed persistent request return its
+  status.
 - **debuggers**: `ompi_debuggers.c`, `ompi_common_dll.c`, and
   `ompi_msgq_dll.c` are the TotalView message-queue DLL, driven by
   debugger-supplied memory-read callbacks (`mqs_*`).  They cannot be

@@ -30,6 +30,10 @@
 !   - MPI_Put, MPI_Get, MPI_Accumulate, MPI_Get_accumulate,
 !     MPI_Fetch_and_op and MPI_Compare_and_swap on a window.
 !
+! It also checks that MPI_Wait and MPI_Test of a persistent receive that
+! is truncated return the error and the status and leave the request
+! handle (these go to the mpif.h bindings).
+!
 ! The program is single-process and needs no launcher.  It reports each
 ! failure with an ERROR line and finishes with "error stop 1" if anything
 ! failed, so that "make check" sees a non-zero exit status.
@@ -39,7 +43,7 @@
       implicit none
 
       integer, parameter :: n = 6
-      integer :: ierr, nfail, i, cnt, pos, psize, isize
+      integer :: ierr, nfail, i, cnt, pos, psize, isize, saved
       integer :: req, reqs(2), msg, dtype, win, tmp
       integer :: status(MPI_STATUS_SIZE), statuses(MPI_STATUS_SIZE, 2)
       integer :: sbuf(n), rbuf(n), expect(n), one(1), res(1), cmp(1)
@@ -49,6 +53,7 @@
       integer :: types(1)
       integer(kind=MPI_ADDRESS_KIND) :: addr, wsize, xsize, xpos
       integer(kind=MPI_ADDRESS_KIND) :: disp0 = 0
+      logical :: flag
 
       nfail = 0
       call MPI_Init(ierr)
@@ -381,6 +386,37 @@
       call check(MPI_SUCCESS == ierr .and. cmp(1) == res(1) .and. &
                  5 == wbuf(1), "compare_and_swap")
       call MPI_Win_free(win, ierr)
+
+!     ---------------------------------------------------------------
+!     A persistent receive that is truncated: MPI_Wait and MPI_Test
+!     return the error and the status, and leave the request handle
+!     ---------------------------------------------------------------
+      call MPI_Recv_init(rbuf, 1, MPI_INTEGER, 0, 11, MPI_COMM_SELF, req, &
+                         ierr)
+      saved = req
+      call MPI_Start(req, ierr)
+      call MPI_Send(sbuf, 2, MPI_INTEGER, 0, 11, MPI_COMM_SELF, ierr)
+      status = -99
+      call MPI_Wait(req, status, ierr)
+      call check(MPI_ERR_TRUNCATE == ierr, "wait persistent truncated, error")
+      call check(saved == req .and. 0 == status(MPI_SOURCE) .and. &
+                 11 == status(MPI_TAG), &
+                 "wait persistent truncated, request and status")
+
+      call MPI_Start(req, ierr)
+      call MPI_Send(sbuf, 2, MPI_INTEGER, 0, 11, MPI_COMM_SELF, ierr)
+      status = -99
+      flag = .false.
+      do while (.not. flag)
+         call MPI_Test(req, flag, status, ierr)
+         if (MPI_SUCCESS /= ierr) exit
+      end do
+      call check(flag .and. MPI_ERR_TRUNCATE == ierr, &
+                 "test persistent truncated, flag")
+      call check(saved == req .and. 0 == status(MPI_SOURCE) .and. &
+                 11 == status(MPI_TAG), &
+                 "test persistent truncated, request and status")
+      call MPI_Request_free(req, ierr)
 
       call MPI_Finalize(ierr)
       if (nfail > 0) then
