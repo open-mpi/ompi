@@ -12,7 +12,7 @@
  * Copyright (c) 2006-2012 Cisco Systems, Inc.  All rights reserved.
  * Copyright (c) 2015      Research Organization for Information Science
  *                         and Technology (RIST). All rights reserved.
- * Copyright (c) 2025      Triad National Security, LLC.  All rights reserved.
+ * Copyright (c) 2025-2026 Triad National Security, LLC.  All rights reserved.
  * Copyright (c) 2026      NVIDIA Corporation.  All rights reserved.
  *
  * $COPYRIGHT$
@@ -113,7 +113,8 @@ void ompi_request_get_status_some_f(MPI_Fint *incount, MPI_Fint *array_of_reques
                                           c_status);
     if (NULL != ierr) *ierr = OMPI_INT_2_FINT(c_ierr);
 
-    if (MPI_SUCCESS == c_ierr) {
+    /* On MPI_ERR_IN_STATUS the statuses tell which operations failed. */
+    if (OMPI_FORTRAN_COMPLETION_OUTPUTS_VALID(c_ierr)) {
         OMPI_SINGLE_INT_2_FINT(outcount);
 
         if (MPI_UNDEFINED != OMPI_FINT_2_INT(*outcount)) {
