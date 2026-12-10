@@ -41,7 +41,6 @@ if HWPC_CXI_ENABLE
         hwpc_cxi_mpi_t_pvars_enabled_test
 
 check-local: check-hwpc-cxi-dynamic-symbols check-hwpc-cxi-mca-params
-.PHONY: check-hwpc-cxi-dynamic-symbols check-hwpc-cxi-mca-params
 check-hwpc-cxi-dynamic-symbols:
 	$(AM_V_at)$(SHELL) $(srcdir)/check_hwpc_cxi_dynamic_symbols.sh "$(abs_top_builddir)/ompi/.libs" "$(abs_top_builddir)/opal/include/opal_config.h" $(NM)
 check-hwpc-cxi-mca-params:
