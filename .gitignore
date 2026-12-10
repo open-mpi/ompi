@@ -308,6 +308,7 @@ ompi/test/general/op
 ompi/test/general/ompi_file_test.dat
 ompi/test/general/proc
 ompi/test/general/request
+ompi/test/general/request_errors
 ompi/test/general/seq_tracker
 ompi/test/general/win
 
@@ -472,7 +473,6 @@ test/simple/intercomm_create
 test/simple/create_from_group_first_msg
 test/simple/session_osc_rma
 test/simple/spawn_osc_rma
-test/simple/request_errors
 test/simple/spawn_tree
 test/simple/init-exit77
 test/simple/mpi_info
