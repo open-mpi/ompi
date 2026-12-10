@@ -17,6 +17,7 @@
  *                         and Technology (RIST).  All rights reserved.
  * Copyright (c) 2024      Triad National Security, LLC. All rights
  *                         reserved.
+ * Copyright (c) 2026      Jeffrey M. Squyres.  All rights reserved.
  * $COPYRIGHT$
  *
  * Additional copyrights may follow
@@ -64,7 +65,7 @@ PROTOTYPE VOID neighbor_allgather_init(BUFFER x1, COUNT sendcount, DATATYPE send
 
     c_ierr = @INNER_CALL@(sendbuf,
                           c_sendcount,
-                          c_sendtype,
+                          c_senddatatype,
                           recvbuf,
                           c_recvcount,
                           c_recvtype, 

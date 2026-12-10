@@ -3,6 +3,7 @@
  * Copyright (c) 2014      Argonne National Laboratory.
  * Copyright (c) 2019      Research Organization for Information Science
  *                         and Technology (RIST).  All rights reserved.
+ * Copyright (c) 2026      Jeffrey M. Squyres.  All rights reserved.
  * $COPYRIGHT$
  *
  * Additional copyrights may follow
@@ -15,16 +16,18 @@
 
 #include <assert.h>
 
-int ompi_ts_create_datatype(CFI_cdesc_t *cdesc, int oldcount, MPI_Datatype oldtype, MPI_Datatype *newtype)
+int ompi_ts_create_datatype(CFI_cdesc_t *cdesc, MPI_Count oldcount, MPI_Datatype oldtype, MPI_Datatype *newtype)
 {
     const int MAX_RANK = 15; /* Fortran 2008 specifies a maximum rank of 15 */
     MPI_Datatype types[MAX_RANK + 1]; /* Use a fixed size array to avoid malloc. + 1 for oldtype */
     int mpi_errno = MPI_SUCCESS;
-    int accum_elems = 1;
-    int accum_sm = cdesc->elem_len;
+    /* Element counts and byte strides can exceed INT_MAX for large
+       arrays, so use the large-count datatype constructors. */
+    MPI_Count accum_elems = 1;
+    MPI_Count accum_sm = cdesc->elem_len;
     int done = false; /* Have we created a datatype for oldcount of oldtype? */
     int last; /* Index of the last successfully created datatype in types[] */
-    int extent;
+    MPI_Count extent;
     int i, j;
 
 #if OPAL_ENABLE_DEBUG
@@ -61,23 +64,23 @@ int ompi_ts_create_datatype(CFI_cdesc_t *cdesc, int oldcount, MPI_Datatype oldty
         }
 
         if (cdesc->dim[i].sm == accum_sm) {
-            mpi_errno = PMPI_Type_contiguous(extent, types[i], &types[i+1]);
+            mpi_errno = PMPI_Type_contiguous_c(extent, types[i], &types[i+1]);
         } else {
-            mpi_errno = PMPI_Type_create_hvector(extent, 1, cdesc->dim[i].sm, types[i], &types[i+1]);
+            mpi_errno = PMPI_Type_create_hvector_c(extent, 1, cdesc->dim[i].sm, types[i], &types[i+1]);
         }
         if (mpi_errno != MPI_SUCCESS) {
             last = i;
             goto fn_exit;
         }
 
-        accum_sm = cdesc->dim[i].sm * cdesc->dim[i].extent;
-        accum_elems  *= cdesc->dim[i].extent;
+        accum_sm = (MPI_Count) cdesc->dim[i].sm * cdesc->dim[i].extent;
+        accum_elems *= cdesc->dim[i].extent;
         i++;
     }
 
     if (done) {
         *newtype = types[i];
-        MPI_Type_commit(newtype);
+        PMPI_Type_commit(newtype);
         last = i - 1; /* To avoid freeing newtype */
         mpi_errno = MPI_SUCCESS;
     } else {

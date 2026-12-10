@@ -422,6 +422,7 @@ test/simple/concurrent_spawn
 test/simple/connect
 test/simple/crisscross
 test/simple/delayed_abort
+test/simple/fortran_binding_fixes_f08
 test/simple/ft_intercomm
 test/simple/hello_barrier
 test/simple/hello_nodename
@@ -442,6 +443,7 @@ test/simple/ompio_file_info
 test/simple/osc_ucx_bottom_accumulate
 test/simple/parallel_r8
 test/simple/parallel_r64
+test/simple/persistent_coll_free_type
 test/simple/parallel_w8
 test/simple/parallel_w64
 test/simple/pinterlib

@@ -13,6 +13,7 @@
  * Copyright (c) 2015      Research Organization for Information Science
  *                         and Technology (RIST). All rights reserved.
  * Copyright (c) 2020      Sandia National Laboratories. All rights reserved.
+ * Copyright (c) 2026      Jeffrey M. Squyres.  All rights reserved.
  * $COPYRIGHT$
  *
  * Additional copyrights may follow
@@ -67,15 +68,9 @@ OMPI_GENERATE_WEAK_F77_BINDINGS (MPI_PREADY,
 
 void ompi_pready_f(MPI_Fint *partition, MPI_Fint *request, MPI_Fint *ierr)
 {
-   int c_ierr;
-   MPI_Request c_req = PMPI_Request_f2c(*request);
+    int c_ierr;
+    MPI_Request c_req = PMPI_Request_f2c(*request);
 
-   c_ierr = PMPI_Pready(OMPI_FINT_2_INT(*partition), c_req);
-   if (NULL != ierr) *ierr = OMPI_INT_2_FINT(c_ierr);
-
-
-   if (MPI_SUCCESS == c_ierr) 
-   {
-       *request = PMPI_Request_c2f(c_req);
-   }
+    c_ierr = PMPI_Pready(OMPI_FINT_2_INT(*partition), c_req);
+    if (NULL != ierr) *ierr = OMPI_INT_2_FINT(c_ierr);
 }

@@ -17,6 +17,7 @@
  *                         and Technology (RIST).  All rights reserved.
  * Copyright (c) 2024-2025 Triad National Security, LLC. All rights
  *                         reserved.
+ * Copyright (c) 2026      Jeffrey M. Squyres.  All rights reserved.
  * $COPYRIGHT$
  *
  * Additional copyrights may follow
@@ -126,7 +127,12 @@ PROTOTYPE ERROR_CLASS alltoallw_init(BUFFER_CONST sendbuf, COUNT_ARRAY sendcount
                                             rdispls_desc, recvtypes, comm, info, request,
                                             comm->c_coll->coll_alltoallw_init_module);
     if (OPAL_LIKELY(OMPI_SUCCESS == err)) {
-        ompi_coll_base_retain_datatypes_w(*request, (MPI_IN_PLACE==sendbuf)?NULL:sendtypes, recvtypes, false);
+        /* Retaining the datatypes of a persistent request copies the
+           datatype arrays, which can fail. */
+        err = ompi_coll_base_retain_datatypes_w(*request, (MPI_IN_PLACE==sendbuf)?NULL:sendtypes, recvtypes, false);
+        if (OPAL_UNLIKELY(OMPI_SUCCESS != err)) {
+            ompi_request_free(request);
+        }
     }
     OMPI_ERRHANDLER_RETURN(err, comm, err, FUNC_NAME);
 }

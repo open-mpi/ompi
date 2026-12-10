@@ -14,6 +14,7 @@
  *                         and Technology (RIST). All rights reserved.
  * Copyright (c) 2024-2025 Triad National Security, LLC. All rights
  *                         reserved.
+ * Copyright (c) 2026      Jeffrey M. Squyres.  All rights reserved.
  * $COPYRIGHT$
  *
  * Additional copyrights may follow
@@ -83,7 +84,7 @@ PROTOTYPE VOID gather(BUFFER x1, COUNT sendcount, DATATYPE sendtype,
     recvbuf = (char *) OMPI_F2C_BOTTOM(recvbuf);
 
 
-    c_ierr = PMPI_Gather(sendbuf, c_sendcount,
+    c_ierr = @INNER_CALL@(sendbuf, c_sendcount,
                         c_senddatatype, recvbuf,
                         c_recvcount,
                         c_recvtype,

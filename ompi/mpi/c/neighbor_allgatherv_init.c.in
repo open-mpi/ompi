@@ -19,6 +19,7 @@
  * Copyright (c) 2017      IBM Corporation.  All rights reserved.
  * Copyright (c) 2024-2025 Triad National Security, LLC. All rights
  *                         reserved.
+ * Copyright (c) 2026      Jeffrey M. Squyres.  All rights reserved.
  * $COPYRIGHT$
  *
  * Additional copyrights may follow
@@ -36,6 +37,7 @@
 #include "ompi/errhandler/errhandler.h"
 #include "ompi/datatype/ompi_datatype.h"
 #include "ompi/mca/coll/base/coll_base_util.h"
+#include "ompi/mca/topo/base/base.h"
 #include "ompi/memchecker.h"
 #include "ompi/mca/topo/topo.h"
 #include "ompi/mca/topo/base/base.h"
@@ -46,7 +48,7 @@ PROTOTYPE ERROR_CLASS neighbor_allgatherv_init(BUFFER_CONST sendbuf, COUNT sendc
                                                DATATYPE recvtype, COMM comm,
                                                INFO info, REQUEST_INOUT request)
 {
-    int i, size, err;
+    int i, in_size, out_size, err;
     ompi_count_array_t recvcounts_desc;
     ompi_disp_array_t displs_desc;
 
@@ -55,13 +57,16 @@ PROTOTYPE ERROR_CLASS neighbor_allgatherv_init(BUFFER_CONST sendbuf, COUNT sendc
     MEMCHECKER(
         ptrdiff_t ext;
 
-        size = ompi_comm_size(comm);
+        /* Leave a missing topology to the parameter checks below. */
+        if (MPI_SUCCESS != mca_topo_base_neighbor_count (comm, &in_size, &out_size)) {
+            in_size = 0;
+        }
         ompi_datatype_type_extent(recvtype, &ext);
 
         memchecker_datatype(recvtype);
         memchecker_comm (comm);
         /* check whether the receive buffer is addressable. */
-        for (i = 0; i < size; i++) {
+        for (i = 0; i < in_size; i++) {
             memchecker_call(&opal_memchecker_base_isaddressable,
                             (char *)(recvbuf)+displs[i]*ext,
                             recvcounts[i], recvtype);
@@ -101,8 +106,11 @@ PROTOTYPE ERROR_CLASS neighbor_allgatherv_init(BUFFER_CONST sendbuf, COUNT sendc
          get the size of the remote group here for both intra- and
          intercommunicators */
 
-        size = ompi_comm_remote_size(comm);
-        for (i = 0; i < size; ++i) {
+        err = mca_topo_base_neighbor_count (comm, &in_size, &out_size);
+        if (MPI_SUCCESS != err) {
+            return OMPI_ERRHANDLER_INVOKE(comm, err, FUNC_NAME);
+        }
+        for (i = 0; i < in_size; ++i) {
           if (recvcounts[i] < 0) {
             return OMPI_ERRHANDLER_INVOKE(comm, MPI_ERR_COUNT, FUNC_NAME);
           }

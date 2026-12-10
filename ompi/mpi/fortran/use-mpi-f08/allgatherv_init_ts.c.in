@@ -14,6 +14,7 @@
  *                         and Technology (RIST).  All rights reserved.
  * Copyright (c) 2024-2025 Triad National Security, LLC. All rights
  *                         reserved.
+ * Copyright (c) 2026      Jeffrey M. Squyres.  All rights reserved.
  * $COPYRIGHT$
  *
  * Additional copyrights may follow
@@ -88,7 +89,8 @@ PROTOTYPE VOID allgatherv_init(BUFFER_ASYNC x1, COUNT sendcount, DATATYPE sendty
                           tmp_displs,
                           c_recvtype, c_comm, c_info, &c_request);
 
-    if (c_senddatatype != c_sendtype) {
+    /* With MPI_IN_PLACE, no send datatype was converted. */
+    if (NULL != c_senddatatype && c_senddatatype != c_sendtype) {
         ompi_datatype_destroy(&c_senddatatype);
     }
 
