@@ -38,7 +38,7 @@ AC_DEFUN([OMPI_FORTRAN_CHECK_ELEMENTAL],[
 END SUBROUTINE binky]])],
              [AS_VAR_SET(elemental_var, yes)],
              [AS_VAR_SET(elemental_var, no)])
-        touch conftest_foo.mod
+        touch conftest_foo.$FC_MODEXT
         rm -rf *.$FC_MODEXT 2>/dev/null
         AC_LANG_POP([Fortran])
        ])
