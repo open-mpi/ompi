@@ -165,6 +165,13 @@ Open MPI version v6.1.0
   the internal layout of ``ompi_communicator_t`` changes. The predefined
   communicator objects (such as ``MPI_COMM_WORLD``) keep their size.
 
+- **Build System**: The minimum Python version is now 3.8, up from 3.6,
+  when the build must generate the MPI bindings or ``abi.h``, as it
+  does when building from a Git clone.  ``configure`` now reports a
+  missing or too-old Python only when those generated files are absent.
+  A release tarball that already includes them is no longer rejected
+  because the system Python is older than 3.8.
+
 - ``MPI_Comm_connect``, ``MPI_Comm_accept`` and ``MPI_Comm_spawn`` now
   detect that the two jobs are running different versions of Open MPI,
   or that they selected different PMLs, and fail with a message naming
