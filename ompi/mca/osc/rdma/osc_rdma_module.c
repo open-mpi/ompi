@@ -151,7 +151,7 @@ int ompi_osc_rdma_free(ompi_win_t *win)
         }
         free(module->alternate_am_rdmas);
     }
-    free (module);
+    mca_mpool_base_default_module->mpool_free(mca_mpool_base_default_module, module);
 
     return OMPI_SUCCESS;
 }
