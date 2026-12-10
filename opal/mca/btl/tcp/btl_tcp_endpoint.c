@@ -474,7 +474,7 @@ static bool mca_btl_tcp_endpoint_abandoned(int sd)
     return (EWOULDBLOCK != opal_socket_errno) && (EAGAIN != opal_socket_errno);
 }
 
-static void *mca_btl_tcp_endpoint_complete_accept(int fd, int flags, void *context)
+static void mca_btl_tcp_endpoint_complete_accept(int fd, short flags, void *context)
 {
     mca_btl_base_endpoint_t *btl_endpoint = (mca_btl_base_endpoint_t *) context;
     struct timeval now = {0, 0};
@@ -482,12 +482,12 @@ static void *mca_btl_tcp_endpoint_complete_accept(int fd, int flags, void *conte
 
     if (OPAL_THREAD_TRYLOCK(&btl_endpoint->endpoint_recv_lock)) {
         opal_event_add(&btl_endpoint->endpoint_accept_event, &now);
-        return NULL;
+        return;
     }
     if (OPAL_THREAD_TRYLOCK(&btl_endpoint->endpoint_send_lock)) {
         OPAL_THREAD_UNLOCK(&btl_endpoint->endpoint_recv_lock);
         opal_event_add(&btl_endpoint->endpoint_accept_event, &now);
-        return NULL;
+        return;
     }
 
     if (NULL == btl_endpoint->endpoint_addr) {
@@ -502,7 +502,7 @@ static void *mca_btl_tcp_endpoint_complete_accept(int fd, int flags, void *conte
                                btl_endpoint->endpoint_proc->proc_opal,
                                "The endpoint addr is set to NULL (unsettling)");
         }
-        return NULL;
+        return;
     }
 
     cmpval = opal_compare_proc(btl_endpoint->endpoint_proc->proc_opal->proc_name,
@@ -559,7 +559,6 @@ static void *mca_btl_tcp_endpoint_complete_accept(int fd, int flags, void *conte
 unlock_and_return:
     OPAL_THREAD_UNLOCK(&btl_endpoint->endpoint_send_lock);
     OPAL_THREAD_UNLOCK(&btl_endpoint->endpoint_recv_lock);
-    return NULL;
 }
 
 /*
