@@ -74,6 +74,7 @@ jobs:
 
     - name: Install MPI
       run:  sudo make install
+      run:  sudo chmod -R go-w /opt/openmpi
       working-directory: mpi-build
 
     - name: Add Open MPI to PATH

@@ -77,7 +77,7 @@ struct stranger_hs_msg {
  * listener.  One listening socket per rank per address family is all
  * the BTL needs, so the window only has to be wide enough to absorb a
  * port in the window being taken by something else. */
-#define STRANGER_PORT_BASE 39000
+#define STRANGER_PORT_BASE 19000
 #define STRANGER_PORT_STRIDE 8
 
 enum stranger_flavor {
