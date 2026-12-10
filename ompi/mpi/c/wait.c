@@ -41,6 +41,8 @@ static const char FUNC_NAME[] = "MPI_Wait";
 
 int MPI_Wait(MPI_Request *request, MPI_Status *status)
 {
+    int ret;
+
     SPC_RECORD(OMPI_SPC_WAIT, 1);
 
     MEMCHECKER(
@@ -69,7 +71,8 @@ int MPI_Wait(MPI_Request *request, MPI_Status *status)
         return MPI_SUCCESS;
     }
 
-    if (OMPI_SUCCESS == ompi_request_wait(request, status)) {
+    ret = ompi_request_wait(request, status);
+    if (OMPI_SUCCESS == ret) {
         /*
          * Per MPI-1, the MPI_ERROR field is not defined for single-completion calls
          */
@@ -86,5 +89,5 @@ int MPI_Wait(MPI_Request *request, MPI_Status *status)
             opal_memchecker_base_mem_undefined(&status->MPI_ERROR, sizeof(int));
         }
     );
-    return ompi_errhandler_request_invoke(1, request, FUNC_NAME);
+    return ompi_errhandler_request_invoke(1, request, FUNC_NAME, ret, true);
 }
