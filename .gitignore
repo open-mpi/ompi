@@ -293,6 +293,7 @@ ompi/test/general/attr_interlang_usempi.f90
 ompi/test/general/attr_interlang_usempif08
 ompi/test/general/attr_interlang_usempif08.f90
 ompi/test/general/attribute
+ompi/test/general/coll_self
 ompi/test/general/communicator
 ompi/test/general/datatype
 ompi/test/general/errhandler
