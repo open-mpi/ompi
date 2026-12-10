@@ -127,6 +127,74 @@ static int mca_btl_ofi_nic_compare(const void *a, const void *b)
     return (0 != rc) ? rc : strcmp(x->domain_name, y->domain_name);
 }
 
+#if PMIX_NUMERIC_VERSION >= 0x00060000
+/* Whether a libfabric domain is the NIC whose OS name is osname: the same name, or that name
+ * followed by the suffix a provider adds for an endpoint type, as EFA names the RDM domain of
+ * rdmap85s0 "rdmap85s0-rdm". */
+static bool mca_btl_ofi_domain_is_nic(const char *domain, const char *osname)
+{
+    size_t len = strlen(osname);
+
+    return 0 == strncmp(domain, osname, len) && ('\0' == domain[len] || '-' == domain[len]);
+}
+#endif
+
+/* A launcher that maps processes by device, such as PRRTE with --map-by device=gpu:nic=N,
+ * reports each process's devices in PMIX_DEVICE_ID, and usually also restricts what the provider
+ * shows the process to those NICs. Move the domains that are NICs assigned to this process to the
+ * front of domains[], keeping their order, and return how many there are: 0 when the launcher
+ * assigned none. */
+static int mca_btl_ofi_assigned_nics(const char **domains, int num_domains)
+{
+    int nfound = 0;
+#if PMIX_NUMERIC_VERSION >= 0x00060000
+    pmix_info_t directive;
+    pmix_value_t *val = NULL;
+    pmix_device_t *devs;
+    size_t ndevs;
+    pmix_status_t rc;
+
+    if (opal_process_info.is_singleton || 0 == num_domains) {
+        return 0;
+    }
+
+    PMIx_Info_load(&directive, PMIX_OPTIONAL, NULL, PMIX_BOOL);
+    rc = PMIx_Get(&opal_process_info.myprocid, PMIX_DEVICE_ID, &directive, 1, &val);
+    PMIx_Info_destruct(&directive);
+    if (PMIX_SUCCESS != rc || NULL == val) {
+        return 0;
+    }
+    if (PMIX_DATA_ARRAY != val->type || NULL == val->data.darray
+        || PMIX_DEVICE != val->data.darray->type) {
+        PMIX_VALUE_RELEASE(val);
+        return 0;
+    }
+
+    devs = (pmix_device_t *) val->data.darray->array;
+    ndevs = val->data.darray->size;
+    for (int i = 0; i < num_domains; i++) {
+        for (size_t k = 0; k < ndevs; k++) {
+            if (0 == (devs[k].type & (PMIX_DEVTYPE_NETWORK | PMIX_DEVTYPE_OPENFABRICS))
+                || NULL == devs[k].osname) {
+                continue;
+            }
+            if (mca_btl_ofi_domain_is_nic(domains[i], devs[k].osname)) {
+                const char *tmp = domains[nfound];
+
+                domains[nfound++] = domains[i];
+                domains[i] = tmp;
+                break;
+            }
+        }
+    }
+    PMIX_VALUE_RELEASE(val);
+#else
+    (void) domains;
+    (void) num_domains;
+#endif
+    return nfound;
+}
+
 /* validate information returned from fi_getinfo().
  * return OPAL_ERROR if we dont have what we need. */
 static int validate_info(struct fi_info *info, uint64_t required_caps, char **include_list,
@@ -595,9 +663,20 @@ no_hmem:
               domain_name_compare);
     }
 
+    /* When the launcher assigned this process its NICs, use all of them and none of the others:
+     * the split below assumes this process sees every NIC on the node, and given only its own
+     * share it would open a fraction of that. */
+    int num_assigned = mca_btl_ofi_assigned_nics(unique_domains, num_nics);
+    if (0 < num_assigned) {
+        BTL_VERBOSE(("ofi btl: using the %d of %d NIC(s) that the launcher assigned", num_assigned,
+                     num_nics));
+        num_nics = num_assigned;
+    }
+
     /* Distribute NICs evenly across local processes */
     int num_local_procs = (int)(opal_process_info.num_local_peers + 1);
-    int modules_per_proc = (num_nics > num_local_procs) ? (num_nics / num_local_procs) : 1;
+    int modules_per_proc = (0 < num_assigned) ? num_nics
+                           : ((num_nics > num_local_procs) ? (num_nics / num_local_procs) : 1);
     int my_local_rank = (int) opal_process_info.my_local_rank;
 
     /* Work out which PCI root complex each NIC sits under, and reorder the
@@ -616,7 +695,8 @@ no_hmem:
     int *group_size = NULL;
     int num_groups = 0;
 
-    if (1 < num_nics) {
+    /* An assigned set was already chosen by locality, so it is used as it is. */
+    if (1 < num_nics && 0 == num_assigned) {
         mca_btl_ofi_nic_t *nics = (mca_btl_ofi_nic_t *) calloc(num_nics, sizeof(*nics));
         uintptr_t *roots = (uintptr_t *) calloc(num_nics, sizeof(*roots));
 
@@ -728,7 +808,7 @@ no_hmem:
         slice_wrap_start = group_start[g];
         slice_wrap_len = group_size[g];
         slice_start = slice_wrap_start + ((rank_here * per_proc) % group_size[g]);
-    } else if (0 < num_nics) {
+    } else if (0 < num_nics && 0 == num_assigned) {
         slice_start = (my_local_rank * modules_per_proc) % num_nics;
     }
 
