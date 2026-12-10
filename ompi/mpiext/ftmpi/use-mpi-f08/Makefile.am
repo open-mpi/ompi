@@ -29,8 +29,8 @@ AM_CPPFLAGS =
 
 # We must set these #defines and include paths so that the inner OMPI
 # MPI prototype header files do the Right Thing.
-AM_FCFLAGS = $(OMPI_FC_MODULE_FLAG)$(top_builddir)/ompi/mpi/fortran/use-mpi \
-             $(OMPI_FC_MODULE_FLAG)$(top_builddir)/ompi/mpi/fortran/use-mpi-f08/mod \
+AM_FCFLAGS = $(FC_MODINC)$(top_builddir)/ompi/mpi/fortran/use-mpi \
+             $(FC_MODINC)$(top_builddir)/ompi/mpi/fortran/use-mpi-f08/mod \
              -I$(top_builddir) -I$(top_srcdir) $(FCFLAGS_f90)
 
 # Note that the mpi_f08-based bindings are optional -- they can only
@@ -78,6 +78,6 @@ libmpiext_ftmpi_usempif08_la_SOURCES = \
 
 # Remove the intermediate module file
 distclean-local:
-	rm -f mpiext_ftmpi_f08.mod
+	rm -f mpiext_ftmpi_f08.$(FC_MODEXT)
 
 endif

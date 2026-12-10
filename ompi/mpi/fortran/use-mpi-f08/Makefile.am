@@ -55,13 +55,13 @@ if OMPI_BUILD_FORTRAN_USEMPIF08_BINDINGS
 AM_FCFLAGS = -I$(top_srcdir)/ompi/mpi/fortran/use-mpi-f08/mod \
              -I$(top_builddir)/ompi/include \
              -I$(top_srcdir)/ompi/include \
-             $(OMPI_FC_MODULE_FLAG)$(top_builddir)/ompi/mpi/fortran/use-mpi \
-             $(OMPI_FC_MODULE_FLAG)$(top_builddir)/ompi/mpi/fortran/use-mpi-ignore-tkr \
-             $(OMPI_FC_MODULE_FLAG)mod \
-             $(OMPI_FC_MODULE_FLAG)bindings \
+             $(FC_MODINC)$(top_builddir)/ompi/mpi/fortran/use-mpi \
+             $(FC_MODINC)$(top_builddir)/ompi/mpi/fortran/use-mpi-ignore-tkr \
+             $(FC_MODINC)mod \
+             $(FC_MODINC)bindings \
              -I$(top_srcdir) -I$(top_builddir) $(FCFLAGS_f90)
 
-MOSTLYCLEANFILES = *.mod
+MOSTLYCLEANFILES = *.$(FC_MODEXT)
 
 CLEANFILES += *.i90
 
@@ -479,18 +479,18 @@ check-local:
 
 ###########################################################################
 
-# Install the generated .mod files.  Unfortunately, each F90 compiler
+# Install the generated module files.  Unfortunately, each F90 compiler
 # may generate different filenames, so we have to use a glob.  :-(
 
 install-exec-hook:
 	@ $(INSTALL) -d $(DESTDIR)$(OMPI_FORTRAN_MODULEDIR)
-	@ for file in `ls *.mod`; do \
+	@ for file in `ls *.$(FC_MODEXT)`; do \
 	  echo $(INSTALL) $$file $(DESTDIR)$(OMPI_FORTRAN_MODULEDIR); \
 	  $(INSTALL) $$file $(DESTDIR)$(OMPI_FORTRAN_MODULEDIR); \
 	done
 
 uninstall-local:
-	@ for file in `ls *.mod`; do \
+	@ for file in `ls *.$(FC_MODEXT)`; do \
 	  echo rm -f $(DESTDIR)$(OMPI_FORTRAN_MODULEDIR)/$$file; \
 	  rm -f $(DESTDIR)$(OMPI_FORTRAN_MODULEDIR)/$$file; \
 	done

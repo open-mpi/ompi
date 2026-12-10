@@ -243,8 +243,8 @@ attr_interlang_usempi_SOURCES = attr_interlang.c
 nodist_attr_interlang_usempi_SOURCES = attr_interlang_usempi.f90
 attr_interlang_usempi_CPPFLAGS = $(attr_interlang_cppflags)
 attr_interlang_usempi_FCFLAGS = $(attr_interlang_fcflags) \
-	$(OMPI_FC_MODULE_FLAG)$(top_builddir)/ompi/mpi/fortran/use-mpi-ignore-tkr \
-	$(OMPI_FC_MODULE_FLAG)$(top_builddir)/ompi/mpi/fortran/use-mpi
+	$(FC_MODINC)$(top_builddir)/ompi/mpi/fortran/use-mpi-ignore-tkr \
+	$(FC_MODINC)$(top_builddir)/ompi/mpi/fortran/use-mpi
 attr_interlang_usempi_LDADD = \
 	$(top_builddir)/ompi/mpi/fortran/use-mpi-ignore-tkr/libmpi_usempi_ignore_tkr.la \
 	$(top_builddir)/ompi/mpi/fortran/mpif-h/libmpi_mpifh.la \
@@ -266,10 +266,10 @@ attr_interlang_usempif08_SOURCES = attr_interlang.c
 nodist_attr_interlang_usempif08_SOURCES = attr_interlang_usempif08.f90
 attr_interlang_usempif08_CPPFLAGS = $(attr_interlang_cppflags)
 attr_interlang_usempif08_FCFLAGS = $(attr_interlang_fcflags) \
-	$(OMPI_FC_MODULE_FLAG)$(top_builddir)/ompi/mpi/fortran/use-mpi-f08 \
-	$(OMPI_FC_MODULE_FLAG)$(top_builddir)/ompi/mpi/fortran/use-mpi-f08/mod \
-	$(OMPI_FC_MODULE_FLAG)$(top_builddir)/ompi/mpi/fortran/use-mpi-ignore-tkr \
-	$(OMPI_FC_MODULE_FLAG)$(top_builddir)/ompi/mpi/fortran/use-mpi
+	$(FC_MODINC)$(top_builddir)/ompi/mpi/fortran/use-mpi-f08 \
+	$(FC_MODINC)$(top_builddir)/ompi/mpi/fortran/use-mpi-f08/mod \
+	$(FC_MODINC)$(top_builddir)/ompi/mpi/fortran/use-mpi-ignore-tkr \
+	$(FC_MODINC)$(top_builddir)/ompi/mpi/fortran/use-mpi
 attr_interlang_usempif08_LDADD = \
 	$(top_builddir)/ompi/mpi/fortran/use-mpi-f08/libmpi_usempif08.la \
 	$(top_builddir)/ompi/mpi/fortran/use-mpi-ignore-tkr/libmpi_usempi_ignore_tkr.la \
@@ -296,10 +296,10 @@ attr_interlang_usempif08.f90: $(srcdir)/attr_interlang_source.F90
 check_PROGRAMS += abi_fortran_f08
 abi_fortran_f08_SOURCES = abi_fortran_f08.f90
 abi_fortran_f08_FCFLAGS = \
-	$(OMPI_FC_MODULE_FLAG)$(top_builddir)/ompi/mpi/fortran/use-mpi-f08 \
-	$(OMPI_FC_MODULE_FLAG)$(top_builddir)/ompi/mpi/fortran/use-mpi-f08/mod \
-	$(OMPI_FC_MODULE_FLAG)$(top_builddir)/ompi/mpi/fortran/use-mpi-ignore-tkr \
-	$(OMPI_FC_MODULE_FLAG)$(top_builddir)/ompi/mpi/fortran/use-mpi
+	$(FC_MODINC)$(top_builddir)/ompi/mpi/fortran/use-mpi-f08 \
+	$(FC_MODINC)$(top_builddir)/ompi/mpi/fortran/use-mpi-f08/mod \
+	$(FC_MODINC)$(top_builddir)/ompi/mpi/fortran/use-mpi-ignore-tkr \
+	$(FC_MODINC)$(top_builddir)/ompi/mpi/fortran/use-mpi
 abi_fortran_f08_LDADD = \
 	$(top_builddir)/ompi/mpi/fortran/use-mpi-f08/libmpi_usempif08.la \
 	$(top_builddir)/ompi/mpi/fortran/use-mpi-ignore-tkr/libmpi_usempi_ignore_tkr.la \

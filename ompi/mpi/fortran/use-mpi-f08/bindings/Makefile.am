@@ -34,13 +34,13 @@ if OMPI_BUILD_FORTRAN_USEMPIF08_BINDINGS
 
 AM_FCFLAGS = -I$(top_builddir)/ompi/include \
              -I$(top_srcdir)/ompi/include \
-             $(OMPI_FC_MODULE_FLAG)$(top_builddir)/ompi/mpi/fortran/use-mpi \
-             $(OMPI_FC_MODULE_FLAG)$(top_builddir)/ompi/mpi/fortran/use-mpi-ignore-tkr \
-             $(OMPI_FC_MODULE_FLAG). \
-             $(OMPI_FC_MODULE_FLAG)../mod \
+             $(FC_MODINC)$(top_builddir)/ompi/mpi/fortran/use-mpi \
+             $(FC_MODINC)$(top_builddir)/ompi/mpi/fortran/use-mpi-ignore-tkr \
+             $(FC_MODINC). \
+             $(FC_MODINC)../mod \
              -I$(top_srcdir) -I$(top_builddir) $(FCFLAGS_f90)
 
-MOSTLYCLEANFILES = *.mod
+MOSTLYCLEANFILES = *.$(FC_MODEXT)
 
 CLEANFILES += *.i90
 
@@ -65,6 +65,6 @@ libforce_usempif08_internal_bindings_to_be_built_la_SOURCES = \
 ompi-mpifh-bindings.lo: mpi-f-interfaces-bind.h
 
 distclean-local:
-	rm -f *.mod
+	rm -f *.$(FC_MODEXT)
 
 endif
