@@ -14,7 +14,7 @@
  * Copyright (c) 2007-2015 Cisco Systems, Inc.  All rights reserved.
  * Copyright (c) 2015      Los Alamos National Security, LLC.  All rights
  *                         reserved.
- * Copyright (c) 2018      Triad National Security, LLC. All rights
+ * Copyright (c) 2018-2026 Triad National Security, LLC. All rights
  *                         reserved.
  * $COPYRIGHT$
  *
@@ -175,7 +175,10 @@ static inline int ompi_mpi_errcode_get_class (int errcode)
     }
 
     if (NULL != err) {
-        if ( err->code != MPI_UNDEFINED ) {
+        /* An error class added with MPI_Add_error_class has its code set
+           to MPI_UNDEFINED, and its cls set to itself: it is its own
+           class, as the MPI standard requires. */
+        if ( err->cls != MPI_UNDEFINED ) {
             return err->cls;
         }
     }
