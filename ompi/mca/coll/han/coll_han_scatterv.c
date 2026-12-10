@@ -226,7 +226,7 @@ int mca_coll_han_scatterv_intra(const void *sbuf, ompi_count_array_t scounts, om
 
         if (need_bounce_buf) {
             ptrdiff_t ssize, sgap;
-            ssize = opal_datatype_span(&rdtype->super, total_up_scounts, &sgap);
+            ssize = opal_datatype_span(&sdtype->super, total_up_scounts, &sgap);
             bounce_buf = han_scratch_or_malloc(
                 &han_module->scratch_buf[0],
                 &han_module->scratch_buf_size[0],
