@@ -13,6 +13,8 @@
  * Copyright (c) 2017      Research Organization for Information Science
  *                         and Technology (RIST). All rights reserved.
  * Copyright (c) 2025      Jeffrey M. Squyres.  All rights reserved.
+ * Copyright (c) 2026      Triad National Security, LLC. All rights
+ *                         reserved.
  * $COPYRIGHT$
  *
  * Additional copyrights may follow
@@ -94,23 +96,21 @@ int ompi_fortran_string_f2c(char *fstr, int len, char **cstr)
  */
 int ompi_fortran_string_c2f(const char *cstr, char *fstr, int len)
 {
-    int i;
+    size_t clen;
 
-    opal_string_copy(fstr, cstr, len);
-
-    // If len < len(cstr), then opal_string_copy() will have copied a
-    // trailing \0 into the last position in fstr.  This is not what
-    // Fortran wants; overwrite that \0 with the actual last character
-    // that will fit into fstr.
-    if (len <= (int) strlen(cstr)) {
-        fstr[len - 1] = cstr[len - 1];
-    } else {
-        // Otherwise, pad the end of the resulting Fortran string with
-        // spaces.
-        for (i = (int) strlen(cstr); i < len; ++i) {
-            fstr[i] = ' ';
-        }
+    // A zero-length Fortran string has no room for anything.
+    if (len <= 0) {
+        return OMPI_SUCCESS;
     }
+
+    // Copy as much of cstr as fits (Fortran strings are not
+    // \0-terminated), then pad the rest of fstr with spaces.
+    clen = strlen(cstr);
+    if (clen > (size_t) len) {
+        clen = (size_t) len;
+    }
+    memcpy(fstr, cstr, clen);
+    memset(fstr + clen, ' ', (size_t) len - clen);
 
     return OMPI_SUCCESS;
 }
@@ -142,6 +142,7 @@ int ompi_fortran_argv_blank_f2c(char *array, int string_len, int advance,
 	if (OMPI_SUCCESS != (err = ompi_fortran_string_f2c(array, string_len,
                                                            &cstr))) {
 	    opal_argv_free(*argv);
+            *argv = NULL;
 	    return err;
 	}
 
@@ -151,6 +152,7 @@ int ompi_fortran_argv_blank_f2c(char *array, int string_len, int advance,
 
 	if (OMPI_SUCCESS != (err = opal_argv_append(&argc, argv, cstr))) {
 	    opal_argv_free(*argv);
+            *argv = NULL;
             free(cstr);
 	    return err;
 	}
@@ -190,11 +192,13 @@ int ompi_fortran_argv_count_f2c(char *array, int array_len, int string_len, int 
 	if (OMPI_SUCCESS != (err = ompi_fortran_string_f2c(array, string_len,
                                                            &cstr))) {
 	    opal_argv_free(*argv);
+            *argv = NULL;
 	    return err;
 	}
 
 	if (OMPI_SUCCESS != (err = opal_argv_append(&argc, argv, cstr))) {
 	    opal_argv_free(*argv);
+            *argv = NULL;
             free(cstr);
 	    return err;
 	}
@@ -220,13 +224,20 @@ int ompi_fortran_multiple_argvs_f2c(int num_argv_arrays, char *array,
     char *current_array = array;
     int ret;
 
-    argv_array = (char ***) malloc (num_argv_arrays * sizeof(char **));
+    argv_array = (char ***) malloc ((num_argv_arrays > 0 ? num_argv_arrays : 1) *
+                                    sizeof(char **));
+    if (NULL == argv_array) {
+        return OMPI_ERR_OUT_OF_RESOURCE;
+    }
 
     for (i = 0; i < num_argv_arrays; ++i) {
         ret = ompi_fortran_argv_blank_f2c(current_array, string_len,
                                           string_len * num_argv_arrays,
                                           &argv_array[i]);
         if (OMPI_SUCCESS != ret) {
+            while (i > 0) {
+                opal_argv_free(argv_array[--i]);
+            }
             free(argv_array);
             return ret;
         }
@@ -234,4 +245,14 @@ int ompi_fortran_multiple_argvs_f2c(int num_argv_arrays, char *array,
     }
     *argv = argv_array;
     return OMPI_SUCCESS;
+}
+
+
+/*
+ * Free an argv array returned by the functions above, so that callers
+ * do not need to call opal_argv_free() themselves.
+ */
+void ompi_fortran_argv_free(char **argv)
+{
+    opal_argv_free(argv);
 }

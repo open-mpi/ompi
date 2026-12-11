@@ -167,6 +167,9 @@ OMPI_DECLSPEC extern struct ompi_status_public_t *ompi_mpi_statuses_ignore_addr;
     MPI_REGISTER_DATAREP so that we can free it during
     MPI_FINALIZE. */
 OMPI_DECLSPEC extern opal_list_t ompi_registered_datareps;
+/** Protects ompi_registered_datareps: several threads may call
+    MPI_REGISTER_DATAREP at the same time. */
+OMPI_DECLSPEC extern opal_mutex_t ompi_registered_datareps_lock;
 
 /** In ompi_mpi_init: the lists of Fortran 90 matching datatypes.
  * We need these lists and hashtables in order to satisfy the new

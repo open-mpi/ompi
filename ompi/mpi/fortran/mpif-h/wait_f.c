@@ -12,6 +12,8 @@
  * Copyright (c) 2011-2012 Cisco Systems, Inc.  All rights reserved.
  * Copyright (c) 2015      Research Organization for Information Science
  *                         and Technology (RIST). All rights reserved.
+ * Copyright (c) 2026      Triad National Security, LLC. All rights
+ *                         reserved.
  * $COPYRIGHT$
  *
  * Additional copyrights may follow
@@ -73,7 +75,12 @@ void ompi_wait_f(MPI_Fint *request, MPI_Fint *status, MPI_Fint *ierr)
     c_ierr = PMPI_Wait(&c_req, &c_status);
     if (NULL != ierr) *ierr = OMPI_INT_2_FINT(c_ierr);
 
-    if (MPI_SUCCESS == c_ierr) {
+    /* Return the request and the status even if the request completed
+       with an error: the status then describes the failed request.  Such
+       a request is freed, and c_req is then MPI_REQUEST_NULL, unless it
+       is persistent, in which case it keeps its handle.  Only an invalid
+       request handle (c_req is then NULL) leaves both unchanged. */
+    if (NULL != c_req) {
         *request = OMPI_INT_2_FINT(c_req->req_f_to_c_index);
         if (!OMPI_IS_FORTRAN_STATUS_IGNORE(status)) {
             PMPI_Status_c2f(&c_status, status);

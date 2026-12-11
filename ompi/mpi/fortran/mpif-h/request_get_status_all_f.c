@@ -12,7 +12,7 @@
  * Copyright (c) 2011-2012 Cisco Systems, Inc.  All rights reserved.
  * Copyright (c) 2015      Research Organization for Information Science
  *                         and Technology (RIST). All rights reserved.
- * Copyright (c) 2025      Triad National Security, LLC.  All rights reserved.
+ * Copyright (c) 2025-2026 Triad National Security, LLC.  All rights reserved.
  *
  * $COPYRIGHT$
  *
@@ -105,7 +105,8 @@ void ompi_request_get_status_all_f(MPI_Fint *count, MPI_Fint *array_of_requests,
     c_ierr = PMPI_Request_get_status_all(OMPI_FINT_2_INT(*count), c_req, OMPI_LOGICAL_SINGLE_NAME_CONVERT(flag), c_status);
     if (NULL != ierr) *ierr = OMPI_INT_2_FINT(c_ierr);
 
-    if (MPI_SUCCESS == c_ierr) {
+    /* On MPI_ERR_IN_STATUS the statuses tell which operations failed. */
+    if (OMPI_FORTRAN_COMPLETION_OUTPUTS_VALID(c_ierr)) {
         OMPI_SINGLE_INT_2_LOGICAL(flag);
         if (1 == OMPI_LOGICAL_2_INT(*flag)){
             for (i = 0; i < OMPI_FINT_2_INT(*count); ++i) {

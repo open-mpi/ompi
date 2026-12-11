@@ -1,0 +1,69 @@
+/*
+ * Copyright (c) 2004-2005 The Trustees of Indiana University and Indiana
+ *                         University Research and Technology
+ *                         Corporation.  All rights reserved.
+ * Copyright (c) 2004-2005 The University of Tennessee and The University
+ *                         of Tennessee Research Foundation.  All rights
+ *                         reserved.
+ * Copyright (c) 2004-2005 High Performance Computing Center Stuttgart,
+ *                         University of Stuttgart.  All rights reserved.
+ * Copyright (c) 2004-2005 The Regents of the University of California.
+ *                         All rights reserved.
+ * Copyright (c) 2011-2012 Cisco Systems, Inc.  All rights reserved.
+ * Copyright (c) 2015-2017 Research Organization for Information Science
+ *                         and Technology (RIST). All rights reserved.
+ * Copyright (c) 2026      Triad National Security, LLC. All rights
+ *                         reserved.
+ * $COPYRIGHT$
+ *
+ * Additional copyrights may follow
+ *
+ * $HEADER$
+ */
+
+/*
+ * LOGICAL arguments reach this C code as integers, converted by the
+ * generated Fortran: flag (LOGICAL_OUT) is an MPI_Fint * to set to nonzero
+ * or 0.  See "LOGICAL Arguments in use mpi_f08 Templates" in
+ * docs/developers/bindings.rst.
+ */
+PROTOTYPE VOID comm_get_attr(COMM comm, INT comm_keyval,
+                             AINT_OUT attribute_val, LOGICAL_OUT flag)
+{
+    int c_ierr;
+    MPI_Comm c_comm = PMPI_Comm_f2c(*comm);
+    int c_keyval = OMPI_FINT_2_INT(*comm_keyval);
+    int c_flag;
+
+    /* Check the arguments as the C MPI_Comm_get_attr does:
+       the call below dereferences c_comm, and PMPI_Comm_f2c() returns NULL
+       for an invalid handle. */
+    if (MPI_PARAM_CHECK) {
+        if (ompi_comm_invalid(c_comm)) {
+            c_ierr = OMPI_ERRHANDLER_NOHANDLE_INVOKE(MPI_ERR_COMM, FUNC_NAME);
+            if (NULL != ierr) *ierr = OMPI_INT_2_FINT(c_ierr);
+            return;
+        } else if (MPI_KEYVAL_INVALID == c_keyval) {
+            c_ierr = OMPI_ERRHANDLER_INVOKE(c_comm, MPI_ERR_KEYVAL, FUNC_NAME);
+            if (NULL != ierr) *ierr = OMPI_INT_2_FINT(c_ierr);
+            return;
+        }
+    }
+
+    /* This stuff is very confusing.  Be sure to see the comment at
+       the top of ompi/attribute/attribute.c. */
+
+    c_ierr = ompi_attr_get_aint(c_comm->c_keyhash, c_keyval,
+                                attribute_val, &c_flag);
+    if (MPI_SUCCESS == c_ierr) {
+        *flag = OMPI_INT_2_FINT(c_flag);
+    } else {
+        /* ompi_attr_get_aint() returns MPI_KEYVAL_INVALID, which is not an
+           error code, for a keyval that does not exist. */
+        if (MPI_KEYVAL_INVALID == c_ierr) {
+            c_ierr = MPI_ERR_KEYVAL;
+        }
+        c_ierr = OMPI_ERRHANDLER_INVOKE(c_comm, c_ierr, FUNC_NAME);
+    }
+    if (NULL != ierr) *ierr = OMPI_INT_2_FINT(c_ierr);
+}

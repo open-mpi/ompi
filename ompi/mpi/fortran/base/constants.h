@@ -15,6 +15,8 @@
  * Copyright (c) 2015      Research Organization for Information Science
  *                         and Technology (RIST). All rights reserved.
  * Copyright (c) 2026      NVIDIA Corporation.  All rights reserved.
+ * Copyright (c) 2026      Triad National Security, LLC. All rights
+ *                         reserved.
  * $COPYRIGHT$
  *
  * Additional copyrights may follow
@@ -109,10 +111,12 @@
  * to discover which request failed.  Any other error code does leave
  * the output arguments undefined.
  *
- * Only MPI_WAITALL, MPI_WAITSOME, MPI_TESTALL and MPI_TESTSOME can
- * report MPI_ERR_IN_STATUS: they are the ones handing back an array of
+ * Only MPI_WAITALL, MPI_WAITSOME, MPI_TESTALL, MPI_TESTSOME,
+ * MPI_REQUEST_GET_STATUS_ALL and MPI_REQUEST_GET_STATUS_SOME can report
+ * MPI_ERR_IN_STATUS: they are the ones handing back an array of
  * statuses to carry the per-request errors.  The single-status calls
- * (MPI_WAIT, MPI_TEST, MPI_WAITANY, MPI_TESTANY) return the failing
+ * (MPI_WAIT, MPI_TEST, MPI_WAITANY, MPI_TESTANY,
+ * MPI_REQUEST_GET_STATUS and MPI_REQUEST_GET_STATUS_ANY) return the failing
  * request's own error class directly, so they must keep testing for
  * MPI_SUCCESS alone.
  */

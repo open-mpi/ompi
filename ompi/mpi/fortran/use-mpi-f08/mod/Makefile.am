@@ -66,13 +66,14 @@ libforce_usempif08_internal_modules_to_be_built_la_SOURCES = \
         pmpi-f08-interfaces.F90 \
         mpi-f08-interfaces-callbacks.F90
 
-nodist_noinst_HEADERS = mpi-f08-interfaces.h
-
 noinst_HEADERS = \
-	mpi-f08-rename.h \
         mpi-f08-interfaces-generated.h
 
-libforce_usempi_internal_modules_to_be_built.la: libusempif08_internal_modules.la
+# Build this library after the support modules.  Use the EXTRA_
+# variable: a rule with the library as its target would override
+# Automake's rule that links it.
+EXTRA_libforce_usempif08_internal_modules_to_be_built_la_DEPENDENCIES = \
+        libusempif08_internal_modules.la
 
 config_h = \
     $(top_builddir)/ompi/mpi/fortran/configure-fortran-output.h \
@@ -83,10 +84,6 @@ config_h = \
 include ../Makefile.prototype_files
 template_files =${prototype_files:%=$(abs_top_srcdir)/ompi/mpi/fortran/use-mpi-f08/%}
 
-if OMPI_FORTRAN_HAVE_TS
-gen_ts = --generate-ts-suffix
-endif
-
 
 mpi-f08-interfaces-generated.h: $(template_files) $(OMPI_BINDINGS_GENERATOR)
 	$(OMPI_V_GEN) $(PYTHON) $(top_srcdir)/ompi/mpi/bindings/bindings.py \
@@ -94,10 +91,9 @@ mpi-f08-interfaces-generated.h: $(template_files) $(OMPI_BINDINGS_GENERATOR)
 	    --srcdir $(abs_top_srcdir) \
 	    --output $(abs_builddir)/$@ \
 	    fortran \
-	    $(gen_ts) \
 	    --pympistd-dir $(abs_top_srcdir)/3rd-party/pympistandard \
-	    --fort-std f08 \
 	    interface \
+	    --fort-std f08 \
 	    --prototype-files $(template_files)
 
 # Delete generated file on maintainer-clean
@@ -110,14 +106,15 @@ endif
 # explicit interfaces, generated separately from the implementations -- use
 # the parameter names, types, and intents mandated by the MPI standard (via
 # the pympistandard submodule).  Run during "make check"; fails on any
-# drift.  Both headers are generated in the build directory (built by
-# "all", on which "check" depends).
-check-local:
+# drift.  The generated header is distributed, so under make distcheck it is
+# in $(srcdir), not in the build directory: look for it there if it is not
+# here.  Do not name it with $<, which BSD make sets only in suffix rules.
+check-local: mpi-f08-interfaces-generated.h
 	@$(PYTHON) $(top_srcdir)/ompi/mpi/bindings/check_fortran_param_names.py \
 	    --label "mpi_f08 interface specifications" \
 	    --lang f08 \
 	    --pympistd-dir $(abs_top_srcdir)/3rd-party/pympistandard \
-	    mpi-f08-interfaces-generated.h mpi-f08-interfaces.h
+	    `test -f mpi-f08-interfaces-generated.h || echo '$(srcdir)/'`mpi-f08-interfaces-generated.h
 
 #
 # Automake doesn't do Fortran dependency analysis, so must list them
@@ -139,7 +136,6 @@ mpi-f08-types.lo: $(top_srcdir)/ompi/include/mpif-io-constants.h
 mpi-f08-interfaces.lo: $(config_h)
 mpi-f08-interfaces.lo: mpi-f08-interfaces.F90
 mpi-f08-interfaces.lo: mpi-f08-interfaces-callbacks.lo
-mpi-f08-interfaces.lo: mpi-f08-interfaces.h
 mpi-f08-interfaces.lo: mpi-f08-interfaces-generated.h
 mpi-f08-interfaces-callbacks.lo: $(config_h)
 mpi-f08-interfaces-callbacks.lo: mpi-f08-interfaces-callbacks.F90
@@ -150,8 +146,6 @@ mpi-f08-callbacks.lo: mpi-f08-types.lo
 pmpi-f08-interfaces.lo: $(config_h)
 pmpi-f08-interfaces.lo: pmpi-f08-interfaces.F90
 pmpi-f08-interfaces.lo: mpi-f08-interfaces-callbacks.lo
-pmpi-f08-interfaces.lo: mpi-f08-interfaces.h
-pmpi-f08-interfaces.lo: mpi-f08-rename.h
 pmpi-f08-interfaces.lo: mpi-f08-interfaces-generated.h
 
 ###########################################################################
