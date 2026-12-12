@@ -48,6 +48,7 @@ from _abi_installed import (
     _abi_library_preference_key,
     _darwin_otool_install_name,
     _defined_nm_symbols,
+    _expected_abi_typedef_names,
     _linux_library_line,
     _linux_resolved_library,
     _non_mpi_exports,
@@ -799,6 +800,24 @@ typedef int not_an_mpi_name;
         self.assertIn("MPI_Comm_copy_attr_function", names)
         self.assertIn("MPI_Status", names)
         self.assertNotIn("not_an_mpi_name", names)
+
+    def test_expected_abi_typedefs_skip_deprecated(self):
+        manifest = {"constants": [
+            {"name": "MPI_COMM_WORLD", "c_type": "MPI_Comm",
+             "category": "RESERVED_COMMUNICATORS"},
+            {"name": "MPI_COMM_DUP_FN",
+             "c_type": "MPI_Comm_copy_attr_function *",
+             "category": "FUNCTIONS"},
+            {"name": "MPI_DUP_FN", "c_type": "MPI_Copy_function *",
+             "category": "DEPRECATED_FUNCS"},
+            {"name": "MPI_NULL_DELETE_FN", "c_type": "MPI_Delete_function *",
+             "category": "DEPRECATED_FUNCS"},
+            {"name": "MPI_TAG_UB", "c_type": "int", "category": "KEYS"},
+            {"name": "MPI_NO_C_TYPE", "c_type": None, "category": "KEYS"},
+        ]}
+        self.assertEqual(_expected_abi_typedef_names(manifest), {
+            "MPI_Aint", "MPI_Count", "MPI_Offset", "MPI_Comm",
+            "MPI_Comm_copy_attr_function"})
 
 
 class FortranProbeContractTests(unittest.TestCase):
