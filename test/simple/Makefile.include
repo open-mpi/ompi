@@ -63,4 +63,5 @@ EXTRA_DIST += \
         test/simple/session_osc_rma.c \
         test/simple/spawn_osc_rma.c \
         test/simple/osc_ucx_thread_exit_flush_mt.c \
+        test/simple/osc_ucx_win_free_mt.c \
         test/simple/request_errors.c

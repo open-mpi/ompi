@@ -91,8 +91,34 @@ exit:
     return winfo;
 }
 
+/*
+ * Flush and close one endpoint.  ucp_ep_destroy() only progresses the worker
+ * that owns the endpoint, but the flush can depend on the peer's receive
+ * worker, which may live in this process, or in a process that is itself
+ * closing endpoints.  Wait with opal_progress() in the loop so that the
+ * receive worker keeps being progressed.
+ *
+ * Only for use while the program runs: opal_progress() is not safe late in
+ * MPI_Finalize.
+ */
+static void _winfo_close_ep(opal_common_ucx_winfo_t *winfo, ucp_ep_h ep)
+{
+    ucs_status_ptr_t req;
+
+    opal_mutex_lock(&winfo->mutex);
+    req = ucp_ep_close_nb(ep, UCP_EP_CLOSE_MODE_FLUSH);
+    if (UCS_PTR_IS_PTR(req)) {
+        ((opal_common_ucx_request_t *) req)->winfo = winfo;
+    }
+    opal_mutex_unlock(&winfo->mutex);
+
+    if (OPAL_SUCCESS != opal_common_ucx_wait_request_mt(req, "ucp_ep_close_nb")) {
+        MCA_COMMON_UCX_ERROR("failed to close endpoint");
+    }
+}
+
 /* flush and close the endpoints, leaving the worker itself alive */
-static void _winfo_close_eps(opal_common_ucx_winfo_t *winfo)
+static void _winfo_close_eps(opal_common_ucx_winfo_t *winfo, bool in_finalize)
 {
     size_t i;
 
@@ -107,7 +133,11 @@ static void _winfo_close_eps(opal_common_ucx_winfo_t *winfo)
 
     for (i = 0; i < winfo->comm_size; i++) {
         if (NULL != winfo->endpoints[i]) {
-            ucp_ep_destroy(winfo->endpoints[i]);
+            if (in_finalize) {
+                ucp_ep_destroy(winfo->endpoints[i]);
+            } else {
+                _winfo_close_ep(winfo, winfo->endpoints[i]);
+            }
             winfo->endpoints[i] = NULL;
             OPAL_COMMON_UCX_DEBUG_ATOMIC_ADD(opal_common_ucx_ep_counts, -1);
         }
@@ -117,7 +147,7 @@ static void _winfo_close_eps(opal_common_ucx_winfo_t *winfo)
 
 static void _winfo_destructor(opal_common_ucx_winfo_t *winfo)
 {
-    _winfo_close_eps(winfo);
+    _winfo_close_eps(winfo, true);
 
     assert(winfo->global_inflight_ops == 0);
 
@@ -224,11 +254,11 @@ void opal_common_ucx_wpool_close_eps(opal_common_ucx_wpool_t *wpool)
     }
 
     OPAL_LIST_FOREACH (winfo, &wpool->idle_workers, opal_common_ucx_winfo_t) {
-        _winfo_close_eps(winfo);
+        _winfo_close_eps(winfo, true);
     }
 
     OPAL_LIST_FOREACH (winfo, &wpool->active_workers, opal_common_ucx_winfo_t) {
-        _winfo_close_eps(winfo);
+        _winfo_close_eps(winfo, true);
     }
 }
 
@@ -362,8 +392,11 @@ static opal_common_ucx_winfo_t *_wpool_get_winfo(opal_common_ucx_wpool_t *wpool,
 /* Remove the winfo from active workers and add it to idle workers */
 static void _wpool_put_winfo(opal_common_ucx_wpool_t *wpool, opal_common_ucx_winfo_t *winfo)
 {
+    /* Closing runs opal_progress(), and wpool progress skips every worker while
+     * the pool lock is held, so close before taking it */
+    _winfo_close_eps(winfo, false);
+
     opal_mutex_lock(&wpool->mutex);
-    _winfo_close_eps(winfo);
     if (winfo->comm_size != 0) {
         free(winfo->endpoints);
         free(winfo->inflight_ops);
