@@ -69,9 +69,11 @@ XFAIL_MPICH_DATAREP_UNSUPPORTED = "mpich_datarep_conversions_unsupported"
 
 # MPICH's MPI_T_pvar_start() and friends check that the handle is valid by
 # dereferencing it before they check for MPI_T_PVAR_ALL_HANDLES.  With the
-# standard ABI that constant is the integer 1, so MPICH crashes (exit status
-# 139, i.e. SIGSEGV).  As above, MPICH fails the same way with its own
-# mpicc_abi, so this is an expected failure of the MPICH runtime.
+# standard ABI that constant is the integer 1, so MPICH crashes with SIGSEGV
+# (pmodels/mpich#8274).  MPICH's mpiexec reports that as exit status 139 on
+# Linux, but as 11 (the signal number) on macOS.  As above, MPICH fails the
+# same way with its own mpicc_abi, so this is an expected failure of the
+# MPICH runtime.
 XFAIL_MPICH_PVAR_ALL_HANDLES = "mpich_pvar_all_handles_crash"
 SKIP_MPIT_EVENTS_UNAVAILABLE = "mpit_events_unavailable"
 SKIP_MPIT_EVENTS_REGISTRATION_ONLY = "mpit_events_registration_only"

@@ -104,6 +104,7 @@ INSTALLED_C_ABI_PROBES = (
         # See XFAIL_MPICH_PVAR_ALL_HANDLES.
         "xfail_run_implementation_exit_codes": {
             "mpich": {
+                11: XFAIL_MPICH_PVAR_ALL_HANDLES,
                 139: XFAIL_MPICH_PVAR_ALL_HANDLES,
             },
         },

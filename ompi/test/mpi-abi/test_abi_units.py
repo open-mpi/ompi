@@ -58,6 +58,7 @@ from _abi_installed import (
 )
 from _abi_report import _result_totals, _summary_text
 from _abi_tables import (
+    INSTALLED_C_ABI_PROBES,
     INSTALLED_FORTRAN_COMPILE_PROBES,
     INSTALLED_FORTRAN_RUNTIME_PROBES,
     LEGACY_ATTRIBUTE_API_NAMES,
@@ -842,6 +843,30 @@ class FortranProbeContractTests(unittest.TestCase):
 
     def test_compile_probe_declarations(self):
         self._check(INSTALLED_FORTRAN_COMPILE_PROBES)
+
+
+class CrashXfailExitCodeTests(unittest.TestCase):
+    """A probe must not exit with a status that means a known crash.
+
+    The MPICH expected failure of mpit_pvar_all_handles is a segfault, which
+    mpiexec reports as an exit status.  If the probe returned the same value
+    for an ordinary failure, that failure would be hidden as the expected
+    one.
+    """
+
+    RETURN_RE = re.compile(r"\breturn\s+(\d+)\s*;")
+
+    def test_pvar_all_handles_returns_no_crash_status(self):
+        probe, = [case for case in INSTALLED_C_ABI_PROBES
+                  if "mpit_pvar_all_handles" == case["name"]]
+        crash_codes = set(
+            probe["xfail_run_implementation_exit_codes"]["mpich"])
+        self.assertEqual({11, 139}, crash_codes)
+        body = (Path(__file__).resolve().parent /
+                probe["body_file"]).read_text(encoding="utf-8")
+        returned = {int(code) for code in self.RETURN_RE.findall(body)}
+        self.assertTrue(returned)
+        self.assertFalse(returned & crash_codes)
 
 
 if __name__ == "__main__":

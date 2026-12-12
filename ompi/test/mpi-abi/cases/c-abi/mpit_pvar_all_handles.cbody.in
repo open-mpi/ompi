@@ -23,6 +23,10 @@
  *   not.  That needs a variable that can be started and stopped.  Open MPI
  *   has none by default, so enable its monitoring component, which provides
  *   some that are bound to a communicator.
+ *
+ *   Never return 11 or 139: the test harness takes those exit statuses
+ *   for MPICH's crash in MPI_T_pvar_start (see
+ *   XFAIL_MPICH_PVAR_ALL_HANDLES).
  */
 setenv("OMPI_MCA_pml_monitoring_enable", "1", 1);
 
@@ -84,7 +88,7 @@ if (MPI_T_PVAR_ALL_HANDLES != all_handles) {
 int num_pvars = 0;
 ret = MPI_T_pvar_get_num(&num_pvars);
 if (MPI_SUCCESS != ret) {
-    return 11;
+    return 23;
 }
 MPI_Comm comm = MPI_COMM_WORLD;
 MPI_T_pvar_handle handle = MPI_T_PVAR_HANDLE_NULL;
