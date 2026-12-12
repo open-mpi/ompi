@@ -581,7 +581,9 @@ static int gc_add(mca_rcache_base_registration_t *grdma_reg, void *ctx)
         return OPAL_SUCCESS;
     }
 
-    if (grdma_reg->ref_count && grdma_reg->base == args->base) {
+    /* args is NULL when the walked range is known to have been freed and
+     * allocated again: a registration of it is stale even while in use */
+    if (NULL != args && grdma_reg->ref_count && grdma_reg->base == args->base) {
         /* attempted to remove an active registration. to handle cases where part of
          * an active registration has been unmapped we check if the bases match. this
          * *hopefully* will suppress erroneously emitted errors. if we can't suppress
