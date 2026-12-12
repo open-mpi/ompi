@@ -552,21 +552,35 @@ def _cross_header_constant_semantics_check(manifest, header, implementation):
         skipped_count=len(skipped))
 
 
-def _cross_header_typedef_semantics_check(manifest, header, implementation):
-    """Check that standard ABI typedef names used by metadata are declared."""
-    check_name = "cross_header_" + implementation + "_typedef_semantics"
-    typedefs = _parse_c_header_typedef_names(header)
+def _expected_abi_typedef_names(manifest):
+    """Return the MPI typedef names that a standard ABI header must declare.
+
+    The metadata also describes deprecated predefined functions (e.g.,
+    MPI_NULL_COPY_FN), whose types are the deprecated MPI_Copy_function
+    and MPI_Delete_function.  MPI-5.0 section 20.2.1 excludes features
+    deprecated in MPI-3.1 or earlier from the standard ABI mpi.h, so
+    those types are not part of the ABI and are not tested.
+    """
     expected = {
         _normalize_c_typedef_reference(entry["c_type"])
         for entry in manifest["constants"]
         if isinstance(entry.get("c_type"), str) and
-        entry["c_type"].startswith("MPI_")
+        entry["c_type"].startswith("MPI_") and
+        entry.get("category") != "DEPRECATED_FUNCS"
     }
     expected.update({
         "MPI_Aint",
         "MPI_Count",
         "MPI_Offset",
     })
+    return expected
+
+
+def _cross_header_typedef_semantics_check(manifest, header, implementation):
+    """Check that standard ABI typedef names used by metadata are declared."""
+    check_name = "cross_header_" + implementation + "_typedef_semantics"
+    typedefs = _parse_c_header_typedef_names(header)
+    expected = _expected_abi_typedef_names(manifest)
     missing = sorted(expected - typedefs)
     if missing:
         return _fail(
@@ -592,17 +606,7 @@ def _cross_header_feature_set_check(headers, manifest, expected_signatures):
     expected_constants = {
         entry["name"] for entry in manifest["constants"]
     }
-    expected_typedefs = {
-        _normalize_c_typedef_reference(entry["c_type"])
-        for entry in manifest["constants"]
-        if isinstance(entry.get("c_type"), str) and
-        entry["c_type"].startswith("MPI_")
-    }
-    expected_typedefs.update({
-        "MPI_Aint",
-        "MPI_Count",
-        "MPI_Offset",
-    })
+    expected_typedefs = _expected_abi_typedef_names(manifest)
     prototypes = {
         implementation: set(_parse_c_header_prototypes(header)) &
         expected_apis
