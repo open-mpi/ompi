@@ -94,6 +94,9 @@ int mca_rcache_base_vma_tree_find_all(mca_rcache_base_vma_module_t *vma_module, 
 struct mca_rcache_base_vma_tree_iterate_helper_args_t {
     int (*callback_fn)(struct mca_rcache_base_registration_t *, void *);
     void *ctx;
+    uintptr_t base;
+    uintptr_t bound;
+    bool partial_ok;
 };
 typedef struct mca_rcache_base_vma_tree_iterate_helper_args_t
     mca_rcache_base_vma_tree_iterate_helper_args_t;
@@ -103,6 +106,13 @@ static int mca_rcache_base_vma_tree_iterate_helper(uint64_t low, uint64_t high, 
 {
     mca_rcache_base_vma_tree_iterate_helper_args_t *args
         = (mca_rcache_base_vma_tree_iterate_helper_args_t *) ctx;
+
+    /* Ranges are half open, but a partial traversal of the interval tree also
+     * reports the ones that only share an end point with the range walked. */
+    if (args->partial_ok && (high <= args->base || low >= args->bound)) {
+        return OPAL_SUCCESS;
+    }
+
     return args->callback_fn((mca_rcache_base_registration_t *) data, args->ctx);
 }
 
@@ -110,8 +120,12 @@ int mca_rcache_base_vma_tree_iterate(
     mca_rcache_base_vma_module_t *vma_module, unsigned char *base, size_t size, bool partial_ok,
     int (*callback_fn)(struct mca_rcache_base_registration_t *, void *), void *ctx)
 {
-    mca_rcache_base_vma_tree_iterate_helper_args_t args = {.callback_fn = callback_fn, .ctx = ctx};
     uintptr_t bound = (uintptr_t) base + size;
+    mca_rcache_base_vma_tree_iterate_helper_args_t args = {.callback_fn = callback_fn,
+                                                           .ctx = ctx,
+                                                           .base = (uintptr_t) base,
+                                                           .bound = bound,
+                                                           .partial_ok = partial_ok};
 
     return opal_interval_tree_traverse(&vma_module->tree, (uint64_t)(intptr_t) base, bound,
                                        partial_ok, mca_rcache_base_vma_tree_iterate_helper, &args);

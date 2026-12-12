@@ -11,10 +11,11 @@
 # Make "make check" work in an uninstalled --enable-mca-dso build tree
 include $(top_srcdir)/Makefile.mca-dso-check
 
-TESTS = rcache_grdma_reuse
+TESTS = rcache_grdma_reuse rcache_grdma_adjacent
 
 check_PROGRAMS = $(TESTS)
 
+rcache_grdma_adjacent_SOURCES = rcache_grdma_adjacent.c
 rcache_grdma_reuse_SOURCES = rcache_grdma_reuse.c
 # Tell the test which memory components configure built, so that it
 # can check that kdreg2 is used where its device can be opened
