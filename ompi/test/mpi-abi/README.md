@@ -200,6 +200,13 @@ explicit library-path override is supplied.  This avoids accidentally
 compiling with one MPI implementation and then loading a stale `libmpi`
 from the user's shell environment at run time.
 
+Similarly, when the runner executes an installation's tools to identify
+it, that installation's own library directories are searched first.  It is
+therefore safe to have either implementation in `LD_LIBRARY_PATH` when
+invoking `make check-abi-mpich`.  If no usable MPICH is found, the
+`failure_guidance` line of the report lists any overrides in effect, why
+each candidate was rejected, or the directories that were searched.
+
 The cross runner treats `libmpi_abi` as the MPI Forum ABI library.
 MPI-5.0 section 21.2.1 says ABI application binaries must not require
 more than `mpi_abi` as the sole direct MPI ABI dependency, while section

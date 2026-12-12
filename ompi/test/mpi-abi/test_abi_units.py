@@ -34,7 +34,9 @@ from _abi_common import (
     _check_counts, _count_by, _env_positive_int, _language_counts,
     _runtime_loader_var)
 from _abi_cross import _cross_direction_selection, _cross_direction_summary
-from _abi_discovery import _env_bool, _quick_command_output
+from _abi_discovery import (
+    _env_bool, _mpich_candidate, _mpich_report_candidates,
+    _mpich_unavailable_details, _quick_command_output)
 from _abi_fast import _probe_case_files_check
 from _abi_manifest import (
     _api_family, _detect_optional_features, _extra_abi_sources,
@@ -499,6 +501,94 @@ class DiscoveryCommandTests(unittest.TestCase):
         self.assertEqual(
             self.search_path("/opt/openmpi/lib", [custom, "/does/not/exist"]),
             [custom, str(self.prefix / "lib"), "/opt/openmpi/lib"])
+
+
+class MpichUnavailableDetailsTests(unittest.TestCase):
+    """The report must say why MPICH was not selected."""
+
+    def details(self, candidates=(), mpicc=None, mpirun=None,
+                include_path=None, library_path=None):
+        tools = {"discovery": {"mpich": list(candidates)}}
+        with _environ("MPICH_ABI_TEST_MPICC", mpicc), \
+                _environ("MPICH_ABI_TEST_MPIRUN", mpirun), \
+                _environ("MPICH_ABI_TEST_INCLUDE_PATH", include_path), \
+                _environ("MPICH_ABI_TEST_LIBRARY_PATH", library_path), \
+                _environ("PATH", os.pathsep.join(["/opt/a/bin", "/opt/b/bin"])):
+            return " ".join(_mpich_unavailable_details(tools))
+
+    def test_nothing_found_lists_searched_directories(self):
+        self.assertIn("in: /opt/a/bin, /opt/b/bin.", self.details())
+
+    def test_bad_override_is_named(self):
+        text = self.details(mpicc="/does/not/exist/mpicc_abi")
+        self.assertIn("MPICH_ABI_TEST_MPICC is set to "
+                      "/does/not/exist/mpicc_abi, which is not", text)
+        # PATH is not searched when the compiler is overridden
+        self.assertNotIn("Searched", text)
+
+    def test_mpirun_override_is_named(self):
+        # An MPIRUN override restricts discovery to its own directory
+        text = self.details(mpirun=sys.executable)
+        self.assertIn("MPICH_ABI_TEST_MPIRUN is set to " + sys.executable,
+                      text)
+        self.assertIn("in that same directory", text)
+        self.assertNotIn("Searched", text)
+
+    def test_rejected_candidate_gives_reasons(self):
+        text = self.details([{
+            "tools": {"mpicc": "/opt/mpich/bin/mpicc_abi", "mpirun": None},
+            "evidence": {
+                "unsuitable_reasons": ["candidate_identified_as_open_mpi"]},
+        }])
+        self.assertIn("Rejected /opt/mpich/bin/mpicc_abi: "
+                      "candidate_identified_as_open_mpi, missing_mpirun.",
+                      text)
+        self.assertNotIn("Searched", text)
+
+    def test_path_overrides_are_named(self):
+        directory = os.path.dirname(os.path.abspath(__file__))
+        text = self.details(include_path="/does/not/exist",
+                            library_path=directory)
+        self.assertIn("MPICH_ABI_TEST_INCLUDE_PATH is set to "
+                      "/does/not/exist, which is not a directory.", text)
+        self.assertIn("MPICH_ABI_TEST_LIBRARY_PATH is set to " + directory +
+                      ".", text)
+        # They do not affect which directories are searched for MPICH
+        self.assertIn("Searched", text)
+
+    def test_conflicting_evidence_is_still_reported(self):
+        candidate = {
+            "candidate_kind": "mpich", "implementation": "unknown",
+            "valid": False, "tools": {"mpicc": "/opt/mpich/bin/mpicc_abi"},
+            "evidence": {"has_own_mpich_header": True},
+        }
+        self.assertEqual(
+            _mpich_report_candidates([candidate], include_invalid=True),
+            [candidate])
+
+    def test_include_override_does_not_make_open_mpi_look_like_mpich(self):
+        # Both candidates identify themselves as Open MPI.  Only the one that
+        # has its own MPICH header is worth reporting as a rejected MPICH.
+        with tempfile.TemporaryDirectory() as tmp:
+            candidates = []
+            for name, macro in (("mpich", "MPICH_VERSION"),
+                                ("openmpi", "OMPI_MPI_H")):
+                prefix = Path(tmp) / name
+                for directory in ("bin", "include"):
+                    (prefix / directory).mkdir(parents=True)
+                (prefix / "include" / "mpi.h").write_text(
+                    "#define {0}\n".format(macro), encoding="utf-8")
+                wrapper = prefix / "bin" / "mpicc_abi"
+                wrapper.write_text("", encoding="utf-8")
+                wrapper.chmod(0o755)
+                with mock.patch("_abi_discovery._quick_command_output",
+                                return_value="Open MPI"):
+                    candidates.append(_mpich_candidate(
+                        str(wrapper),
+                        include_override=str(Path(tmp) / "mpich" / "include")))
+            self.assertEqual(
+                _mpich_report_candidates(candidates, include_invalid=True),
+                candidates[:1])
 
 
 class CrossDirectionSelectionTests(unittest.TestCase):
