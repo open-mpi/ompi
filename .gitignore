@@ -256,6 +256,7 @@ ompi/test/t/mpi_t_world_inner
 ompi/test/t/mpi_t_world_outlast
 ompi/test/t/mpi_t_world_sessions
 
+ompi/test/file/file_datarep
 ompi/test/file/file_info_defaults
 ompi/test/file/file_info_hints
 ompi/test/file/file_info_memkind

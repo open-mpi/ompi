@@ -108,6 +108,8 @@ int mca_common_ompio_set_view (ompio_file_t *fh,
     size_t ftype_size;
     ptrdiff_t ftype_extent, lb, ub;
     ompi_datatype_t *newfiletype;
+    mca_common_ompio_datarep_class_t datarep_class;
+    bool convert;
 
     if ( (MPI_DISPLACEMENT_CURRENT == disp) &&
          (fh->f_amode & MPI_MODE_SEQUENTIAL) ) {
@@ -118,7 +120,14 @@ int mca_common_ompio_set_view (ompio_file_t *fh,
         }
         shared_fp_base_module->sharedfp_get_position(fh, &disp);
     }
-    
+
+    datarep_class = mca_common_ompio_datarep_classify(datarep);
+    if (MCA_COMMON_OMPIO_DATAREP_UNSUPPORTED == datarep_class) {
+        /* The io/ompio gate already rejects this, but a future caller should
+           not silently end up on the native path. */
+        return MPI_ERR_UNSUPPORTED_DATAREP;
+    }
+
     fview_clear(&(fh->f_fview));
     if (NULL != fh->f_etype) {
         ompi_datatype_destroy (&fh->f_etype);
@@ -144,7 +153,18 @@ int mca_common_ompio_set_view (ompio_file_t *fh,
     fh->f_flags  &= ~OMPIO_DATAREP_NATIVE;
     fh->f_datarep = strdup (datarep);
 
-    if ( !(strcmp(datarep, "external32") && strcmp(datarep, "EXTERNAL32"))) {
+    /* "internal" may be stored in any format of the implementation's choice,
+       so it only needs the external32 converter when the file has to be
+       readable on another architecture.  Converting costs a byte swap per
+       element, so a homogeneous build stores it as-is. */
+    convert = (MCA_COMMON_OMPIO_DATAREP_EXTERNAL32 == datarep_class);
+#if OPAL_ENABLE_HETEROGENEOUS_SUPPORT
+    if (MCA_COMMON_OMPIO_DATAREP_INTERNAL == datarep_class) {
+        convert = true;
+    }
+#endif
+
+    if (convert) {
         fh->f_file_convertor = malloc ( sizeof(struct opal_convertor_t) );
         if ( NULL == fh->f_file_convertor ) {
             return OMPI_ERR_OUT_OF_RESOURCE;
