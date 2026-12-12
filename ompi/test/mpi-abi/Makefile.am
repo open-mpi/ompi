@@ -22,6 +22,7 @@ C_ABI_CASES = \
         cases/c-abi/sendrecv_two_rank.cbody.in
 
 C_RUNTIME_CASES = \
+        cases/c-runtime/runtime_check_macro.prologue.in \
         cases/c-runtime/runtime_collective_basic.cbody.in \
         cases/c-runtime/runtime_collective_blocking.cbody.in \
         cases/c-runtime/runtime_collective_nonblocking.cbody.in \
@@ -44,6 +45,15 @@ C_RUNTIME_CASES = \
         cases/c-runtime/runtime_init_state.cbody.in \
         cases/c-runtime/runtime_init_thread.cbody.in \
         cases/c-runtime/runtime_intercomm_group.cbody.in \
+        cases/c-runtime/runtime_large_count_collective_blocking.cbody.in \
+        cases/c-runtime/runtime_large_count_collective_nonblocking.cbody.in \
+        cases/c-runtime/runtime_large_count_collective_persistent.cbody.in \
+        cases/c-runtime/runtime_large_count_datatype.cbody.in \
+        cases/c-runtime/runtime_large_count_file_io.cbody.in \
+        cases/c-runtime/runtime_large_count_neighbor.cbody.in \
+        cases/c-runtime/runtime_large_count_point_to_point.cbody.in \
+        cases/c-runtime/runtime_large_count_rma.cbody.in \
+        cases/c-runtime/runtime_large_count_session_buffer.cbody.in \
         cases/c-runtime/runtime_object_name_abi_length.cbody.in \
         cases/c-runtime/runtime_op_predefined.cbody.in \
         cases/c-runtime/runtime_pack_status.cbody.in \

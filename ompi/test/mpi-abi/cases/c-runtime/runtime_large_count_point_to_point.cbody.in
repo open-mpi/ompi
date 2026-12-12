@@ -1,0 +1,274 @@
+/*
+ * Copyright (c) 2026      Jeffrey M. Squyres.  All rights reserved.
+ * $COPYRIGHT$
+ *
+ * Additional copyrights may follow
+ *
+ * $HEADER$
+ * SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+ */
+
+/*
+ * Test intent:
+ *   Validate the large-count ("_c") point-to-point, buffer, and
+ *   matched-receive bindings: MPI_Count arguments must reach the
+ *   implementation intact, and MPI_Count results must come back
+ *   intact.  Ready sends handshake so their receives are posted first.
+ *   The counts are small, so this does not check that one larger than
+ *   INT_MAX survives; runtime_large_count_datatype does that for the
+ *   datatype and status functions.
+ */
+int ret = MPI_Init(&argc, &argv);
+LC_CHECK(MPI_SUCCESS == ret, 1);
+int size = 0;
+int rank = -1;
+ret = MPI_Comm_size(MPI_COMM_WORLD, &size);
+LC_CHECK(MPI_SUCCESS == ret, 2);
+ret = MPI_Comm_rank(MPI_COMM_WORLD, &rank);
+LC_CHECK(MPI_SUCCESS == ret, 3);
+LC_CHECK(size == @EXPECTED_RANKS@ && rank >= 0 && rank < size, 4);
+
+const int peer = 1 - rank;
+MPI_Status status;
+MPI_Request request = MPI_REQUEST_NULL;
+MPI_Count count = -1;
+int values[3] = {0, 0, 0};
+int ready = 0;
+
+if (0 == rank) {
+    static char buffer[8192];
+    MPI_Count detached_size = -1;
+    void *detached = NULL;
+
+    values[0] = 101;
+    values[1] = 102;
+    values[2] = 103;
+    ret = MPI_Send_c(values, 3, MPI_INT, 1, 1001, MPI_COMM_WORLD);
+    LC_CHECK(MPI_SUCCESS == ret, 5);
+    values[0] = 104;
+    ret = MPI_Isend_c(values, 1, MPI_INT, 1, 1002, MPI_COMM_WORLD,
+                      &request);
+    LC_CHECK(MPI_SUCCESS == ret, 6);
+    ret = MPI_Wait(&request, MPI_STATUS_IGNORE);
+    LC_CHECK(MPI_SUCCESS == ret && MPI_REQUEST_NULL == request, 7);
+
+    /* Process-wide buffer: attach, buffered sends, detach. */
+    ret = MPI_Buffer_attach_c(buffer, (MPI_Count) sizeof(buffer));
+    LC_CHECK(MPI_SUCCESS == ret, 8);
+    values[0] = 105;
+    ret = MPI_Bsend_c(values, 1, MPI_INT, 1, 1003, MPI_COMM_WORLD);
+    LC_CHECK(MPI_SUCCESS == ret, 9);
+    values[1] = 106;
+    ret = MPI_Ibsend_c(&values[1], 1, MPI_INT, 1, 1004, MPI_COMM_WORLD,
+                       &request);
+    LC_CHECK(MPI_SUCCESS == ret, 10);
+    ret = MPI_Wait(&request, MPI_STATUS_IGNORE);
+    LC_CHECK(MPI_SUCCESS == ret, 11);
+    values[2] = 107;
+    ret = MPI_Bsend_init_c(&values[2], 1, MPI_INT, 1, 1005,
+                           MPI_COMM_WORLD, &request);
+    LC_CHECK(MPI_SUCCESS == ret && MPI_REQUEST_NULL != request, 12);
+    ret = MPI_Start(&request);
+    LC_CHECK(MPI_SUCCESS == ret, 13);
+    ret = MPI_Wait(&request, MPI_STATUS_IGNORE);
+    LC_CHECK(MPI_SUCCESS == ret, 14);
+    ret = MPI_Request_free(&request);
+    LC_CHECK(MPI_SUCCESS == ret && MPI_REQUEST_NULL == request, 15);
+    ret = MPI_Buffer_detach_c(&detached, &detached_size);
+    LC_CHECK(MPI_SUCCESS == ret, 16);
+    LC_CHECK(buffer == detached, 17);
+    LC_CHECK((MPI_Count) sizeof(buffer) == detached_size, 18);
+
+    /* Communicator buffer: attach, buffered send, detach. */
+    ret = MPI_Comm_attach_buffer_c(MPI_COMM_WORLD, buffer,
+                                   (MPI_Count) sizeof(buffer));
+    LC_CHECK(MPI_SUCCESS == ret, 19);
+    values[0] = 108;
+    ret = MPI_Bsend_c(values, 1, MPI_INT, 1, 1006, MPI_COMM_WORLD);
+    LC_CHECK(MPI_SUCCESS == ret, 20);
+    detached = NULL;
+    detached_size = -1;
+    ret = MPI_Comm_detach_buffer_c(MPI_COMM_WORLD, &detached,
+                                   &detached_size);
+    LC_CHECK(MPI_SUCCESS == ret, 21);
+    LC_CHECK(buffer == detached, 22);
+    LC_CHECK((MPI_Count) sizeof(buffer) == detached_size, 23);
+
+    /* Synchronous sends. */
+    values[0] = 109;
+    ret = MPI_Ssend_c(values, 1, MPI_INT, 1, 1007, MPI_COMM_WORLD);
+    LC_CHECK(MPI_SUCCESS == ret, 24);
+    values[1] = 110;
+    ret = MPI_Issend_c(&values[1], 1, MPI_INT, 1, 1008, MPI_COMM_WORLD,
+                       &request);
+    LC_CHECK(MPI_SUCCESS == ret, 25);
+    ret = MPI_Wait(&request, MPI_STATUS_IGNORE);
+    LC_CHECK(MPI_SUCCESS == ret, 26);
+    values[2] = 111;
+    ret = MPI_Ssend_init_c(&values[2], 1, MPI_INT, 1, 1009,
+                           MPI_COMM_WORLD, &request);
+    LC_CHECK(MPI_SUCCESS == ret && MPI_REQUEST_NULL != request, 27);
+    ret = MPI_Start(&request);
+    LC_CHECK(MPI_SUCCESS == ret, 28);
+    ret = MPI_Wait(&request, MPI_STATUS_IGNORE);
+    LC_CHECK(MPI_SUCCESS == ret, 29);
+    ret = MPI_Request_free(&request);
+    LC_CHECK(MPI_SUCCESS == ret, 30);
+
+    /* Ready sends, each after the receiver says its receive is posted. */
+    ret = MPI_Recv(&ready, 1, MPI_INT, 1, 1090, MPI_COMM_WORLD,
+                   MPI_STATUS_IGNORE);
+    LC_CHECK(MPI_SUCCESS == ret && 1 == ready, 31);
+    values[0] = 112;
+    ret = MPI_Rsend_c(values, 1, MPI_INT, 1, 1010, MPI_COMM_WORLD);
+    LC_CHECK(MPI_SUCCESS == ret, 32);
+    ret = MPI_Recv(&ready, 1, MPI_INT, 1, 1091, MPI_COMM_WORLD,
+                   MPI_STATUS_IGNORE);
+    LC_CHECK(MPI_SUCCESS == ret && 2 == ready, 33);
+    values[1] = 113;
+    ret = MPI_Irsend_c(&values[1], 1, MPI_INT, 1, 1011, MPI_COMM_WORLD,
+                       &request);
+    LC_CHECK(MPI_SUCCESS == ret, 34);
+    ret = MPI_Wait(&request, MPI_STATUS_IGNORE);
+    LC_CHECK(MPI_SUCCESS == ret, 35);
+    ret = MPI_Recv(&ready, 1, MPI_INT, 1, 1092, MPI_COMM_WORLD,
+                   MPI_STATUS_IGNORE);
+    LC_CHECK(MPI_SUCCESS == ret && 3 == ready, 36);
+    values[2] = 114;
+    ret = MPI_Rsend_init_c(&values[2], 1, MPI_INT, 1, 1012,
+                           MPI_COMM_WORLD, &request);
+    LC_CHECK(MPI_SUCCESS == ret && MPI_REQUEST_NULL != request, 37);
+    ret = MPI_Start(&request);
+    LC_CHECK(MPI_SUCCESS == ret, 38);
+    ret = MPI_Wait(&request, MPI_STATUS_IGNORE);
+    LC_CHECK(MPI_SUCCESS == ret, 39);
+    ret = MPI_Request_free(&request);
+    LC_CHECK(MPI_SUCCESS == ret, 40);
+
+    /* Standard persistent send. */
+    values[0] = 115;
+    values[1] = 116;
+    ret = MPI_Send_init_c(values, 2, MPI_INT, 1, 1013, MPI_COMM_WORLD,
+                          &request);
+    LC_CHECK(MPI_SUCCESS == ret && MPI_REQUEST_NULL != request, 41);
+    ret = MPI_Start(&request);
+    LC_CHECK(MPI_SUCCESS == ret, 42);
+    ret = MPI_Wait(&request, MPI_STATUS_IGNORE);
+    LC_CHECK(MPI_SUCCESS == ret, 43);
+    ret = MPI_Request_free(&request);
+    LC_CHECK(MPI_SUCCESS == ret, 44);
+
+    /* Messages for the matched receives on rank 1. */
+    values[0] = 117;
+    values[1] = 118;
+    ret = MPI_Send(values, 2, MPI_INT, 1, 1014, MPI_COMM_WORLD);
+    LC_CHECK(MPI_SUCCESS == ret, 45);
+    values[0] = 119;
+    ret = MPI_Send(values, 1, MPI_INT, 1, 1015, MPI_COMM_WORLD);
+    LC_CHECK(MPI_SUCCESS == ret, 46);
+} else {
+    ret = MPI_Recv_c(values, 3, MPI_INT, 0, 1001, MPI_COMM_WORLD,
+                     &status);
+    LC_CHECK(MPI_SUCCESS == ret, 47);
+    LC_CHECK(101 == values[0] && 102 == values[1] && 103 == values[2], 48);
+    ret = MPI_Get_count_c(&status, MPI_INT, &count);
+    LC_CHECK(MPI_SUCCESS == ret && 3 == count, 49);
+    ret = MPI_Irecv_c(values, 3, MPI_INT, 0, 1002, MPI_COMM_WORLD,
+                      &request);
+    LC_CHECK(MPI_SUCCESS == ret, 50);
+    ret = MPI_Wait(&request, &status);
+    LC_CHECK(MPI_SUCCESS == ret && 104 == values[0], 51);
+    ret = MPI_Get_count_c(&status, MPI_INT, &count);
+    LC_CHECK(MPI_SUCCESS == ret && 1 == count, 52);
+
+    static const int expected[] = {105, 106, 107, 108, 109, 110, 111};
+    for (int i = 0; i < 7; ++i) {
+        int value = -1;
+        ret = MPI_Recv_c(&value, 1, MPI_INT, 0, 1003 + i, MPI_COMM_WORLD,
+                         MPI_STATUS_IGNORE);
+        LC_CHECK(MPI_SUCCESS == ret, 53);
+        LC_CHECK(expected[i] == value, 54);
+    }
+
+    /* Post each ready-send receive before telling rank 0. */
+    static const int ready_expected[] = {112, 113, 114};
+    for (int i = 0; i < 3; ++i) {
+        int value = -1;
+        ret = MPI_Irecv_c(&value, 1, MPI_INT, 0, 1010 + i,
+                          MPI_COMM_WORLD, &request);
+        LC_CHECK(MPI_SUCCESS == ret, 55);
+        ready = i + 1;
+        ret = MPI_Send(&ready, 1, MPI_INT, 0, 1090 + i, MPI_COMM_WORLD);
+        LC_CHECK(MPI_SUCCESS == ret, 56);
+        ret = MPI_Wait(&request, MPI_STATUS_IGNORE);
+        LC_CHECK(MPI_SUCCESS == ret, 57);
+        LC_CHECK(ready_expected[i] == value, 58);
+    }
+
+    /* Standard persistent receive. */
+    values[0] = values[1] = -1;
+    ret = MPI_Recv_init_c(values, 2, MPI_INT, 0, 1013, MPI_COMM_WORLD,
+                          &request);
+    LC_CHECK(MPI_SUCCESS == ret && MPI_REQUEST_NULL != request, 59);
+    ret = MPI_Start(&request);
+    LC_CHECK(MPI_SUCCESS == ret, 60);
+    ret = MPI_Wait(&request, &status);
+    LC_CHECK(MPI_SUCCESS == ret, 61);
+    LC_CHECK(115 == values[0] && 116 == values[1], 62);
+    ret = MPI_Get_count_c(&status, MPI_INT, &count);
+    LC_CHECK(MPI_SUCCESS == ret && 2 == count, 63);
+    ret = MPI_Request_free(&request);
+    LC_CHECK(MPI_SUCCESS == ret, 64);
+
+    /* Matched receives. */
+    MPI_Message message = MPI_MESSAGE_NULL;
+    ret = MPI_Mprobe(0, 1014, MPI_COMM_WORLD, &message, &status);
+    LC_CHECK(MPI_SUCCESS == ret && MPI_MESSAGE_NULL != message, 65);
+    values[0] = values[1] = -1;
+    ret = MPI_Mrecv_c(values, 2, MPI_INT, &message, &status);
+    LC_CHECK(MPI_SUCCESS == ret && MPI_MESSAGE_NULL == message, 66);
+    LC_CHECK(117 == values[0] && 118 == values[1], 67);
+    ret = MPI_Get_count_c(&status, MPI_INT, &count);
+    LC_CHECK(MPI_SUCCESS == ret && 2 == count, 68);
+    ret = MPI_Mprobe(0, 1015, MPI_COMM_WORLD, &message, &status);
+    LC_CHECK(MPI_SUCCESS == ret && MPI_MESSAGE_NULL != message, 69);
+    values[0] = -1;
+    ret = MPI_Imrecv_c(values, 1, MPI_INT, &message, &request);
+    LC_CHECK(MPI_SUCCESS == ret && MPI_MESSAGE_NULL == message, 70);
+    ret = MPI_Wait(&request, &status);
+    LC_CHECK(MPI_SUCCESS == ret && 119 == values[0], 71);
+}
+
+/* Symmetric exchanges. */
+int send_value = 200 + rank;
+int recv_value = -1;
+ret = MPI_Sendrecv_c(&send_value, 1, MPI_INT, peer, 1020,
+                     &recv_value, 1, MPI_INT, peer, 1020,
+                     MPI_COMM_WORLD, &status);
+LC_CHECK(MPI_SUCCESS == ret && 200 + peer == recv_value, 72);
+ret = MPI_Get_count_c(&status, MPI_INT, &count);
+LC_CHECK(MPI_SUCCESS == ret && 1 == count, 73);
+
+int replace_value = 300 + rank;
+ret = MPI_Sendrecv_replace_c(&replace_value, 1, MPI_INT, peer, 1021,
+                             peer, 1021, MPI_COMM_WORLD, &status);
+LC_CHECK(MPI_SUCCESS == ret && 300 + peer == replace_value, 74);
+
+send_value = 400 + rank;
+recv_value = -1;
+ret = MPI_Isendrecv_c(&send_value, 1, MPI_INT, peer, 1022,
+                      &recv_value, 1, MPI_INT, peer, 1022,
+                      MPI_COMM_WORLD, &request);
+LC_CHECK(MPI_SUCCESS == ret, 75);
+ret = MPI_Wait(&request, &status);
+LC_CHECK(MPI_SUCCESS == ret && 400 + peer == recv_value, 76);
+
+replace_value = 500 + rank;
+ret = MPI_Isendrecv_replace_c(&replace_value, 1, MPI_INT, peer, 1023,
+                              peer, 1023, MPI_COMM_WORLD, &request);
+LC_CHECK(MPI_SUCCESS == ret, 80);
+ret = MPI_Wait(&request, &status);
+LC_CHECK(MPI_SUCCESS == ret && 500 + peer == replace_value, 78);
+
+ret = MPI_Finalize();
+LC_CHECK(MPI_SUCCESS == ret, 79);

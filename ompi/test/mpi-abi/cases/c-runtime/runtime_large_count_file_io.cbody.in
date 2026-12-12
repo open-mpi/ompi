@@ -1,0 +1,317 @@
+/*
+ * Copyright (c) 2026      Jeffrey M. Squyres.  All rights reserved.
+ * $COPYRIGHT$
+ *
+ * Additional copyrights may follow
+ *
+ * $HEADER$
+ * SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+ */
+
+/*
+ * Test intent:
+ *   Validate the large-count ("_c") MPI-IO data-access bindings with
+ *   explicit offsets, the individual file pointer, and the shared file
+ *   pointer, in blocking, nonblocking, and split-collective forms.  The
+ *   file view uses MPI_INT as the elementary type, so each write/read
+ *   pair uses its own two-int slot.  Every completed status must report
+ *   the MPI_Count element count, and every value must read back.  The
+ *   probe uses one rank so the shared-pointer and ordered routines have
+ *   no ordering ambiguity.
+ */
+int ret = MPI_Init(&argc, &argv);
+LC_CHECK(MPI_SUCCESS == ret, 1);
+int world_size = -1;
+ret = MPI_Comm_size(MPI_COMM_WORLD, &world_size);
+LC_CHECK(MPI_SUCCESS == ret && 1 == world_size, 2);
+
+const char *filename = "abi-runtime-large-count-file.dat";
+(void) MPI_File_delete(filename, MPI_INFO_NULL);
+MPI_File file = MPI_FILE_NULL;
+ret = MPI_File_open(MPI_COMM_WORLD, filename,
+                    MPI_MODE_CREATE | MPI_MODE_RDWR, MPI_INFO_NULL, &file);
+LC_CHECK(MPI_SUCCESS == ret && MPI_FILE_NULL != file, 3);
+ret = MPI_File_set_view(file, 0, MPI_INT, MPI_INT, "native", MPI_INFO_NULL);
+LC_CHECK(MPI_SUCCESS == ret, 4);
+
+MPI_Count extent = -1;
+ret = MPI_File_get_type_extent_c(file, MPI_INT, &extent);
+LC_CHECK(MPI_SUCCESS == ret && (MPI_Count) sizeof(int) == extent, 5);
+
+MPI_Status status;
+MPI_Request request = MPI_REQUEST_NULL;
+MPI_Count count = -1;
+int out[2];
+int in[2];
+
+/* MPI_File_write_at_c and MPI_File_read_at_c */
+out[0] = 1000;
+out[1] = 1001;
+in[0] = in[1] = -1;
+ret = MPI_File_write_at_c(file, 0, out, 2, MPI_INT, &status);
+LC_CHECK(MPI_SUCCESS == ret, 6);
+ret = MPI_Get_count_c(&status, MPI_INT, &count);
+LC_CHECK(MPI_SUCCESS == ret && 2 == count, 7);
+ret = MPI_File_read_at_c(file, 0, in, 2, MPI_INT, &status);
+LC_CHECK(MPI_SUCCESS == ret, 8);
+ret = MPI_Get_count_c(&status, MPI_INT, &count);
+LC_CHECK(MPI_SUCCESS == ret && 2 == count, 9);
+LC_CHECK(out[0] == in[0] && out[1] == in[1], 10);
+
+/* MPI_File_iwrite_at_c and MPI_File_iread_at_c */
+out[0] = 1002;
+out[1] = 1003;
+in[0] = in[1] = -1;
+ret = MPI_File_iwrite_at_c(file, 2, out, 2, MPI_INT, &request);
+LC_CHECK(MPI_SUCCESS == ret, 11);
+ret = MPI_Wait(&request, &status);
+LC_CHECK(MPI_SUCCESS == ret && MPI_REQUEST_NULL == request, 12);
+ret = MPI_Get_count_c(&status, MPI_INT, &count);
+LC_CHECK(MPI_SUCCESS == ret && 2 == count, 13);
+ret = MPI_File_iread_at_c(file, 2, in, 2, MPI_INT, &request);
+LC_CHECK(MPI_SUCCESS == ret, 14);
+ret = MPI_Wait(&request, &status);
+LC_CHECK(MPI_SUCCESS == ret && MPI_REQUEST_NULL == request, 15);
+ret = MPI_Get_count_c(&status, MPI_INT, &count);
+LC_CHECK(MPI_SUCCESS == ret && 2 == count, 16);
+LC_CHECK(out[0] == in[0] && out[1] == in[1], 17);
+
+/* MPI_File_write_at_all_c and MPI_File_read_at_all_c */
+out[0] = 1004;
+out[1] = 1005;
+in[0] = in[1] = -1;
+ret = MPI_File_write_at_all_c(file, 4, out, 2, MPI_INT, &status);
+LC_CHECK(MPI_SUCCESS == ret, 18);
+ret = MPI_Get_count_c(&status, MPI_INT, &count);
+LC_CHECK(MPI_SUCCESS == ret && 2 == count, 19);
+ret = MPI_File_read_at_all_c(file, 4, in, 2, MPI_INT, &status);
+LC_CHECK(MPI_SUCCESS == ret, 20);
+ret = MPI_Get_count_c(&status, MPI_INT, &count);
+LC_CHECK(MPI_SUCCESS == ret && 2 == count, 21);
+LC_CHECK(out[0] == in[0] && out[1] == in[1], 22);
+
+/* MPI_File_iwrite_at_all_c and MPI_File_iread_at_all_c */
+out[0] = 1006;
+out[1] = 1007;
+in[0] = in[1] = -1;
+ret = MPI_File_iwrite_at_all_c(file, 6, out, 2, MPI_INT, &request);
+LC_CHECK(MPI_SUCCESS == ret, 23);
+ret = MPI_Wait(&request, &status);
+LC_CHECK(MPI_SUCCESS == ret && MPI_REQUEST_NULL == request, 24);
+ret = MPI_Get_count_c(&status, MPI_INT, &count);
+LC_CHECK(MPI_SUCCESS == ret && 2 == count, 25);
+ret = MPI_File_iread_at_all_c(file, 6, in, 2, MPI_INT, &request);
+LC_CHECK(MPI_SUCCESS == ret, 26);
+ret = MPI_Wait(&request, &status);
+LC_CHECK(MPI_SUCCESS == ret && MPI_REQUEST_NULL == request, 27);
+ret = MPI_Get_count_c(&status, MPI_INT, &count);
+LC_CHECK(MPI_SUCCESS == ret && 2 == count, 28);
+LC_CHECK(out[0] == in[0] && out[1] == in[1], 29);
+
+/* MPI_File_write_at_all_begin_c and MPI_File_read_at_all_begin_c */
+out[0] = 1008;
+out[1] = 1009;
+in[0] = in[1] = -1;
+ret = MPI_File_write_at_all_begin_c(file, 8, out, 2, MPI_INT);
+LC_CHECK(MPI_SUCCESS == ret, 30);
+ret = MPI_File_write_at_all_end(file, out, &status);
+LC_CHECK(MPI_SUCCESS == ret, 31);
+ret = MPI_Get_count_c(&status, MPI_INT, &count);
+LC_CHECK(MPI_SUCCESS == ret && 2 == count, 32);
+ret = MPI_File_read_at_all_begin_c(file, 8, in, 2, MPI_INT);
+LC_CHECK(MPI_SUCCESS == ret, 33);
+ret = MPI_File_read_at_all_end(file, in, &status);
+LC_CHECK(MPI_SUCCESS == ret, 34);
+ret = MPI_Get_count_c(&status, MPI_INT, &count);
+LC_CHECK(MPI_SUCCESS == ret && 2 == count, 35);
+LC_CHECK(out[0] == in[0] && out[1] == in[1], 36);
+
+/* MPI_File_write_c and MPI_File_read_c */
+out[0] = 1010;
+out[1] = 1011;
+in[0] = in[1] = -1;
+ret = MPI_File_seek(file, 10, MPI_SEEK_SET);
+LC_CHECK(MPI_SUCCESS == ret, 37);
+ret = MPI_File_write_c(file, out, 2, MPI_INT, &status);
+LC_CHECK(MPI_SUCCESS == ret, 38);
+ret = MPI_Get_count_c(&status, MPI_INT, &count);
+LC_CHECK(MPI_SUCCESS == ret && 2 == count, 39);
+ret = MPI_File_seek(file, 10, MPI_SEEK_SET);
+LC_CHECK(MPI_SUCCESS == ret, 40);
+ret = MPI_File_read_c(file, in, 2, MPI_INT, &status);
+LC_CHECK(MPI_SUCCESS == ret, 41);
+ret = MPI_Get_count_c(&status, MPI_INT, &count);
+LC_CHECK(MPI_SUCCESS == ret && 2 == count, 42);
+LC_CHECK(out[0] == in[0] && out[1] == in[1], 43);
+
+/* MPI_File_iwrite_c and MPI_File_iread_c */
+out[0] = 1012;
+out[1] = 1013;
+in[0] = in[1] = -1;
+ret = MPI_File_seek(file, 12, MPI_SEEK_SET);
+LC_CHECK(MPI_SUCCESS == ret, 44);
+ret = MPI_File_iwrite_c(file, out, 2, MPI_INT, &request);
+LC_CHECK(MPI_SUCCESS == ret, 45);
+ret = MPI_Wait(&request, &status);
+LC_CHECK(MPI_SUCCESS == ret && MPI_REQUEST_NULL == request, 46);
+ret = MPI_Get_count_c(&status, MPI_INT, &count);
+LC_CHECK(MPI_SUCCESS == ret && 2 == count, 47);
+ret = MPI_File_seek(file, 12, MPI_SEEK_SET);
+LC_CHECK(MPI_SUCCESS == ret, 48);
+ret = MPI_File_iread_c(file, in, 2, MPI_INT, &request);
+LC_CHECK(MPI_SUCCESS == ret, 49);
+ret = MPI_Wait(&request, &status);
+LC_CHECK(MPI_SUCCESS == ret && MPI_REQUEST_NULL == request, 50);
+ret = MPI_Get_count_c(&status, MPI_INT, &count);
+LC_CHECK(MPI_SUCCESS == ret && 2 == count, 51);
+LC_CHECK(out[0] == in[0] && out[1] == in[1], 52);
+
+/* MPI_File_write_all_c and MPI_File_read_all_c */
+out[0] = 1014;
+out[1] = 1015;
+in[0] = in[1] = -1;
+ret = MPI_File_seek(file, 14, MPI_SEEK_SET);
+LC_CHECK(MPI_SUCCESS == ret, 53);
+ret = MPI_File_write_all_c(file, out, 2, MPI_INT, &status);
+LC_CHECK(MPI_SUCCESS == ret, 54);
+ret = MPI_Get_count_c(&status, MPI_INT, &count);
+LC_CHECK(MPI_SUCCESS == ret && 2 == count, 55);
+ret = MPI_File_seek(file, 14, MPI_SEEK_SET);
+LC_CHECK(MPI_SUCCESS == ret, 56);
+ret = MPI_File_read_all_c(file, in, 2, MPI_INT, &status);
+LC_CHECK(MPI_SUCCESS == ret, 57);
+ret = MPI_Get_count_c(&status, MPI_INT, &count);
+LC_CHECK(MPI_SUCCESS == ret && 2 == count, 58);
+LC_CHECK(out[0] == in[0] && out[1] == in[1], 59);
+
+/* MPI_File_iwrite_all_c and MPI_File_iread_all_c */
+out[0] = 1016;
+out[1] = 1017;
+in[0] = in[1] = -1;
+ret = MPI_File_seek(file, 16, MPI_SEEK_SET);
+LC_CHECK(MPI_SUCCESS == ret, 60);
+ret = MPI_File_iwrite_all_c(file, out, 2, MPI_INT, &request);
+LC_CHECK(MPI_SUCCESS == ret, 61);
+ret = MPI_Wait(&request, &status);
+LC_CHECK(MPI_SUCCESS == ret && MPI_REQUEST_NULL == request, 62);
+ret = MPI_Get_count_c(&status, MPI_INT, &count);
+LC_CHECK(MPI_SUCCESS == ret && 2 == count, 63);
+ret = MPI_File_seek(file, 16, MPI_SEEK_SET);
+LC_CHECK(MPI_SUCCESS == ret, 64);
+ret = MPI_File_iread_all_c(file, in, 2, MPI_INT, &request);
+LC_CHECK(MPI_SUCCESS == ret, 65);
+ret = MPI_Wait(&request, &status);
+LC_CHECK(MPI_SUCCESS == ret && MPI_REQUEST_NULL == request, 66);
+ret = MPI_Get_count_c(&status, MPI_INT, &count);
+LC_CHECK(MPI_SUCCESS == ret && 2 == count, 67);
+LC_CHECK(out[0] == in[0] && out[1] == in[1], 68);
+
+/* MPI_File_write_all_begin_c and MPI_File_read_all_begin_c */
+out[0] = 1018;
+out[1] = 1019;
+in[0] = in[1] = -1;
+ret = MPI_File_seek(file, 18, MPI_SEEK_SET);
+LC_CHECK(MPI_SUCCESS == ret, 69);
+ret = MPI_File_write_all_begin_c(file, out, 2, MPI_INT);
+LC_CHECK(MPI_SUCCESS == ret, 70);
+ret = MPI_File_write_all_end(file, out, &status);
+LC_CHECK(MPI_SUCCESS == ret, 71);
+ret = MPI_Get_count_c(&status, MPI_INT, &count);
+LC_CHECK(MPI_SUCCESS == ret && 2 == count, 72);
+ret = MPI_File_seek(file, 18, MPI_SEEK_SET);
+LC_CHECK(MPI_SUCCESS == ret, 73);
+ret = MPI_File_read_all_begin_c(file, in, 2, MPI_INT);
+LC_CHECK(MPI_SUCCESS == ret, 74);
+ret = MPI_File_read_all_end(file, in, &status);
+LC_CHECK(MPI_SUCCESS == ret, 75);
+ret = MPI_Get_count_c(&status, MPI_INT, &count);
+LC_CHECK(MPI_SUCCESS == ret && 2 == count, 76);
+LC_CHECK(out[0] == in[0] && out[1] == in[1], 78);
+
+/* MPI_File_write_shared_c and MPI_File_read_shared_c */
+out[0] = 1020;
+out[1] = 1021;
+in[0] = in[1] = -1;
+ret = MPI_File_seek_shared(file, 20, MPI_SEEK_SET);
+LC_CHECK(MPI_SUCCESS == ret, 79);
+ret = MPI_File_write_shared_c(file, out, 2, MPI_INT, &status);
+LC_CHECK(MPI_SUCCESS == ret, 80);
+ret = MPI_Get_count_c(&status, MPI_INT, &count);
+LC_CHECK(MPI_SUCCESS == ret && 2 == count, 81);
+ret = MPI_File_seek_shared(file, 20, MPI_SEEK_SET);
+LC_CHECK(MPI_SUCCESS == ret, 82);
+ret = MPI_File_read_shared_c(file, in, 2, MPI_INT, &status);
+LC_CHECK(MPI_SUCCESS == ret, 83);
+ret = MPI_Get_count_c(&status, MPI_INT, &count);
+LC_CHECK(MPI_SUCCESS == ret && 2 == count, 84);
+LC_CHECK(out[0] == in[0] && out[1] == in[1], 85);
+
+/* MPI_File_iwrite_shared_c and MPI_File_iread_shared_c */
+out[0] = 1022;
+out[1] = 1023;
+in[0] = in[1] = -1;
+ret = MPI_File_seek_shared(file, 22, MPI_SEEK_SET);
+LC_CHECK(MPI_SUCCESS == ret, 86);
+ret = MPI_File_iwrite_shared_c(file, out, 2, MPI_INT, &request);
+LC_CHECK(MPI_SUCCESS == ret, 87);
+ret = MPI_Wait(&request, &status);
+LC_CHECK(MPI_SUCCESS == ret && MPI_REQUEST_NULL == request, 88);
+ret = MPI_Get_count_c(&status, MPI_INT, &count);
+LC_CHECK(MPI_SUCCESS == ret && 2 == count, 89);
+ret = MPI_File_seek_shared(file, 22, MPI_SEEK_SET);
+LC_CHECK(MPI_SUCCESS == ret, 90);
+ret = MPI_File_iread_shared_c(file, in, 2, MPI_INT, &request);
+LC_CHECK(MPI_SUCCESS == ret, 91);
+ret = MPI_Wait(&request, &status);
+LC_CHECK(MPI_SUCCESS == ret && MPI_REQUEST_NULL == request, 92);
+ret = MPI_Get_count_c(&status, MPI_INT, &count);
+LC_CHECK(MPI_SUCCESS == ret && 2 == count, 93);
+LC_CHECK(out[0] == in[0] && out[1] == in[1], 94);
+
+/* MPI_File_write_ordered_c and MPI_File_read_ordered_c */
+out[0] = 1024;
+out[1] = 1025;
+in[0] = in[1] = -1;
+ret = MPI_File_seek_shared(file, 24, MPI_SEEK_SET);
+LC_CHECK(MPI_SUCCESS == ret, 95);
+ret = MPI_File_write_ordered_c(file, out, 2, MPI_INT, &status);
+LC_CHECK(MPI_SUCCESS == ret, 96);
+ret = MPI_Get_count_c(&status, MPI_INT, &count);
+LC_CHECK(MPI_SUCCESS == ret && 2 == count, 97);
+ret = MPI_File_seek_shared(file, 24, MPI_SEEK_SET);
+LC_CHECK(MPI_SUCCESS == ret, 98);
+ret = MPI_File_read_ordered_c(file, in, 2, MPI_INT, &status);
+LC_CHECK(MPI_SUCCESS == ret, 99);
+ret = MPI_Get_count_c(&status, MPI_INT, &count);
+LC_CHECK(MPI_SUCCESS == ret && 2 == count, 100);
+LC_CHECK(out[0] == in[0] && out[1] == in[1], 101);
+
+/* MPI_File_write_ordered_begin_c and MPI_File_read_ordered_begin_c */
+out[0] = 1026;
+out[1] = 1027;
+in[0] = in[1] = -1;
+ret = MPI_File_seek_shared(file, 26, MPI_SEEK_SET);
+LC_CHECK(MPI_SUCCESS == ret, 102);
+ret = MPI_File_write_ordered_begin_c(file, out, 2, MPI_INT);
+LC_CHECK(MPI_SUCCESS == ret, 103);
+ret = MPI_File_write_ordered_end(file, out, &status);
+LC_CHECK(MPI_SUCCESS == ret, 104);
+ret = MPI_Get_count_c(&status, MPI_INT, &count);
+LC_CHECK(MPI_SUCCESS == ret && 2 == count, 105);
+ret = MPI_File_seek_shared(file, 26, MPI_SEEK_SET);
+LC_CHECK(MPI_SUCCESS == ret, 106);
+ret = MPI_File_read_ordered_begin_c(file, in, 2, MPI_INT);
+LC_CHECK(MPI_SUCCESS == ret, 107);
+ret = MPI_File_read_ordered_end(file, in, &status);
+LC_CHECK(MPI_SUCCESS == ret, 108);
+ret = MPI_Get_count_c(&status, MPI_INT, &count);
+LC_CHECK(MPI_SUCCESS == ret && 2 == count, 109);
+LC_CHECK(out[0] == in[0] && out[1] == in[1], 110);
+
+ret = MPI_File_close(&file);
+LC_CHECK(MPI_SUCCESS == ret && MPI_FILE_NULL == file, 111);
+ret = MPI_File_delete(filename, MPI_INFO_NULL);
+LC_CHECK(MPI_SUCCESS == ret, 112);
+
+ret = MPI_Finalize();
+LC_CHECK(MPI_SUCCESS == ret, 113);

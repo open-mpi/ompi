@@ -1,0 +1,32 @@
+/*
+ * Copyright (c) 2026      Jeffrey M. Squyres.  All rights reserved.
+ * $COPYRIGHT$
+ *
+ * Additional copyrights may follow
+ *
+ * $HEADER$
+ * SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+ */
+
+/*
+ * Test intent:
+ *   Validate the large-count ("_c") session buffer bindings: the buffer
+ *   address and its MPI_Count size must come back from detach exactly
+ *   as they were attached.
+ */
+MPI_Session session = MPI_SESSION_NULL;
+int ret = MPI_Session_init(MPI_INFO_NULL, MPI_ERRORS_RETURN, &session);
+LC_CHECK(MPI_SUCCESS == ret && MPI_SESSION_NULL != session, 1);
+
+static char buffer[8192];
+ret = MPI_Session_attach_buffer_c(session, buffer,
+                                  (MPI_Count) sizeof(buffer));
+LC_CHECK(MPI_SUCCESS == ret, 2);
+void *detached = NULL;
+MPI_Count size = -1;
+ret = MPI_Session_detach_buffer_c(session, &detached, &size);
+LC_CHECK(MPI_SUCCESS == ret, 3);
+LC_CHECK(buffer == detached && (MPI_Count) sizeof(buffer) == size, 4);
+
+ret = MPI_Session_finalize(&session);
+LC_CHECK(MPI_SUCCESS == ret && MPI_SESSION_NULL == session, 5);

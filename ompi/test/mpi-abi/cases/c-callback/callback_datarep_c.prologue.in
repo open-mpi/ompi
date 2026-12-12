@@ -62,7 +62,9 @@ static int datarep_read(void *userbuf, MPI_Datatype datatype,
     } else if (position < 0) {
         state->failure_code = 114;
     } else {
-        memcpy(userbuf, filebuf, (size_t) count * (size_t) size);
+        /* The position in userbuf is in units of the datatype. */
+        memcpy((char *) userbuf + position * size, filebuf,
+               (size_t) count * (size_t) size);
         ++state->read_calls;
     }
     return MPI_SUCCESS;
@@ -89,7 +91,8 @@ static int datarep_write(void *userbuf, MPI_Datatype datatype,
     } else if (position < 0) {
         state->failure_code = 124;
     } else {
-        memcpy(filebuf, userbuf, (size_t) count * (size_t) size);
+        memcpy(filebuf, (char *) userbuf + position * size,
+               (size_t) count * (size_t) size);
         ++state->write_calls;
     }
     return MPI_SUCCESS;

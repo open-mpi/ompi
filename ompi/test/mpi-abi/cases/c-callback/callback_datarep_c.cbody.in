@@ -15,7 +15,9 @@
  *   file access functions.  Some MPI-IO configurations expose the API
  *   but do not support user-defined datareps; those paths return 77 so
  *   the runner records a stable datarep_unsupported skip instead of a
- *   false runtime failure.
+ *   false runtime failure.  So far that is all that this probe can do:
+ *   Open MPI does not support user-defined datareps, and MPICH rejects
+ *   the registration, so neither calls the callbacks.
  */
 int ret = MPI_Init(&argc, &argv);
 if (MPI_SUCCESS != ret) {

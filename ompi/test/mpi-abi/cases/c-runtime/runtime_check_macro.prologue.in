@@ -1,0 +1,22 @@
+/*
+ * Copyright (c) 2026      Jeffrey M. Squyres.  All rights reserved.
+ * $COPYRIGHT$
+ *
+ * Additional copyrights may follow
+ *
+ * $HEADER$
+ * SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+ */
+
+/*
+ * Return the given exit code from main() when a condition is false,
+ * after naming the failed condition on stderr.
+ */
+#define LC_CHECK(cond, code)                                    \
+    do {                                                        \
+        if (!(cond)) {                                          \
+            fprintf(stderr, "ABI_FAIL:line %d: %s\n",           \
+                    __LINE__, #cond);                           \
+            return (code);                                      \
+        }                                                       \
+    } while (0)
