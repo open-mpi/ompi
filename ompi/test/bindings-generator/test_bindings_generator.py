@@ -32,7 +32,9 @@ import io
 import os
 from pathlib import Path
 import re
+import subprocess
 import sys
+import tempfile
 import unittest
 
 # The generator is not an installed package; add its directory to the path
@@ -423,6 +425,8 @@ class TestSharedDomainKnowledge(unittest.TestCase):
 
     def test_the_two_generators_share_one_deprecated_list(self):
         self.assertIs(c_header.DEPRECATED_FUNCTIONS, consts.DEPRECATED_FUNCTIONS)
+        self.assertIs(c_header.DEPRECATED_CALLBACK_TYPEDEFS,
+                      consts.DEPRECATED_CALLBACK_TYPEDEFS)
 
     def test_the_abi_header_mangles_every_shared_handle_type(self):
         # c_header.INTERNAL_DATATYPES legitimately carries extra entries of its
@@ -465,6 +469,16 @@ class TestDeprecatedFunctionsMatchMpiH(unittest.TestCase):
             with self.subTest(name=name):
                 self.assertRegex(self.mpi_h, r'\b%s\b' % re.escape(name))
 
+    def test_every_deprecated_typedef_is_declared_in_mpi_h(self):
+        # These are only excluded from the standard ABI header: Open MPI's own
+        # mpi.h must still provide them.
+        self.assertTrue(consts.DEPRECATED_CALLBACK_TYPEDEFS)
+        for name in consts.DEPRECATED_CALLBACK_TYPEDEFS:
+            with self.subTest(name=name):
+                self.assertRegex(
+                    self.mpi_h,
+                    r'(?m)^\s*typedef\s+int\s+\(%s\)\(' % re.escape(name))
+
     def test_every_deprecated_function_is_marked_in_mpi_h(self):
         for name in consts.DEPRECATED_FUNCTIONS:
             if name in self.NON_FUNCTION_ENTRIES:
@@ -486,6 +500,47 @@ class TestDeprecatedFunctionsMatchMpiH(unittest.TestCase):
             with self.subTest(name=name):
                 self.assertNotRegex(self.mpi_h,
                                     r'OMPI_DECLSPEC\s+\w+\s+%s\s*\(' % re.escape(name))
+
+
+class TestAbiHeaderOmitsDeprecatedFeatures(unittest.TestCase):
+    """The generated ABI headers must not declare deprecated features.
+
+    MPI-5.0 section 20.2.1: the standard ABI mpi.h does not include
+    features that were deprecated in MPI-3.1 or earlier.
+    """
+
+    @staticmethod
+    def generate(mangle):
+        """Run the real ABI header generator; return its text sans comments."""
+        with tempfile.TemporaryDirectory() as tmp:
+            output = Path(tmp) / 'mpi.h'
+            command = [
+                sys.executable, '-B', str(_BINDINGS_DIR / 'c_header.py'),
+                '--input', str(_C_TEMPLATE_DIR / 'abi.h.in'),
+                '--abi-json', str(_TOP_SRCDIR / 'docs' / 'mpi-standard-abi.json'),
+                '--apis-json', str(_TOP_SRCDIR / 'docs' / 'mpi-standard-apis.json'),
+                '--pympistd-dir', str(_TOP_SRCDIR / '3rd-party' / 'pympistandard'),
+                '--output', str(output),
+            ]
+            if mangle:
+                command.append('--mangle-names')
+            subprocess.run(command, check=True)
+            text = output.read_text(encoding='utf-8')
+        return re.sub(r'/\*.*?\*/', '', text, flags=re.S)
+
+    def test_no_deprecated_names_are_declared(self):
+        for mangle in (False, True):
+            text = self.generate(mangle)
+            # Make sure that the replacements did get emitted, so that this
+            # cannot pass merely because the header is empty.
+            self.assertIn('MPI_Comm_copy_attr_function', text)
+            self.assertIn('MPI_Comm_delete_attr_function', text)
+            for name in (consts.DEPRECATED_FUNCTIONS +
+                         consts.DEPRECATED_CALLBACK_TYPEDEFS):
+                with self.subTest(name=name, mangle=mangle):
+                    self.assertNotRegex(
+                        text, r'\bP?%s(?:%s)?\b' % (
+                            re.escape(name), consts.ABI_INTERNAL_SUFFIX))
 
 
 if __name__ == '__main__':
