@@ -12,6 +12,7 @@ C_ABI_CASES = \
         cases/c-abi/abi_version.cbody.in \
         cases/c-abi/barrier_two_rank.cbody.in \
         cases/c-abi/converter_dynamic_handles.cbody.in \
+        cases/c-abi/converter_edge_cases.cbody.in \
         cases/c-abi/converter_error_keyvals.cbody.in \
         cases/c-abi/converter_fortran_datatypes.cbody.in \
         cases/c-abi/converter_predefined_handles.cbody.in \
