@@ -21,6 +21,7 @@
  * Copyright (c) 2018      Triad National Security, LLC. All rights
  *                         reserved.
  * Copyright (c) 2026      Jeffrey M. Squyres.  All rights reserved.
+ * Copyright (c) 2026      Dezhen Lu.  All rights reserved.
  * $COPYRIGHT$
  *
  * Additional copyrights may follow
@@ -35,6 +36,7 @@
 
 #include "opal/class/opal_object.h"
 #include "opal/constants.h"
+#include "opal/mca/threads/tsd.h"
 #include "opal/runtime/opal.h"
 #include "opal/util/output.h"
 #include "opal/util/proc.h"
@@ -155,6 +157,10 @@ int opal_finalize_util(void)
 
     opal_finalize_cleanup_domain(&opal_init_util_domain);
     OBJ_DESTRUCT(&opal_init_util_domain);
+
+    /* not a cleanup of a domain: it must run after all of them, whichever was
+     * current when the first tracked key was created */
+    opal_tsd_tracked_key_finalize();
 
     /* finalize the class/object system */
     opal_class_finalize();

@@ -576,6 +576,7 @@ test/runtime/orte_init_finalize
 
 test/threads/opal_condition
 test/threads/opal_thread
+test/threads/opal_tsd_tracked_key
 test/threads/opal_atomic_thread_bench
 test/mpi/environment/hw_resource_info
 
