@@ -8,6 +8,18 @@ Open MPI version v6.1.0
 --------------------------
 :Date: ...fill me in...
 
+- ``MPI_T_pvar_handle_alloc``, ``MPI_T_pvar_start``,
+  ``MPI_T_pvar_stop``, and ``MPI_T_pvar_reset`` no longer crash when
+  given ``MPI_T_PVAR_SESSION_NULL`` or ``MPI_T_PVAR_HANDLE_NULL``.  They
+  now return ``MPI_T_ERR_INVALID_SESSION`` for a null session, and
+  ``MPI_T_ERR_INVALID_HANDLE`` for a null handle or one that belongs to
+  another session.  ``MPI_T_pvar_read``, ``MPI_T_pvar_write``, and
+  ``MPI_T_pvar_readreset`` also now return ``MPI_T_ERR_INVALID_SESSION``
+  for a null session; they returned ``MPI_T_ERR_INVALID_HANDLE``.
+  ``MPI_T_pvar_handle_free`` now checks its session argument in the same
+  way; it ignored it, and so freed a handle that belongs to another
+  session.
+
 - ``MPI_T_pvar_write`` and ``MPI_T_pvar_reset`` now return
   ``MPI_T_ERR_PVAR_NO_WRITE`` for a read-only performance variable, as
   MPI-5.0 requires; ``MPI_T_pvar_write`` returned ``MPI_T_ERR_INVALID``.

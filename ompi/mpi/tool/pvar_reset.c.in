@@ -27,6 +27,14 @@ PROTOTYPE ERROR_CLASS pvar_reset(PVAR_SESSION session, PVAR_HANDLE handle)
         return MPI_T_ERR_NOT_INITIALIZED;
     }
 
+    if (MPI_T_PVAR_SESSION_NULL == session) {
+        return MPI_T_ERR_INVALID_SESSION;
+    }
+    if (MPI_T_PVAR_ALL_HANDLES != handle &&
+        (MPI_T_PVAR_HANDLE_NULL == handle || session != handle->session)) {
+        return MPI_T_ERR_INVALID_HANDLE;
+    }
+
     ompi_mpit_lock ();
 
     if (MPI_T_PVAR_ALL_HANDLES == handle) {

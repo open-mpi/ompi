@@ -45,6 +45,7 @@ check_PROGRAMS = \
         mpi_t_outlives_mpi \
         mpi_t_pvar_after_finalize \
         mpi_t_pvar_monitoring \
+        mpi_t_pvar_null_args \
         mpi_t_pvar_readonly \
         mpi_t_read_vs_init \
         mpi_t_repeated_sessions \
@@ -145,6 +146,10 @@ mpi_t_pvar_after_finalize_LDADD = $(test_ldadd)
 mpi_t_pvar_monitoring_SOURCES = mpi_t_pvar_monitoring.c
 mpi_t_pvar_monitoring_LDFLAGS = $(OMPI_PKG_CONFIG_LDFLAGS)
 mpi_t_pvar_monitoring_LDADD = $(test_ldadd)
+
+mpi_t_pvar_null_args_SOURCES = mpi_t_pvar_null_args.c
+mpi_t_pvar_null_args_LDFLAGS = $(OMPI_PKG_CONFIG_LDFLAGS)
+mpi_t_pvar_null_args_LDADD = $(test_ldadd)
 
 mpi_t_pvar_readonly_SOURCES = mpi_t_pvar_readonly.c
 mpi_t_pvar_readonly_LDFLAGS = $(OMPI_PKG_CONFIG_LDFLAGS)

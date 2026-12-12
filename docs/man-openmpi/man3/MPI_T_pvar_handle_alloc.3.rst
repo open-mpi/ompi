@@ -48,6 +48,8 @@ ERRORS
 
 * ``MPI_T_ERR_NOT_INITIALIZED``: The MPI Tools interface not initialized
 
+* ``MPI_T_ERR_INVALID_SESSION``: Session argument is not a valid session
+
 * ``MPI_T_ERR_INVALID_INDEX``: The performance variable index is invalid
 
 * ``MPI_T_ERR_OUT_OF_HANDLES``: No more handles available
@@ -55,6 +57,8 @@ ERRORS
 :ref:`MPI_T_pvar_handle_free` will fail if:
 
 * ``MPI_T_ERR_NOT_INITIALIZED``: The MPI Tools interface not initialized
+
+* ``MPI_T_ERR_INVALID_SESSION``: Session argument is not a valid session
 
 * ``MPI_T_ERR_INVALID_HANDLE``: The handle is invalid or the handle
   argument passed in is not associated with the session argument
