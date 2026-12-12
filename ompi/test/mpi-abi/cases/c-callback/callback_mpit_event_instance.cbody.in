@@ -216,17 +216,65 @@ if (MPI_COMM_NULL != dup && MPI_SUCCESS != MPI_Comm_free(&dup) &&
     local_failure = 17;
 }
 
+/* Each safety level above MPI_T_CB_REQUIRE_NONE must name its own
+   callback slot: registering a callback at one level must not fill
+   the slot of any other, and removing it must empty the slot again. */
+const MPI_T_cb_safety levels[] = {
+    MPI_T_CB_REQUIRE_MPI_RESTRICTED,
+    MPI_T_CB_REQUIRE_THREAD_SAFE,
+    MPI_T_CB_REQUIRE_ASYNC_SIGNAL_SAFE,
+};
+const int num_levels = (int) (sizeof(levels) / sizeof(levels[0]));
+if (0 == local_failure &&
+    1 != mpit_level_has_callback(mpit_instance_state.registration,
+                                 MPI_T_CB_REQUIRE_NONE)) {
+    local_failure = 21;
+}
+for (int i = 0; 0 == local_failure && i < num_levels; ++i) {
+    for (int j = i; 0 == local_failure && j < num_levels; ++j) {
+        if (0 != mpit_level_has_callback(mpit_instance_state.registration,
+                                         levels[j])) {
+            local_failure = 22;
+        }
+    }
+    if (0 == local_failure &&
+        MPI_SUCCESS !=
+        MPI_T_event_register_callback(mpit_instance_state.registration,
+                                      levels[i], MPI_INFO_NULL, NULL,
+                                      mpit_noop_callback)) {
+        local_failure = 23;
+    }
+    for (int j = 0; 0 == local_failure && j <= i; ++j) {
+        if (1 != mpit_level_has_callback(mpit_instance_state.registration,
+                                         levels[j])) {
+            local_failure = 24;
+        }
+    }
+}
+for (int i = 0; 0 == local_failure && i < num_levels; ++i) {
+    if (MPI_SUCCESS !=
+        MPI_T_event_register_callback(mpit_instance_state.registration,
+                                      levels[i], MPI_INFO_NULL, NULL,
+                                      NULL)) {
+        local_failure = 25;
+    } else if (0 !=
+               mpit_level_has_callback(mpit_instance_state.registration,
+                                       levels[i])) {
+        local_failure = 26;
+    }
+}
+
 ret = MPI_T_event_handle_free(mpit_instance_state.registration, NULL, NULL);
 if (MPI_SUCCESS != ret && 0 == local_failure) {
-    local_failure = 18;
+    local_failure = 27;
 }
 ret = MPI_T_finalize();
 if (MPI_SUCCESS != ret && 0 == local_failure) {
-    local_failure = 19;
+    local_failure = 28;
 }
 ret = MPI_Finalize();
 if (MPI_SUCCESS != ret && 0 == local_failure) {
-    local_failure = 20;
+    local_failure = 29;
 }
 
 if (0 != local_failure) {

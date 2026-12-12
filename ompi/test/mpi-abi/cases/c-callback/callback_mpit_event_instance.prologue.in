@@ -17,7 +17,9 @@
  *   MPI_T_event_read; both must hold the standard ABI handle that the
  *   application holds.  MPI_T_event_get_source must name a valid
  *   source, and MPI_T_event_get_timestamp must succeed.  The body also
- *   sets and gets the info of the event registration.
+ *   sets and gets the info of the event registration, and checks that
+ *   each MPI_T_CB_REQUIRE_* safety level names its own callback slot, as
+ *   MPI_T_event_callback_get_info reports it.
  */
 #define INSTANCE_PAYLOAD_MAX 256
 
@@ -33,6 +35,39 @@ struct mpit_instance_state {
 };
 
 static struct mpit_instance_state mpit_instance_state;
+
+/* A callback for the safety levels above MPI_T_CB_REQUIRE_NONE, which
+   the probe registers only to check where each level is recorded. */
+static void mpit_noop_callback(MPI_T_event_instance event_instance,
+                               MPI_T_event_registration event_registration,
+                               MPI_T_cb_safety cb_safety, void *user_data)
+{
+    (void) event_instance;
+    (void) event_registration;
+    (void) cb_safety;
+    (void) user_data;
+}
+
+/*
+ * Return whether a callback is registered at the given safety level,
+ * or -1 on an unexpected result.  The standard does not say what
+ * MPI_T_event_callback_get_info returns for a level that has no
+ * callback, so any error counts as "no callback".
+ */
+static int mpit_level_has_callback(MPI_T_event_registration registration,
+                                   MPI_T_cb_safety cb_safety)
+{
+    MPI_Info used = MPI_INFO_NULL;
+    int ret = MPI_T_event_callback_get_info(registration, cb_safety, &used);
+    if (MPI_SUCCESS != ret) {
+        return 0;
+    } else if (MPI_INFO_NULL == used) {
+        fprintf(stderr, "ABI_FAIL:mpit:callback_get_info:%d\n",
+                (int) cb_safety);
+        return -1;
+    }
+    return (MPI_SUCCESS == MPI_Info_free(&used)) ? 1 : -1;
+}
 
 static void mpit_instance_callback(MPI_T_event_instance event_instance,
                                    MPI_T_event_registration event_registration,
