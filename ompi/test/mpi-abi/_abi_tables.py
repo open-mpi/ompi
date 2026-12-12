@@ -18,7 +18,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from _abi_common import (
     SKIP_DATAREP_UNSUPPORTED, SKIP_MPIT_EVENTS_REGISTRATION_ONLY,
     XFAIL_MPICH_DATAREP_UNSUPPORTED,
-    SKIP_MPIT_EVENTS_UNAVAILABLE)
+    SKIP_MPIT_EVENTS_UNAVAILABLE, XFAIL_MPICH_PVAR_GET_INFO_INDEX)
 
 
 # Installed C probes are small source fragments inserted into
@@ -1493,6 +1493,114 @@ INSTALLED_C_RUNTIME_API_PROBES = (
         ),
         "prologue_file": "cases/c-runtime/runtime_check_macro.prologue.in",
         "body_file": "cases/c-runtime/runtime_large_count_session_buffer.cbody.in",
+    },
+    {
+        "name": "runtime_mpit_cvar",
+        "family": "mpi_t",
+        "rank_count": 1,
+        "api_names": (
+            "MPI_T_cvar_get_index",
+            "MPI_T_cvar_get_info",
+            "MPI_T_cvar_get_num",
+            "MPI_T_cvar_handle_alloc",
+            "MPI_T_cvar_handle_free",
+            "MPI_T_cvar_read",
+            "MPI_T_cvar_write",
+            "MPI_T_enum_get_info",
+            "MPI_T_enum_get_item",
+        ),
+        "support_api_names": (
+            "MPI_Finalize",
+            "MPI_Init",
+            "MPI_T_finalize",
+            "MPI_T_init_thread",
+        ),
+        "prologue_file": "cases/c-runtime/runtime_mpit_values.prologue.in",
+        "body_file": "cases/c-runtime/runtime_mpit_cvar.cbody.in",
+    },
+    {
+        "name": "runtime_mpit_pvar",
+        "family": "mpi_t",
+        "rank_count": 1,
+        "api_names": (
+            "MPI_T_pvar_get_index",
+            "MPI_T_pvar_get_info",
+            "MPI_T_pvar_get_num",
+            "MPI_T_pvar_handle_alloc",
+            "MPI_T_pvar_handle_free",
+            "MPI_T_pvar_read",
+            "MPI_T_pvar_readreset",
+            "MPI_T_pvar_reset",
+            "MPI_T_pvar_session_create",
+            "MPI_T_pvar_session_free",
+            "MPI_T_pvar_start",
+            "MPI_T_pvar_stop",
+            "MPI_T_pvar_write",
+        ),
+        "support_api_names": (
+            "MPI_Finalize",
+            "MPI_Init",
+            "MPI_T_finalize",
+            "MPI_T_init_thread",
+        ),
+        "prologue_file": "cases/c-runtime/runtime_mpit_values.prologue.in",
+        "body_file": "cases/c-runtime/runtime_mpit_pvar.cbody.in",
+    },
+    {
+        "name": "runtime_mpit_pvar_index_range",
+        "family": "mpi_t",
+        "rank_count": 1,
+        # See XFAIL_MPICH_PVAR_GET_INFO_INDEX.
+        "xfail_run_implementation_exit_codes": {
+            "mpich": {
+                11: XFAIL_MPICH_PVAR_GET_INFO_INDEX,
+                139: XFAIL_MPICH_PVAR_GET_INFO_INDEX,
+            },
+        },
+        "api_names": (
+            "MPI_T_pvar_get_info",
+            "MPI_T_pvar_get_num",
+        ),
+        "support_api_names": (
+            "MPI_Finalize",
+            "MPI_Init",
+            "MPI_T_finalize",
+            "MPI_T_init_thread",
+        ),
+        "prologue_file": "cases/c-runtime/runtime_check_macro.prologue.in",
+        "body_file": "cases/c-runtime/runtime_mpit_pvar_index_range.cbody.in",
+    },
+    {
+        "name": "runtime_mpit_category_source",
+        "family": "mpi_t",
+        "rank_count": 1,
+        "api_names": (
+            "MPI_T_category_changed",
+            "MPI_T_category_get_categories",
+            "MPI_T_category_get_cvars",
+            "MPI_T_category_get_events",
+            "MPI_T_category_get_index",
+            "MPI_T_category_get_info",
+            "MPI_T_category_get_num",
+            "MPI_T_category_get_num_events",
+            "MPI_T_category_get_pvars",
+            "MPI_T_source_get_info",
+            "MPI_T_source_get_num",
+            "MPI_T_source_get_timestamp",
+        ),
+        "support_api_names": (
+            "MPI_Finalize",
+            "MPI_Info_free",
+            "MPI_Init",
+            "MPI_T_cvar_get_num",
+            "MPI_T_event_get_num",
+            "MPI_T_finalize",
+            "MPI_T_init_thread",
+            "MPI_T_pvar_get_num",
+        ),
+        "prologue_file": "cases/c-runtime/runtime_check_macro.prologue.in",
+        "body_file":
+            "cases/c-runtime/runtime_mpit_category_source.cbody.in",
     },
 )
 

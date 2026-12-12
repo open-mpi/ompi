@@ -1,0 +1,76 @@
+/*
+ * Copyright (c) 2026      Jeffrey M. Squyres.  All rights reserved.
+ * $COPYRIGHT$
+ *
+ * Additional copyrights may follow
+ *
+ * $HEADER$
+ * SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+ */
+
+/*
+ * Return the given exit code from main() when a condition is false,
+ * after naming the failed condition on stderr.
+ */
+#define LC_CHECK(cond, code)                                    \
+    do {                                                        \
+        if (!(cond)) {                                          \
+            fprintf(stderr, "ABI_FAIL:line %d: %s\n",           \
+                    __LINE__, #cond);                           \
+            return (code);                                      \
+        }                                                       \
+    } while (0)
+
+/*
+ * Predicates for the MPI_T values that the standard ABI gives
+ * different numbers than Open MPI does internally.  An MPI_T function
+ * that returns one of these without converting it returns a number
+ * that is not in the standard ABI set.  They are macros so that a probe
+ * that does not use one of them gets no unused-function warning.
+ */
+#define MPIT_IS_VERBOSITY(v)                                            \
+    (MPI_T_VERBOSITY_USER_BASIC == (v) ||                               \
+     MPI_T_VERBOSITY_USER_DETAIL == (v) ||                              \
+     MPI_T_VERBOSITY_USER_ALL == (v) ||                                 \
+     MPI_T_VERBOSITY_TUNER_BASIC == (v) ||                              \
+     MPI_T_VERBOSITY_TUNER_DETAIL == (v) ||                             \
+     MPI_T_VERBOSITY_TUNER_ALL == (v) ||                                \
+     MPI_T_VERBOSITY_MPIDEV_BASIC == (v) ||                             \
+     MPI_T_VERBOSITY_MPIDEV_DETAIL == (v) ||                            \
+     MPI_T_VERBOSITY_MPIDEV_ALL == (v))
+
+#define MPIT_IS_BIND(b)                                                 \
+    (MPI_T_BIND_NO_OBJECT == (b) || MPI_T_BIND_MPI_COMM == (b) ||       \
+     MPI_T_BIND_MPI_DATATYPE == (b) || MPI_T_BIND_MPI_ERRHANDLER == (b) || \
+     MPI_T_BIND_MPI_FILE == (b) || MPI_T_BIND_MPI_GROUP == (b) ||       \
+     MPI_T_BIND_MPI_OP == (b) || MPI_T_BIND_MPI_REQUEST == (b) ||       \
+     MPI_T_BIND_MPI_WIN == (b) || MPI_T_BIND_MPI_MESSAGE == (b) ||      \
+     MPI_T_BIND_MPI_INFO == (b) || MPI_T_BIND_MPI_SESSION == (b))
+
+#define MPIT_IS_SCOPE(s)                                                \
+    (MPI_T_SCOPE_CONSTANT == (s) || MPI_T_SCOPE_READONLY == (s) ||      \
+     MPI_T_SCOPE_LOCAL == (s) || MPI_T_SCOPE_GROUP == (s) ||            \
+     MPI_T_SCOPE_GROUP_EQ == (s) || MPI_T_SCOPE_ALL == (s) ||           \
+     MPI_T_SCOPE_ALL_EQ == (s))
+
+#define MPIT_IS_PVAR_CLASS(c)                                           \
+    (MPI_T_PVAR_CLASS_STATE == (c) || MPI_T_PVAR_CLASS_LEVEL == (c) ||  \
+     MPI_T_PVAR_CLASS_SIZE == (c) || MPI_T_PVAR_CLASS_PERCENTAGE == (c) || \
+     MPI_T_PVAR_CLASS_HIGHWATERMARK == (c) ||                           \
+     MPI_T_PVAR_CLASS_LOWWATERMARK == (c) ||                            \
+     MPI_T_PVAR_CLASS_COUNTER == (c) || MPI_T_PVAR_CLASS_AGGREGATE == (c) || \
+     MPI_T_PVAR_CLASS_TIMER == (c) || MPI_T_PVAR_CLASS_GENERIC == (c))
+
+/*
+ * The datatypes that MPI-5.0 Table 15.3 allows for control and
+ * performance variables, plus MPI_C_BOOL, which Open MPI reports for
+ * its boolean control variables although the table does not allow it
+ * (open-mpi/ompi#14972).  The check is that the handle has been
+ * converted to a standard ABI predefined datatype.
+ */
+#define MPIT_IS_VAR_DATATYPE(d)                                         \
+    (MPI_INT == (d) || MPI_INT32_T == (d) || MPI_INT64_T == (d) ||      \
+     MPI_UNSIGNED == (d) || MPI_UNSIGNED_LONG == (d) ||                 \
+     MPI_UNSIGNED_LONG_LONG == (d) || MPI_UINT32_T == (d) ||            \
+     MPI_UINT64_T == (d) || MPI_COUNT == (d) || MPI_CHAR == (d) ||      \
+     MPI_DOUBLE == (d) || MPI_C_BOOL == (d))

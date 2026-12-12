@@ -1,0 +1,156 @@
+/*
+ * Copyright (c) 2026      Jeffrey M. Squyres.  All rights reserved.
+ * $COPYRIGHT$
+ *
+ * Additional copyrights may follow
+ *
+ * $HEADER$
+ * SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+ */
+
+/*
+ * Test intent:
+ *   Validate the MPI_T category and event-source bindings.  Every
+ *   category's name must map back to its index, and the control
+ *   variables, performance variables, events, and subcategories that it
+ *   lists must be valid indices.  Every event source must report a
+ *   standard ABI ordering value, and must give a timestamp or report
+ *   that it does not support that.  MPI_T error classes must be standard
+ *   ABI values.
+ */
+int ret = MPI_Init(&argc, &argv);
+LC_CHECK(MPI_SUCCESS == ret, 1);
+int provided = -1;
+ret = MPI_T_init_thread(MPI_THREAD_SINGLE, &provided);
+LC_CHECK(MPI_SUCCESS == ret, 2);
+
+int num_cvars = -1;
+int num_pvars = -1;
+int num_events = -1;
+int num_categories = -1;
+ret = MPI_T_cvar_get_num(&num_cvars);
+LC_CHECK(MPI_SUCCESS == ret, 3);
+ret = MPI_T_pvar_get_num(&num_pvars);
+LC_CHECK(MPI_SUCCESS == ret, 4);
+ret = MPI_T_event_get_num(&num_events);
+LC_CHECK(MPI_SUCCESS == ret || MPI_T_ERR_NOT_SUPPORTED == ret, 5);
+if (MPI_SUCCESS != ret) {
+    num_events = 0;
+}
+ret = MPI_T_category_get_num(&num_categories);
+LC_CHECK(MPI_SUCCESS == ret && num_categories >= 0, 6);
+
+int update_number = -1;
+ret = MPI_T_category_changed(&update_number);
+LC_CHECK(MPI_SUCCESS == ret, 7);
+
+char name[1024];
+char desc[1024];
+int name_len = (int) sizeof(name);
+int desc_len = (int) sizeof(desc);
+int cat_cvars = -1;
+int cat_pvars = -1;
+int cat_subcategories = -1;
+int index = -1;
+
+ret = MPI_T_category_get_info(num_categories, name, &name_len, desc,
+                              &desc_len, &cat_cvars, &cat_pvars,
+                              &cat_subcategories);
+LC_CHECK(MPI_T_ERR_INVALID_INDEX == ret, 8);
+ret = MPI_T_category_get_index("abi-probe-no-such-category", &index);
+LC_CHECK(MPI_T_ERR_INVALID_NAME == ret, 9);
+
+int valid = 0;
+for (int i = 0; i < num_categories; ++i) {
+    name_len = (int) sizeof(name);
+    desc_len = (int) sizeof(desc);
+    ret = MPI_T_category_get_info(i, name, &name_len, desc, &desc_len,
+                                  &cat_cvars, &cat_pvars,
+                                  &cat_subcategories);
+    if (MPI_T_ERR_INVALID_INDEX == ret) {
+        /* An index may name a category that is no longer valid. */
+        continue;
+    }
+    LC_CHECK(MPI_SUCCESS == ret, 10);
+    ++valid;
+    LC_CHECK(cat_cvars >= 0 && cat_pvars >= 0 && cat_subcategories >= 0,
+             11);
+    index = -1;
+    ret = MPI_T_category_get_index(name, &index);
+    LC_CHECK(MPI_SUCCESS == ret && i == index, 12);
+
+    int cat_events = -1;
+    ret = MPI_T_category_get_num_events(i, &cat_events);
+    LC_CHECK(MPI_SUCCESS == ret && cat_events >= 0, 13);
+
+    int max = cat_cvars;
+    if (cat_pvars > max) {
+        max = cat_pvars;
+    }
+    if (cat_subcategories > max) {
+        max = cat_subcategories;
+    }
+    if (cat_events > max) {
+        max = cat_events;
+    }
+    int *indices = malloc(((size_t) max + 1) * sizeof(int));
+    LC_CHECK(NULL != indices, 14);
+
+    ret = MPI_T_category_get_cvars(i, cat_cvars, indices);
+    LC_CHECK(MPI_SUCCESS == ret, 15);
+    for (int j = 0; j < cat_cvars; ++j) {
+        LC_CHECK(indices[j] >= 0 && indices[j] < num_cvars, 16);
+    }
+    ret = MPI_T_category_get_pvars(i, cat_pvars, indices);
+    LC_CHECK(MPI_SUCCESS == ret, 17);
+    for (int j = 0; j < cat_pvars; ++j) {
+        LC_CHECK(indices[j] >= 0 && indices[j] < num_pvars, 18);
+    }
+    ret = MPI_T_category_get_categories(i, cat_subcategories, indices);
+    LC_CHECK(MPI_SUCCESS == ret, 19);
+    for (int j = 0; j < cat_subcategories; ++j) {
+        LC_CHECK(indices[j] >= 0 && indices[j] < num_categories, 20);
+    }
+    ret = MPI_T_category_get_events(i, cat_events, indices);
+    LC_CHECK(MPI_SUCCESS == ret, 21);
+    for (int j = 0; j < cat_events; ++j) {
+        LC_CHECK(indices[j] >= 0 && indices[j] < num_events, 22);
+    }
+    free(indices);
+}
+
+/* Not a plausible result, to detect an output that is not stored. */
+const MPI_Count not_stored = -7777;
+int num_sources = -1;
+ret = MPI_T_source_get_num(&num_sources);
+LC_CHECK(MPI_SUCCESS == ret && num_sources >= 0, 23);
+for (int i = 0; i < num_sources; ++i) {
+    MPI_T_source_order ordering = (MPI_T_source_order) -1;
+    MPI_Count ticks_per_second = not_stored;
+    MPI_Count max_ticks = not_stored;
+    MPI_Info info = MPI_INFO_NULL;
+    name_len = (int) sizeof(name);
+    desc_len = (int) sizeof(desc);
+    ret = MPI_T_source_get_info(i, name, &name_len, desc, &desc_len,
+                                &ordering, &ticks_per_second, &max_ticks,
+                                &info);
+    LC_CHECK(MPI_SUCCESS == ret, 24);
+    LC_CHECK(MPI_T_SOURCE_ORDERED == ordering ||
+             MPI_T_SOURCE_UNORDERED == ordering, 25);
+    LC_CHECK(not_stored != ticks_per_second && not_stored != max_ticks, 30);
+    if (MPI_INFO_NULL != info) {
+        ret = MPI_Info_free(&info);
+        LC_CHECK(MPI_SUCCESS == ret, 26);
+    }
+    MPI_Count timestamp = not_stored;
+    ret = MPI_T_source_get_timestamp(i, &timestamp);
+    LC_CHECK(MPI_SUCCESS == ret || MPI_T_ERR_NOT_SUPPORTED == ret, 27);
+    LC_CHECK(MPI_SUCCESS != ret || not_stored != timestamp, 31);
+}
+fprintf(stderr, "categories: %d valid; sources: %d\n", valid,
+        num_sources);
+
+ret = MPI_T_finalize();
+LC_CHECK(MPI_SUCCESS == ret, 28);
+ret = MPI_Finalize();
+LC_CHECK(MPI_SUCCESS == ret, 29);

@@ -1,0 +1,45 @@
+/*
+ * Copyright (c) 2026      Jeffrey M. Squyres.  All rights reserved.
+ * $COPYRIGHT$
+ *
+ * Additional copyrights may follow
+ *
+ * $HEADER$
+ * SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+ */
+
+/*
+ * Test intent:
+ *   MPI_T_pvar_get_info must return MPI_T_ERR_INVALID_INDEX, as its
+ *   standard ABI value, for the first index past the last performance
+ *   variable.  This is a probe of its own because MPICH releases crash
+ *   on that call (see XFAIL_MPICH_PVAR_GET_INFO_INDEX), and the
+ *   expected failure must not cover a crash anywhere else.
+ */
+int ret = MPI_Init(&argc, &argv);
+LC_CHECK(MPI_SUCCESS == ret, 1);
+int provided = -1;
+ret = MPI_T_init_thread(MPI_THREAD_SINGLE, &provided);
+LC_CHECK(MPI_SUCCESS == ret, 2);
+
+int num_pvars = -1;
+ret = MPI_T_pvar_get_num(&num_pvars);
+LC_CHECK(MPI_SUCCESS == ret && num_pvars >= 0, 3);
+
+char name[1024];
+char desc[1024];
+int name_len = (int) sizeof(name);
+int desc_len = (int) sizeof(desc);
+int verbosity, var_class, bind, readonly, continuous, atomic;
+MPI_Datatype datatype = MPI_DATATYPE_NULL;
+MPI_T_enum enumtype = MPI_T_ENUM_NULL;
+ret = MPI_T_pvar_get_info(num_pvars, name, &name_len, &verbosity,
+                          &var_class, &datatype, &enumtype, desc,
+                          &desc_len, &bind, &readonly, &continuous,
+                          &atomic);
+LC_CHECK(MPI_T_ERR_INVALID_INDEX == ret, 4);
+
+ret = MPI_T_finalize();
+LC_CHECK(MPI_SUCCESS == ret, 5);
+ret = MPI_Finalize();
+LC_CHECK(MPI_SUCCESS == ret, 6);
