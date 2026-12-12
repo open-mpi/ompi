@@ -311,6 +311,16 @@ Open MPI version v6.1.0
   not record which file it came from, so invoking the error handler
   dereferenced a null pointer.
 
+- ``MPI_File_set_view`` now accepts the ``"internal"`` data
+  representation that MPI-5.0 requires; it was rejected with
+  ``MPI_ERR_UNSUPPORTED_DATAREP``.  OMPIO implements ``"internal"`` with
+  the same representation and converter as ``"external32"``, which the
+  standard permits, and
+  ``MPI_File_get_view`` reports back the name the application used rather
+  than ``"external32"``.  The upper-case spelling ``"INTERNAL"`` is
+  accepted too, like ``"NATIVE"`` and ``"EXTERNAL32"``.  Unrecognized
+  names still return ``MPI_ERR_UNSUPPORTED_DATAREP``.
+
 - Fixed the ``INTENT`` for the ``info_used`` parameter of ``MPI_Win_get_info``,
   the ``errhandler`` parameter of ``MPI_Session_set_errhandler`` and the
   ``flag`` parameter of ``MPI_Parrived`` in the ``use mpi`` Fortran
