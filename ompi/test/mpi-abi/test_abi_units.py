@@ -33,7 +33,8 @@ from _abi_common import (
 from _abi_cross import _cross_direction_selection, _cross_direction_summary
 from _abi_discovery import _env_bool
 from _abi_manifest import (
-    _api_family, _detect_optional_features, _feature_requirement,
+    _api_family, _detect_optional_features, _extra_abi_sources,
+    _feature_requirement,
     _has_large_count_variant, _is_collective_op, _large_count_entry,
     _rank_requirement)
 from _abi_probes import (
@@ -543,6 +544,29 @@ class LargeCountManifestTests(unittest.TestCase):
         self.assertEqual([lang for lang, used in entry["languages"].items()
                           if used], ["c"])
         self.assertTrue(base["languages"]["mpif.h"])
+
+
+class ExtraAbiSourcesTests(unittest.TestCase):
+    """Parsing of extra_abi_fns in Makefile_abi.include."""
+
+    def _sources(self, text):
+        with tempfile.TemporaryDirectory() as tmp:
+            if text is not None:
+                with open(os.path.join(tmp, "Makefile_abi.include"),
+                          "w") as makefile:
+                    makefile.write(text)
+            return _extra_abi_sources(Path(tmp))
+
+    def test_multiple_lines(self):
+        self.assertEqual(
+            self._sources("other = no.c\nextra_abi_fns = \\\n"
+                          "\tpcontrol.c \\\n\tabi_foo.c\n\nmore = no2.c\n"),
+            {"pcontrol.c", "abi_foo.c"})
+
+    def test_missing_is_error(self):
+        for text in (None, "other = no.c\n"):
+            with self.assertRaises(RuntimeError):
+                self._sources(text)
 
 
 class InstalledParserTests(unittest.TestCase):

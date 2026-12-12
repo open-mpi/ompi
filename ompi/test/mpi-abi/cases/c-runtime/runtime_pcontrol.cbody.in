@@ -1,0 +1,33 @@
+/*
+ * Copyright (c) 2026      Jeffrey M. Squyres.  All rights reserved.
+ * $COPYRIGHT$
+ *
+ * Additional copyrights may follow
+ *
+ * $HEADER$
+ * SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+ */
+
+/*
+ * Test intent:
+ *   Validate that the variadic MPI_Pcontrol is exported by the standard
+ *   ABI library and returns MPI_SUCCESS for each profiling level, with
+ *   and without extra arguments.
+ */
+int ret = MPI_Init(&argc, &argv);
+LC_CHECK(MPI_SUCCESS == ret, 1);
+
+ret = MPI_Pcontrol(0);
+LC_CHECK(MPI_SUCCESS == ret, 2);
+ret = MPI_Pcontrol(1);
+LC_CHECK(MPI_SUCCESS == ret, 3);
+ret = MPI_Pcontrol(2);
+LC_CHECK(MPI_SUCCESS == ret, 4);
+/* Levels other than 0, 1, and 2 may take extra arguments. */
+ret = MPI_Pcontrol(3, 42, "abi-probe", 1.5);
+LC_CHECK(MPI_SUCCESS == ret, 5);
+ret = MPI_Pcontrol(1);
+LC_CHECK(MPI_SUCCESS == ret, 6);
+
+ret = MPI_Finalize();
+LC_CHECK(MPI_SUCCESS == ret, 7);

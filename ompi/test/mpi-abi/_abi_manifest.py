@@ -314,9 +314,44 @@ def _abi_metadata_version(abi):
     return "{0}.{1}".format(version, subversion)
 
 
+_EXTRA_ABI_SOURCES_CACHE = {}
+
+
+def _extra_abi_sources(c_dir):
+    """Return the hand-written sources listed in extra_abi_fns.
+
+    Makefile_abi.include builds these files into libmpi_abi as they are,
+    rather than generating them from a template.  A plain "<stem>.c" in
+    ompi/mpi/c is evidence of a standard ABI binding only when it is
+    listed here: the deprecated functions that are not in the standard
+    ABI (MPI_Keyval_create, for example) have plain .c files too.
+
+    Raise RuntimeError if the list cannot be found: without it, the
+    functions in it would silently count as not implemented.
+    """
+    key = str(c_dir)
+    if key not in _EXTRA_ABI_SOURCES_CACHE:
+        path = c_dir / "Makefile_abi.include"
+        try:
+            with open(str(path)) as makefile:
+                text = makefile.read()
+        except OSError as exc:
+            raise RuntimeError("cannot read {0}: {1}".format(path, exc))
+        match = re.search(r"^extra_abi_fns\s*=((?:[^\n]*\\\n)*[^\n]*)",
+                          text, re.M)
+        if match is None:
+            raise RuntimeError(
+                "{0} does not define extra_abi_fns".format(path))
+        _EXTRA_ABI_SOURCES_CACHE[key] = set(
+            re.findall(r"[A-Za-z0-9_]+\.c\b", match.group(1)))
+    return _EXTRA_ABI_SOURCES_CACHE[key]
+
+
 def _source_exists(srcdir, stem):
     """Return whether an Open MPI C binding implementation exists."""
     c_dir = srcdir / "ompi" / "mpi" / "c"
+    if stem + ".c" in _extra_abi_sources(c_dir):
+        return True
     tool_dir = srcdir / "ompi" / "mpi" / "tool"
     candidates = (
         c_dir / (stem + "_abi_generated.c"),

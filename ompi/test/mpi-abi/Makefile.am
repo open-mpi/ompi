@@ -63,6 +63,7 @@ C_RUNTIME_CASES = \
         cases/c-runtime/runtime_object_name_abi_length.cbody.in \
         cases/c-runtime/runtime_op_predefined.cbody.in \
         cases/c-runtime/runtime_pack_status.cbody.in \
+        cases/c-runtime/runtime_pcontrol.cbody.in \
         cases/c-runtime/runtime_point_to_point_basic.cbody.in \
         cases/c-runtime/runtime_point_to_point_isendrecv.cbody.in \
         cases/c-runtime/runtime_point_to_point_matched_message.cbody.in \

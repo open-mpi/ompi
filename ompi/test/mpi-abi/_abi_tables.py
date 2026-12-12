@@ -1519,6 +1519,20 @@ INSTALLED_C_RUNTIME_API_PROBES = (
         "body_file": "cases/c-runtime/runtime_abi_info.cbody.in",
     },
     {
+        "name": "runtime_pcontrol",
+        "family": "misc",
+        "rank_count": 1,
+        "api_names": (
+            "MPI_Pcontrol",
+        ),
+        "support_api_names": (
+            "MPI_Finalize",
+            "MPI_Init",
+        ),
+        "prologue_file": "cases/c-runtime/runtime_check_macro.prologue.in",
+        "body_file": "cases/c-runtime/runtime_pcontrol.cbody.in",
+    },
+    {
         "name": "runtime_mpit_cvar",
         "family": "mpi_t",
         "rank_count": 1,
