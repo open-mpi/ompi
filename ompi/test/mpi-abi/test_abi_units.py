@@ -50,8 +50,10 @@ from _abi_installed import (
     _defined_nm_symbols,
     _linux_library_line,
     _linux_resolved_library,
+    _open_mpi_library_stem,
     _parse_c_header_typedef_names,
     _parse_c_signature,
+    _parse_direct_dependencies,
 )
 from _abi_report import _result_totals, _summary_text
 from _abi_tables import (
@@ -59,6 +61,16 @@ from _abi_tables import (
     INSTALLED_FORTRAN_RUNTIME_PROBES,
     LEGACY_ATTRIBUTE_API_NAMES,
 )
+
+
+# Shared library file name suffixes in the styles that installations
+# use.  Nothing may depend on a particular library version, so the tests
+# of library names run over all of them.
+ELF_LIBRARY_SUFFIXES = (".so", ".so.1", ".so.1.0.0", ".so.40", ".so.0.0.0",
+                        ".so.custom")
+DARWIN_LIBRARY_SUFFIXES = (".dylib", ".1.dylib", ".1.0.0.dylib",
+                           ".40.dylib", ".custom.dylib")
+LIBRARY_SUFFIXES = ELF_LIBRARY_SUFFIXES + DARWIN_LIBRARY_SUFFIXES
 
 
 @contextlib.contextmanager
@@ -638,6 +650,58 @@ class InstalledParserTests(unittest.TestCase):
                          "/opt/open mpi/lib/libmpi_abi.0.dylib")
         self.assertEqual(_darwin_otool_install_name("  /plain/path.dylib  "),
                          "/plain/path.dylib")
+
+    def test_parse_direct_dependencies(self):
+        for suffix in DARWIN_LIBRARY_SUFFIXES:
+            library = "/run/My MPI/lib/libmpi_abi" + suffix
+            otool = "\n".join([
+                "/run/My MPI/probe:",
+                "\t" + library + " (compatibility version 1.0.0, "
+                "current version 1.0.0)",
+                "\t/usr/lib/libSystem.B.dylib (compatibility version 1.0.0, "
+                "current version 1351.0.0)",
+                "",
+            ])
+            self.assertEqual(_parse_direct_dependencies(otool, True),
+                             [library, "/usr/lib/libSystem.B.dylib"])
+        for suffix in ELF_LIBRARY_SUFFIXES:
+            library = "libmpi_abi" + suffix
+            readelf = "\n".join([
+                " 0x0000000000000001 (NEEDED)             "
+                "Shared library: [" + library + "]",
+                " 0x0000000000000001 (NEEDED)             "
+                "Shared library: [libc.so.6]",
+                " 0x000000000000000c (INIT)               0x1000",
+            ])
+            self.assertEqual(_parse_direct_dependencies(readelf, False),
+                             [library, "libc.so.6"])
+            # The elftoolchain readelf of FreeBSD has no parentheses.
+            elftoolchain = readelf.replace("(", "").replace(")", "")
+            self.assertEqual(_parse_direct_dependencies(elftoolchain, False),
+                             [library, "libc.so.6"])
+
+    def test_open_mpi_library_stem(self):
+        for suffix in LIBRARY_SUFFIXES:
+            for directory in ("", "/run/My MPI/lib/", "@rpath/"):
+                for stem in ("mpi_abi", "mpi", "open_mpi", "open-pal",
+                             "pmix", "ompi-prrte", "event_extra",
+                             "mca_common_ompio"):
+                    name = directory + "lib" + stem + suffix
+                    self.assertEqual(_open_mpi_library_stem(name), stem,
+                                     name)
+                # A version in the name itself, as libevent has.
+                name = directory + "libevent_core-2.1" + suffix
+                self.assertEqual(_open_mpi_library_stem(name), "event_core",
+                                 name)
+                # System and other libraries, wherever they are, are not
+                # Open MPI's.
+                for other in ("libc", "libm", "libSystem.B", "libmpich",
+                              "libmpi_abi_extra", "libgfortran"):
+                    name = directory + other + suffix
+                    self.assertIsNone(_open_mpi_library_stem(name), name)
+        for name in ("ld-linux-x86-64.so.2", "libmpi_abi.a",
+                     "libmpi_abi.txt", "mpi_abi.so"):
+            self.assertIsNone(_open_mpi_library_stem(name), name)
 
     def test_linux_library_line_and_resolution(self):
         output = "\n".join([

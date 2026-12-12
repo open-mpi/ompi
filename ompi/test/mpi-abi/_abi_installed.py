@@ -1717,6 +1717,133 @@ def _prototype_pair_check(prototypes, excluded_names):
                  pmpi_count=len(pmpi_names))
 
 
+def _direct_dependency_names(executable, dirs, env):
+    """Return the executable's direct shared-library dependencies.
+
+    Returns (names, result): names is a list of library paths (Darwin)
+    or sonames (ELF), or None if no inspection tool is available or the
+    inspection failed; result is the command result, or None.
+    """
+    if sys.platform == "darwin":
+        tool = shutil.which("otool")
+        command = None if tool is None else [tool, "-L", str(executable)]
+    else:
+        tool = shutil.which("readelf")
+        command = None if tool is None else [tool, "-d", str(executable)]
+    if command is None:
+        return None, None
+    result = _command_result(
+        "direct_dependencies",
+        command,
+        dirs["base"],
+        env,
+        dirs["logs"] / "direct_dependencies.json")
+    if result["returncode"] != 0:
+        return None, result
+    return (_parse_direct_dependencies(result["stdout"],
+                                       sys.platform == "darwin"),
+            result)
+
+
+def _parse_direct_dependencies(output, darwin):
+    """Parse "otool -L" (darwin) or "readelf -d" output into names."""
+    if darwin:
+        # The first line names the executable itself.  An install name
+        # may contain spaces, so do not split the line on whitespace.
+        return [_darwin_otool_install_name(line)
+                for line in output.splitlines()[1:] if line.strip()]
+    # GNU and LLVM readelf print "(NEEDED)"; the elftoolchain readelf of
+    # FreeBSD prints "NEEDED".
+    return re.findall(r"\(?NEEDED\)?\s+Shared library:\s+\[([^\]]+)\]",
+                      output)
+
+
+# The libraries that Open MPI builds or embeds, by name without the
+# "lib" prefix and the version and file name suffixes.  The mca_common_*
+# libraries are recognized by that prefix instead.
+OPEN_MPI_LIBRARY_STEMS = frozenset((
+    "mpi_abi", "mpi", "open_mpi", "open-pal", "open-rte", "mpi_mpifh",
+    "mpi_usempi", "mpi_usempi_ignore_tkr", "mpi_usempif08", "mpi_cxx",
+    "mpi_java", "oshmem", "pmix", "prrte", "ompi-prrte", "hwloc",
+    "event", "event_core", "event_extra", "event_pthreads"))
+
+
+def _open_mpi_library_stem(dependency):
+    """Return the name of an Open MPI library, or None for another one.
+
+    dependency is a soname or install name, such as libmpi_abi.so.<N> or
+    @rpath/libopen-pal.<N>.dylib; the result is then "mpi_abi" or
+    "open-pal".  Any version suffix is accepted, numeric or not, and so is
+    a version in the name itself, as in libevent_core-<N>.<M>.so.<K>.
+    """
+    basename = dependency.rsplit("/", 1)[-1]
+    match = re.match(
+        r"^lib([^.]+?)(?:-[0-9]+)?[.](?:.+[.])?(?:so|dylib)(?:[.].+)?$",
+        basename)
+    if match is None:
+        return None
+    stem = match.group(1)
+    if stem in OPEN_MPI_LIBRARY_STEMS or stem.startswith("mca_common_"):
+        return stem
+    return None
+
+
+def _direct_dependencies_check(executable, tools, dirs, env):
+    """Check that libmpi_abi is the sole direct Open MPI dependency.
+
+    MPI-5.0 section 20.2.1 says that an implementation of the standard
+    ABI "must not require more than mpi_abi or its versioned variant as
+    the sole direct dependency of the application binary."  An
+    executable built with mpicc_abi may also depend on system libraries,
+    so check only the libraries that Open MPI builds or embeds:
+    libmpi_abi must be the only one.  Recognize them by name, not by
+    directory, because Open MPI may be installed in a system library
+    directory such as /usr/lib64.
+    """
+    name = "installed_c_direct_dependencies"
+    library = _installed_libmpi_abi_path(tools, dirs, env)
+    if library is None:
+        return _skip(name, SKIP_LINKAGE_INSPECTION_UNAVAILABLE,
+                     message="installed libmpi_abi was not found")
+    if str(library).endswith(".a"):
+        # An executable linked with a static archive has no shared
+        # library dependency on it to check.
+        return _skip(name, SKIP_LINKAGE_INSPECTION_UNAVAILABLE,
+                     message="only a static libmpi_abi is installed",
+                     library=str(library))
+    libdir = Path(library).parent.resolve()
+    names, result = _direct_dependency_names(executable, dirs, env)
+    if names is None:
+        if result is None:
+            return _skip(name, SKIP_LINKAGE_INSPECTION_UNAVAILABLE)
+        return _fail(name, "executable dependency inspection failed",
+                     command=result["command"],
+                     returncode=result["returncode"],
+                     log=result["log"])
+    if not names:
+        # An executable linked with a shared library has dependencies, so
+        # this tool's output is in a format that the parser does not know.
+        return _skip(name, SKIP_LINKAGE_INSPECTION_UNAVAILABLE,
+                     message="no dependencies found in the tool's output",
+                     command=result["command"],
+                     log=result["log"])
+
+    stems = [_open_mpi_library_stem(dependency) for dependency in names]
+    others = [dependency for dependency, stem in zip(names, stems)
+              if stem is not None and stem != "mpi_abi"]
+    if others or "mpi_abi" not in stems:
+        return _fail(
+            name,
+            "libmpi_abi is not the sole direct Open MPI dependency",
+            executable=str(executable),
+            libdir=str(libdir),
+            dependencies=names,
+            unexpected=others,
+            log=result["log"])
+    return _pass(name, executable=str(executable), libdir=str(libdir),
+                 dependencies=names, log=result["log"])
+
+
 def _installed_libmpi_abi_path(tools, dirs, env):
     """Locate installed libmpi_abi using overrides and wrapper metadata."""
     library_override = tools["paths"]["library"]
@@ -1955,6 +2082,10 @@ def _installed_c_header_symbol_checks(manifest, tools, dirs, progress=None):
             prototype_count=len(prototypes),
             compile_log=compile_result["log"],
             linkage_log=linkage_result["log"]), progress)
+        if progress is not None:
+            progress.start("installed_c_direct_dependencies")
+        _append_check(checks, _direct_dependencies_check(
+            executable, tools, dirs, env), progress)
 
     if progress is not None:
         progress.start("installed_libmpi_abi_symbols")
