@@ -13,6 +13,7 @@ helpers for the MPI ABI test runner."""
 
 import json
 import os
+import platform
 import sys
 
 
@@ -498,6 +499,43 @@ def _env_positive_int(name, default):
     if parsed <= 0:
         return default
     return parsed
+
+
+def _runtime_loader_var():
+    """Return the runtime library-path environment variable for the host."""
+    system = platform.system()
+    if system == "Darwin":
+        return "DYLD_LIBRARY_PATH"
+    if system == "Linux":
+        return "LD_LIBRARY_PATH"
+    return None
+
+
+def _runtime_loader_env(library_path, loader_var, replace=False):
+    """Return an environment with controlled runtime library lookup.
+
+    Normal installed checks prepend an override so users can layer the
+    ABI install over their shell environment.  MPICH compatibility runs
+    need stricter behavior: when switching a binary between
+    implementations, stale LD_LIBRARY_PATH/DYLD_LIBRARY_PATH entries can
+    silently load the wrong libmpi.  The replace mode is therefore the
+    policy 12B should use for cross-direction runtime jobs.
+    """
+    env = os.environ.copy()
+    if not loader_var:
+        return env
+    if library_path:
+        if replace:
+            env[loader_var] = library_path
+        else:
+            existing = env.get(loader_var)
+            env[loader_var] = (
+                library_path if not existing
+                else library_path + os.pathsep + existing
+            )
+    elif replace:
+        env.pop(loader_var, None)
+    return env
 
 
 def _command_timeout():
