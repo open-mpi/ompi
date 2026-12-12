@@ -37,7 +37,8 @@ from _abi_discovery import (
     _words_link_library)
 from _abi_probes import (
     _callback_api_coverage_audit, _compare_header_constants_to_metadata,
-    _parse_c_header_prototypes, _parse_header_constants)
+    _parse_c_header_prototypes, _parse_header_constants,
+    _runtime_api_coverage_audit)
 from _abi_installed import (
     _c_parameter_normalization_unit_checks, _cross_header_feature_set_check,
     _cross_runtime_library_target, _darwin_otool_install_name,
@@ -568,6 +569,80 @@ def _completion_gate_report(manifest, report):
         "findings": findings,
         "finding_count": len(findings),
     }
+
+
+def _runtime_api_coverage_audit_unit_checks():
+    """Validate what the installed C API coverage audit counts as covered."""
+    check_name = "fast_runtime_api_coverage_audit_unit_checks"
+
+    def api(name, family="misc", callback=False):
+        return {
+            "name": name,
+            "family": family,
+            "callback": callback,
+            "classification": CLASS_IMPLEMENTED,
+            "languages": {"c": True},
+        }
+
+    manifest = {
+        "apis": [
+            api("MPI_Send", "point_to_point"),
+            api("MPI_Init", "init"),
+            api("MPI_Abi_get_info", "abi"),
+            api("MPI_Comm_toint", "comm"),
+            api("MPI_Op_create", "op", callback=True),
+            api("MPI_Abort", "misc"),
+        ],
+        "constants": [],
+    }
+    runtime_cases = ({
+        "name": "unit_send",
+        "api_names": ("MPI_Send",),
+        "support_api_names": ("MPI_Init",),
+    },)
+    with tempfile.TemporaryDirectory() as tmpdir:
+        header = Path(tmpdir) / "mpi.h"
+        header.write_text("".join(
+            "int {0}(void);\n".format(entry["name"])
+            for entry in manifest["apis"]))
+        uncovered = _runtime_api_coverage_audit(
+            manifest, header, runtime_cases)
+        covered = _runtime_api_coverage_audit(
+            manifest, header, runtime_cases,
+            abi_probe_calls={"MPI_Abi_get_info"},
+            converters_probed=True)
+        callback_covered = _runtime_api_coverage_audit(
+            manifest, header, runtime_cases,
+            callback_cases=({
+                "name": "unit_op",
+                "api_names": ("MPI_Op_create",),
+            },),
+            abi_probe_calls={"MPI_Abi_get_info"},
+            converters_probed=True)
+
+    missing = set()
+    for names in uncovered["details"]["missing_by_package"].values():
+        missing.update(names)
+    if (uncovered["result"] != "FAIL" or
+            missing != {"MPI_Abi_get_info", "MPI_Comm_toint"}):
+        return _fail(
+            check_name,
+            "Uncovered APIs, including MPI_Abi_* and converters, must fail",
+            audit=uncovered)
+    if (covered["result"] != "PASS" or
+            covered["details"]["explicitly_skipped"] != 2):
+        return _fail(
+            check_name,
+            "ABI probe calls and the converter probes must count as "
+            "coverage; MPI_Abort and uncovered callback APIs are skips",
+            audit=covered)
+    if (callback_covered["result"] != "PASS" or
+            callback_covered["details"]["explicitly_skipped"] != 1):
+        return _fail(
+            check_name,
+            "Callback probe api_names must count as coverage",
+            audit=callback_covered)
+    return _pass(check_name)
 
 
 def _completion_gate_unit_checks():
@@ -2190,4 +2265,9 @@ def run_fast_checks(manifest, srcdir, builddir, progress=None):
     if progress is not None:
         progress.start("fast completion gate unit checks")
     _append_check(checks, _completion_gate_unit_checks(), progress)
+
+    if progress is not None:
+        progress.start("fast runtime API coverage audit unit checks")
+    _append_check(checks, _runtime_api_coverage_audit_unit_checks(),
+                  progress)
     return checks

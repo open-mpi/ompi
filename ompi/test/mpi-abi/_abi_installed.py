@@ -46,6 +46,7 @@ from _abi_probes import (
     _parse_c_header_prototypes, _parse_header_constant_names,
     _parse_header_constants, _prepare_installed_c_probe_body,
     _remove_c_comments, _runtime_api_coverage_audit,
+    _runtime_api_probe_body_calls,
     _runtime_api_probe_generation_check, _runtime_probe_constant_names,
     _runtime_probe_generation_check)
 
@@ -2753,8 +2754,21 @@ def _installed_c_probe_checks(srcdir, manifest, tools, dirs, progress=None):
 
     if progress is not None:
         progress.start("installed_c_runtime_api_coverage_audit")
+    abi_probe_calls = set()
+    for case in INSTALLED_C_ABI_PROBES:
+        try:
+            abi_probe_calls |= _runtime_api_probe_body_calls(srcdir, case)
+        except RuntimeError:
+            # The run of this probe above already failed for the same
+            # reason; the audit reports the functions that only it calls.
+            continue
     _append_check(checks, _runtime_api_coverage_audit(
-        manifest, header, INSTALLED_C_RUNTIME_API_PROBES), progress)
+        manifest, header, INSTALLED_C_RUNTIME_API_PROBES,
+        callback_cases=INSTALLED_C_CALLBACK_PROBES,
+        abi_probe_calls=abi_probe_calls,
+        converters_probed=any(
+            "converter_predefined_handles" == case["name"]
+            for case in INSTALLED_C_ABI_PROBES)), progress)
 
     checks.extend(_run_installed_c_probe_cases(
         srcdir, manifest, tools, dirs, declared_names,
