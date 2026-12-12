@@ -32,6 +32,7 @@ from _abi_common import (
     _check_counts, _count_by, _env_positive_int, _language_counts)
 from _abi_cross import _cross_direction_selection, _cross_direction_summary
 from _abi_discovery import _env_bool
+from _abi_fast import _probe_case_files_check
 from _abi_manifest import (
     _api_family, _detect_optional_features, _extra_abi_sources,
     _feature_requirement,
@@ -567,6 +568,48 @@ class ExtraAbiSourcesTests(unittest.TestCase):
         for text in (None, "other = no.c\n"):
             with self.assertRaises(RuntimeError):
                 self._sources(text)
+
+
+class ProbeCaseFilesTests(unittest.TestCase):
+    """Each way in which tables, case files, and Makefile.am disagree."""
+
+    def _check(self, on_disk, listed, referenced):
+        with tempfile.TemporaryDirectory() as tmp:
+            test_dir = Path(tmp) / "ompi" / "test" / "mpi-abi"
+            (test_dir / "cases" / "c-abi").mkdir(parents=True)
+            for name in on_disk:
+                (test_dir / name).write_text("")
+            (test_dir / "Makefile.am").write_text(
+                "CASES = \\\n" + " \\\n".join(
+                    "\t" + name for name in listed) + "\n")
+            table = [{"name": name, "body_file": name}
+                     for name in referenced]
+            return _probe_case_files_check(tmp, tables=(table,))
+
+    def test_agreement_ignores_stray_files(self):
+        case = "cases/c-abi/a.cbody.in"
+        result = self._check([case, case + "~", "cases/.DS_Store"],
+                             [case], [case])
+        self.assertEqual(result["result"], "PASS", result)
+
+    def test_disagreements(self):
+        case, other = "cases/c-abi/a.cbody.in", "cases/c-abi/b.cbody.in"
+        both = [case, other]
+        for on_disk, listed, referenced, problems in (
+                ([case], [case], both,
+                 {"referenced_but_missing",
+                  "referenced_but_not_in_makefile"}),
+                (both, [case], both,
+                 {"referenced_but_not_in_makefile",
+                  "on_disk_but_not_in_makefile"}),
+                ([case], both, [case], {"in_makefile_but_missing"}),
+                (both, both, [case], {"on_disk_but_unused"})):
+            result = self._check(on_disk, listed, referenced)
+            self.assertEqual(result["result"], "FAIL", result)
+            self.assertEqual(
+                {key for key in result["details"]
+                 if key.startswith(("referenced_", "on_disk_",
+                                    "in_makefile_"))}, problems, result)
 
 
 class InstalledParserTests(unittest.TestCase):

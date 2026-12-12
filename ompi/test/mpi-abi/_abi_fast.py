@@ -29,6 +29,8 @@ from _abi_common import (
     _extend_checks, _fail, _first_existing_build_source_path,
     _missing_build_source_path, _pass, _read_text, _skip)
 from _abi_tables import (
+    INSTALLED_C_ABI_PROBES, INSTALLED_C_CALLBACK_PROBES,
+    INSTALLED_C_RUNTIME_API_PROBES,
     INSTALLED_FORTRAN_COMPILE_PROBES, INSTALLED_FORTRAN_RUNTIME_PROBES)
 from _abi_discovery import (
     _abi_suitability, _all_named_executables, _mpich_identity,
@@ -2208,6 +2210,53 @@ def _fast_compare_header_constants_check():
     return _pass(check_name)
 
 
+def _probe_case_files_check(srcdir,
+                            tables=(INSTALLED_C_ABI_PROBES,
+                                    INSTALLED_C_RUNTIME_API_PROBES,
+                                    INSTALLED_C_CALLBACK_PROBES)):
+    """Check that probe tables, case files, and Makefile.am agree.
+
+    Every body_file and prologue_file named by a probe table must exist
+    and be listed in Makefile.am, or "make distcheck" builds a tarball
+    whose check-abi cannot find it.  Every case file must be used by a
+    probe table and listed in Makefile.am, so that none is orphaned.
+    Case file names all end in ".in"; ignore other files, such as those
+    that editors leave behind.
+    """
+    check_name = "fast_probe_case_files"
+    test_dir = Path(srcdir) / "ompi" / "test" / "mpi-abi"
+    makefile = test_dir / "Makefile.am"
+    if not makefile.exists():
+        return _fail(check_name, "Makefile.am is missing",
+                     makefile=str(makefile))
+    listed = set(re.findall(r"(?<![A-Za-z0-9_./-])(cases/[A-Za-z0-9_./-]+)",
+                            _read_text(makefile)))
+    on_disk = set(
+        path.relative_to(test_dir).as_posix()
+        for path in (test_dir / "cases").rglob("*.in")
+        if path.is_file())
+    referenced = set()
+    for table in tables:
+        for case in table:
+            for key in ("body_file", "prologue_file"):
+                if case.get(key):
+                    referenced.add(case[key])
+
+    problems = {
+        "referenced_but_missing": sorted(referenced - on_disk),
+        "referenced_but_not_in_makefile": sorted(referenced - listed),
+        "on_disk_but_not_in_makefile": sorted(on_disk - listed),
+        "in_makefile_but_missing": sorted(listed - on_disk),
+        "on_disk_but_unused": sorted(on_disk - referenced),
+    }
+    problems = {key: value for key, value in problems.items() if value}
+    if problems:
+        return _fail(check_name,
+                     "probe tables, case files, and Makefile.am disagree",
+                     **problems)
+    return _pass(check_name, case_file_count=len(on_disk))
+
+
 def run_fast_checks(manifest, srcdir, builddir, progress=None):
     """Run in-tree checks that do not require an installed Open MPI."""
     checks = []
@@ -2265,6 +2314,10 @@ def run_fast_checks(manifest, srcdir, builddir, progress=None):
     if progress is not None:
         progress.start("fast completion gate unit checks")
     _append_check(checks, _completion_gate_unit_checks(), progress)
+
+    if progress is not None:
+        progress.start("fast probe case files")
+    _append_check(checks, _probe_case_files_check(srcdir), progress)
 
     if progress is not None:
         progress.start("fast runtime API coverage audit unit checks")
