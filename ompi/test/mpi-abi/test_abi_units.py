@@ -26,6 +26,7 @@ from pathlib import Path
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from _abi_common import (
@@ -43,6 +44,7 @@ from _abi_probes import (
 from _abi_installed import (
     _abi_library_basename_matches,
     _abi_library_preference_key,
+    _cross_wrapper_intent_check,
     _darwin_otool_install_name,
     _defined_nm_symbols,
     _expected_abi_typedef_names,
@@ -50,6 +52,7 @@ from _abi_installed import (
     _linux_resolved_library,
     _parse_c_header_typedef_names,
     _parse_c_signature,
+    _wrapper_selects_abi_header,
 )
 from _abi_report import _result_totals, _summary_text
 from _abi_tables import (
@@ -618,6 +621,95 @@ typedef int not_an_mpi_name;
         self.assertEqual(_expected_abi_typedef_names(manifest), {
             "MPI_Aint", "MPI_Count", "MPI_Offset", "MPI_Comm",
             "MPI_Comm_copy_attr_function"})
+
+
+class WrapperIntentTests(unittest.TestCase):
+    def test_wrapper_selects_abi_header(self):
+        root = "/opt/ompi/include"
+        header = Path(root) / "standard_abi" / "mpi.h"
+        cases = (
+            # The ABI header's directory is directly on the include path
+            (["-I" + root + "/standard_abi"], True),
+            # MPI_ABI makes the normal mpi.h include the ABI header
+            (["-DMPI_ABI", "-I" + root], True),
+            # Without MPI_ABI, the normal mpi.h is Open MPI's own ABI
+            (["-I" + root], False),
+            (["-DMPI_ABI"], False),
+            (["-DMPI_ABI", "-I/opt/other/include"], False),
+        )
+        for words, expected in cases:
+            with self.subTest(words=words):
+                self.assertEqual(
+                    _wrapper_selects_abi_header(words, header), expected)
+
+    def test_macro_does_not_excuse_other_layouts(self):
+        # Only the standard_abi subdirectory is reached through MPI_ABI.
+        header = Path("/opt/mpich/include/mpi_abi.h")
+        self.assertFalse(_wrapper_selects_abi_header(
+            ["-DMPI_ABI", "-I/opt/mpich"], header))
+        self.assertTrue(_wrapper_selects_abi_header(
+            ["-DMPI_ABI", "-I/opt/mpich/include"], header))
+
+    def test_default_include_dir_needs_no_flag(self):
+        # Open MPI's wrappers omit -I/usr/include
+        header = Path("/usr/include/standard_abi/mpi.h")
+        self.assertTrue(_wrapper_selects_abi_header(["-DMPI_ABI"], header))
+        self.assertFalse(_wrapper_selects_abi_header([], header))
+
+    def intent_check(self, compile_flags, include_override=None):
+        """Run the Open MPI intent check on a wrapper with these flags."""
+        with tempfile.TemporaryDirectory() as tmp:
+            include = Path(tmp) / "include"
+            (include / "standard_abi").mkdir(parents=True)
+            (include / "standard_abi" / "mpi.h").write_text(
+                "#define MPI_H_ABI\n", encoding="utf-8")
+            outputs = {
+                "--showme:compile": compile_flags.format(include=include),
+                "--showme:link": "-L/opt/ompi/lib -lmpi_abi",
+            }
+
+            def command_result(name, command, *_args, **_kwargs):
+                return {"command": command, "returncode": 0, "log": None,
+                        "stdout": outputs[command[-1]]}
+
+            # Discovery falls back to <prefix>/include if the wrapper does
+            # not report an include directory.
+            tools = {"cross": {"open_mpi_paths": {
+                "include": str(include), "library": "/opt/harness/lib"}}}
+            if include_override is not None:
+                include_override = include_override.format(include=include)
+            with _environ("OMPI_ABI_TEST_INCLUDE_PATH", include_override), \
+                    _environ("OMPI_ABI_TEST_LIBRARY_PATH", None), \
+                    mock.patch("_abi_installed._command_result",
+                               command_result):
+                return _cross_wrapper_intent_check(
+                    tools, {"base": Path(tmp), "logs": Path(tmp)},
+                    "open_mpi", {"compile_wrapper": "mpicc_abi"})
+
+    def test_intent_uses_the_flags_of_the_wrapper(self):
+        # The directories that the test harness adds must not hide a wrapper
+        # that does not report the right include directory.
+        for flags, expected in (
+                ("-DMPI_ABI -I{include}", "PASS"),
+                ("-I{include}/standard_abi", "PASS"),
+                ("-I{include}", "FAIL"),
+                ("-DMPI_ABI", "FAIL"),
+                ("-DMPI_ABI -I/opt/other/include", "FAIL")):
+            with self.subTest(flags=flags):
+                self.assertEqual(self.intent_check(flags)["result"], expected)
+
+    def test_intent_reports_the_directories_of_the_wrapper(self):
+        # Do not list directories that only the test harness added, such as
+        # the one that the check says is missing.
+        details = self.intent_check(
+            "-DMPI_ABI -I/opt/other/include")["details"]
+        self.assertEqual(details["missing"], ["standard_abi_include_path"])
+        self.assertEqual(details["include_dirs"], ["/opt/other/include"])
+        self.assertEqual(details["library_dirs"], ["/opt/ompi/lib"])
+
+    def test_intent_honors_an_explicit_include_override(self):
+        result = self.intent_check("-DMPI_ABI", "{include}")
+        self.assertEqual(result["result"], "PASS")
 
 
 class FortranProbeContractTests(unittest.TestCase):
