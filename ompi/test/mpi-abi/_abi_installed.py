@@ -777,6 +777,31 @@ def _cross_wrapper_command(details, implementation):
     return (("show", [details["compile_wrapper"], "-show"]),)
 
 
+def _wrapper_selects_abi_header(words, header):
+    """Return whether wrapper flags make <mpi.h> resolve to the ABI header.
+
+    A wrapper can either put the ABI header's own directory on the
+    include path, or do what Open MPI's mpicc_abi does: define MPI_ABI and
+    use the normal include directory, whose mpi.h then includes
+    standard_abi/mpi.h.
+
+    Open MPI's wrappers omit -I/usr/include because compilers search that
+    directory by default, so it always counts as being on the path.
+
+    This does not check whether an earlier directory on the include path
+    has a different mpi.h.
+    """
+    include_dirs = [Path(directory).resolve()
+                    for directory in (_flag_dirs_from_words(words, "-I") +
+                                      ["/usr/include"])]
+    header_dir = header.parent.resolve()
+    if header_dir in include_dirs:
+        return True
+    return (header_dir.name == "standard_abi" and
+            header_dir.parent in include_dirs and
+            _words_define_macro(words, "MPI_ABI"))
+
+
 def _cross_wrapper_intent_check(tools, dirs, implementation, details):
     """Verify wrapper ABI compile/link intent using parsed shell words."""
     check_name = "cross_wrapper_" + implementation + "_intent"
@@ -810,15 +835,24 @@ def _cross_wrapper_intent_check(tools, dirs, implementation, details):
                 error=str(exc),
                 log=result["log"])
 
-    words.extend(_cross_compile_overrides(tools, implementation))
+    # The cross compiles add -I and -L flags for the installation that
+    # discovery found.  Do not count those as the wrapper's own intent: they
+    # would hide a wrapper that has a missing or wrong -I.  Paths that the
+    # user explicitly asked for are fine, however.
+    env_prefix = {
+        "open_mpi": "OMPI_ABI_TEST_",
+        "mpich": "MPICH_ABI_TEST_",
+    }[implementation]
+    words.extend(_include_library_flags(
+        os.environ.get(env_prefix + "INCLUDE_PATH"),
+        os.environ.get(env_prefix + "LIBRARY_PATH")))
     include_dirs = _flag_dirs_from_words(words, "-I")
     library_dirs = _flag_dirs_from_words(words, "-L")
     header = _cross_compile_header(tools, implementation)
     missing = []
     if header is None:
         missing.append("standard_abi_header")
-    elif not any(Path(directory).resolve() == header.parent.resolve()
-                 for directory in include_dirs):
+    elif not _wrapper_selects_abi_header(words, header):
         missing.append("standard_abi_include_path")
     if not _words_link_library(words, "mpi_abi"):
         missing.append("libmpi_abi_link")
