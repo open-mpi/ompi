@@ -71,6 +71,8 @@ C_CALLBACK_CASES = \
         cases/c-callback/callback_comm_attr.prologue.in \
         cases/c-callback/callback_datarep.cbody.in \
         cases/c-callback/callback_datarep.prologue.in \
+        cases/c-callback/callback_datarep_c.cbody.in \
+        cases/c-callback/callback_datarep_c.prologue.in \
         cases/c-callback/callback_file_errhandler.cbody.in \
         cases/c-callback/callback_file_errhandler.prologue.in \
         cases/c-callback/callback_grequest.cbody.in \
@@ -97,6 +99,8 @@ C_CALLBACK_CASES = \
         cases/c-callback/callback_type_attr.prologue.in \
         cases/c-callback/callback_user_op.cbody.in \
         cases/c-callback/callback_user_op.prologue.in \
+        cases/c-callback/callback_user_op_c.cbody.in \
+        cases/c-callback/callback_user_op_c.prologue.in \
         cases/c-callback/callback_win_attr.cbody.in \
         cases/c-callback/callback_win_attr.prologue.in \
         cases/c-callback/callback_win_errhandler.cbody.in \

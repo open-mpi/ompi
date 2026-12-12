@@ -34,7 +34,8 @@ from _abi_cross import _cross_direction_selection, _cross_direction_summary
 from _abi_discovery import _env_bool
 from _abi_manifest import (
     _api_family, _detect_optional_features, _feature_requirement,
-    _is_collective_op, _rank_requirement)
+    _has_large_count_variant, _is_collective_op, _large_count_entry,
+    _rank_requirement)
 from _abi_probes import (
     _callback_api_coverage_audit, _eval_integer_expression_node,
     _extract_integer_constant, _normalize_c_signature_text,
@@ -505,6 +506,43 @@ class CrossDirectionSummaryTests(unittest.TestCase):
         self.assertEqual(reverse["runtime_library_path"], "/mpich/lib")
         self.assertEqual(reverse["launcher_args"], "-x")
 
+
+
+class LargeCountManifestTests(unittest.TestCase):
+    """Which APIs get a "_c" manifest entry, and what it holds."""
+
+    @staticmethod
+    def _api(kinds=(), return_kind="ERROR_CODE", **attributes):
+        attrs = {"c_expressible": True}
+        attrs.update(attributes)
+        return {"attributes": attrs, "return_kind": return_kind,
+                "parameters": [{"kind": kind} for kind in kinds]}
+
+    def test_has_large_count_variant(self):
+        for api, expected in (
+                (self._api(("BUFFER", "POLYXFER_NUM_ELEM")), True),
+                (self._api((), return_kind="POLYFUNCTION"), True),
+                (self._api(("BUFFER", "RANK")), False),
+                (self._api(("POLYXFER_NUM_ELEM",), c_expressible=False),
+                 False),
+                (self._api(("POLYXFER_NUM_ELEM",), callback=True), False),
+                (self._api(("POLYXFER_NUM_ELEM",),
+                           predefined_function=True), False)):
+            self.assertEqual(_has_large_count_variant(api), expected, api)
+
+    def test_large_count_entry(self):
+        base = {"key": "mpi_send", "name": "MPI_Send", "stem": "send",
+                "large_count_base": None, "classification": "implemented",
+                "languages": {"c": True, "mpif.h": True, "use mpi": True,
+                              "use mpi_f08": True}}
+        entry = _large_count_entry(base)
+        self.assertEqual((entry["key"], entry["name"], entry["stem"]),
+                         ("mpi_send_c", "MPI_Send_c", "send_c"))
+        self.assertEqual(entry["large_count_base"], "MPI_Send")
+        self.assertEqual(entry["classification"], "implemented")
+        self.assertEqual([lang for lang, used in entry["languages"].items()
+                          if used], ["c"])
+        self.assertTrue(base["languages"]["mpif.h"])
 
 
 class InstalledParserTests(unittest.TestCase):
