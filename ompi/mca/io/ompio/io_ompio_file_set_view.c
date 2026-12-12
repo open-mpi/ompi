@@ -73,8 +73,8 @@ int mca_io_ompio_file_set_view (ompi_file_t *fp,
     opal_info_t *staged_info;
     int previous_bytes_per_agg;
 
-    if ( (strcmp(datarep, "native") && strcmp(datarep, "NATIVE") &&
-          strcmp(datarep, "external32") && strcmp(datarep, "EXTERNAL32"))) {
+    if (MCA_COMMON_OMPIO_DATAREP_UNSUPPORTED ==
+        mca_common_ompio_datarep_classify(datarep)) {
         return MPI_ERR_UNSUPPORTED_DATAREP;
     }
 
