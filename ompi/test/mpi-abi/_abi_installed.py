@@ -31,7 +31,7 @@ from _abi_common import (
     SKIP_FORTRAN_WRAPPER_UNAVAILABLE, SKIP_HEADER_UNAVAILABLE,
     SKIP_LINKAGE_INSPECTION_UNAVAILABLE, SKIP_SYMBOL_DIAGNOSTICS_UNAVAILABLE,
     _append_check, _command_timeout, _fail, _pass, _probe_prologue_text,
-    _read_text, _skip, _write_json, _write_text)
+    _read_text, _runtime_loader_env, _skip, _write_json, _write_text)
 from _abi_tables import (
     INSTALLED_C_ABI_PROBES, INSTALLED_C_CALLBACK_PROBES,
     INSTALLED_C_RUNTIME_API_PROBES, INSTALLED_FORTRAN_COMPILE_PROBES,
@@ -123,33 +123,6 @@ def _installed_test_env(tools):
         tools["paths"]["library"],
         tools["paths"]["runtime_loader"],
         replace=False)
-
-
-def _runtime_loader_env(library_path, loader_var, replace=False):
-    """Return an environment with controlled runtime library lookup.
-
-    Normal installed checks prepend an override so users can layer the
-    ABI install over their shell environment.  MPICH compatibility runs
-    need stricter behavior: when switching a binary between
-    implementations, stale LD_LIBRARY_PATH/DYLD_LIBRARY_PATH entries can
-    silently load the wrong libmpi.  The replace mode is therefore the
-    policy 12B should use for cross-direction runtime jobs.
-    """
-    env = os.environ.copy()
-    if not loader_var:
-        return env
-    if library_path:
-        if replace:
-            env[loader_var] = library_path
-        else:
-            existing = env.get(loader_var)
-            env[loader_var] = (
-                library_path if not existing
-                else library_path + os.pathsep + existing
-            )
-    elif replace:
-        env.pop(loader_var, None)
-    return env
 
 
 def _host_ipv4_interfaces():

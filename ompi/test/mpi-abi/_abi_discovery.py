@@ -21,7 +21,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from _abi_common import (
-    _command_timeout, _read_text)
+    _command_timeout, _read_text, _runtime_loader_env, _runtime_loader_var)
 
 
 _ENV_BOOL_TRUE = ("1", "true", "yes", "on")
@@ -100,17 +100,32 @@ def _tool_override_used(env_name):
     return bool(os.environ.get(env_name))
 
 
-def _quick_command_output(command):
+def _quick_command_output(command, library_dirs=()):
     """Run a short discovery command without creating a report log.
+
+    The command's own installation is searched first for shared
+    libraries.  Every standard ABI implementation installs a library with
+    the same name (libmpi_abi), and LD_LIBRARY_PATH takes precedence over
+    an executable's RUNPATH.  Without this, having one implementation in
+    LD_LIBRARY_PATH makes another implementation's tools load the wrong
+    library and misreport their identity: MPICH's mpichversion, for
+    example, claims to be Open MPI.
 
     Tool availability checks happen before the cross scratch directories
     exist.  They need only a conservative identity signal, so this helper
     captures a bounded amount of output and treats launch errors as
     ordinary unavailable-tool evidence.
     """
+    search_dirs = [
+        directory for directory in
+        _library_search_dirs(_tool_prefix(command[0]), library_dirs)
+        if os.path.isdir(directory)]
+    env = _runtime_loader_env(
+        os.pathsep.join(search_dirs), _runtime_loader_var())
     try:
         completed = subprocess.run(
             command,
+            env=env,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             text=True,
@@ -629,9 +644,6 @@ def _mpich_candidate(mpicc, mpirun=None, mpirun_override=False,
         "mpirun_version": (
             _quick_command_output([mpirun, "--version"]) if mpirun else ""
         ),
-        "mpichversion": (
-            _quick_command_output([mpichversion]) if mpichversion else ""
-        ),
     }
     wrapper_words = []
     wrapper_words.extend(_command_words(outputs["mpicc_show"]))
@@ -645,6 +657,12 @@ def _mpich_candidate(mpicc, mpirun=None, mpirun_override=False,
     _add_unique_path(library_dirs, library_override, prepend=True)
     for directory in _flag_dirs_from_words(wrapper_words, "-L"):
         _add_unique_path(library_dirs, directory)
+    # mpichversion links against libmpi_abi, which may not be in a
+    # default location under the prefix.
+    outputs["mpichversion"] = (
+        _quick_command_output([mpichversion], library_dirs)
+        if mpichversion else ""
+    )
     headers = _header_evidence(prefix, include_dirs)
     mpi_abi_headers = _mpi_abi_header_evidence(prefix, include_dirs)
     combined = "\n".join(outputs.values())

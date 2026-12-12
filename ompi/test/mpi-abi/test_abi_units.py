@@ -23,6 +23,7 @@ import contextlib
 import os
 import re
 from pathlib import Path
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -30,9 +31,10 @@ from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from _abi_common import (
-    _check_counts, _count_by, _env_positive_int, _language_counts)
+    _check_counts, _count_by, _env_positive_int, _language_counts,
+    _runtime_loader_var)
 from _abi_cross import _cross_direction_selection, _cross_direction_summary
-from _abi_discovery import _env_bool
+from _abi_discovery import _env_bool, _quick_command_output
 from _abi_manifest import (
     _api_family, _detect_optional_features, _feature_requirement,
     _is_collective_op, _rank_requirement)
@@ -436,6 +438,51 @@ class EnvKnobTests(unittest.TestCase):
         with _environ("OMPI_ABI_TEST_KNOB", "ture"):
             with self.assertRaises(RuntimeError):
                 _env_bool("OMPI_ABI_TEST_KNOB")
+
+
+class DiscoveryCommandTests(unittest.TestCase):
+    """Discovery must identify each tool using that tool's own libraries."""
+
+    def setUp(self):
+        self.loader_var = _runtime_loader_var()
+        if self.loader_var is None:
+            self.skipTest("no runtime loader variable on this platform")
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.prefix = Path(tmp.name) / "mpich"
+        for name in ("lib", "custom"):
+            (self.prefix / name).mkdir(parents=True)
+        self.tool = self.prefix / "bin" / "mpichversion"
+
+    def search_path(self, inherited, library_dirs=()):
+        """Return the library search path that the tool would run with.
+
+        Do not run a real program: whether it could start with a modified
+        library search path, and whether it would see it, depends on the
+        host.
+        """
+        with _environ(self.loader_var, inherited), \
+                mock.patch("_abi_discovery.subprocess.run") as run:
+            run.return_value = subprocess.CompletedProcess(
+                [], 0, stdout="output", stderr="")
+            self.assertEqual(
+                _quick_command_output([str(self.tool)], library_dirs),
+                "output")
+        self.assertEqual(run.call_count, 1)
+        return run.call_args[1]["env"][self.loader_var].split(os.pathsep)
+
+    def test_own_library_dir_precedes_inherited_path(self):
+        self.assertEqual(self.search_path("/opt/openmpi/lib"),
+                         [str(self.prefix / "lib"), "/opt/openmpi/lib"])
+
+    def test_inherited_path_unset(self):
+        self.assertEqual(self.search_path(None), [str(self.prefix / "lib")])
+
+    def test_wrapper_library_dirs_come_first(self):
+        custom = str(self.prefix / "custom")
+        self.assertEqual(
+            self.search_path("/opt/openmpi/lib", [custom, "/does/not/exist"]),
+            [custom, str(self.prefix / "lib"), "/opt/openmpi/lib"])
 
 
 class CrossDirectionSelectionTests(unittest.TestCase):
