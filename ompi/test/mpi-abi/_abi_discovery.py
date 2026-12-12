@@ -95,6 +95,56 @@ def _mpich_tools_available(tools):
     )
 
 
+def _mpich_unavailable_details(tools):
+    """Explain why no usable MPICH was selected, as a list of sentences.
+
+    "Not found" is not actionable by itself: the cause may be a PATH that
+    lacks MPICH, an override that names a bad path, or an installation
+    that was found but rejected.
+    """
+    details = []
+    for env_name in ("MPICH_ABI_TEST_MPICC", "MPICH_ABI_TEST_MPIRUN"):
+        value = os.environ.get(env_name)
+        if not value:
+            continue
+        if _executable_path(value) is None:
+            details.append("{0} is set to {1}, which is not an "
+                           "executable.".format(env_name, value))
+        else:
+            details.append("{0} is set to {1}.".format(env_name, value))
+            if (env_name == "MPICH_ABI_TEST_MPIRUN" and
+                    not _tool_override_used("MPICH_ABI_TEST_MPICC")):
+                details.append("Only mpicc_abi and mpicc in that same "
+                               "directory were considered.")
+
+    candidates = tools.get("discovery", {}).get("mpich", [])
+    for candidate in candidates:
+        reasons = list(
+            candidate.get("evidence", {}).get("unsuitable_reasons") or [])
+        if not candidate.get("tools", {}).get("mpirun"):
+            reasons.append("missing_mpirun")
+        details.append("Rejected {0}: {1}.".format(
+            candidate.get("tools", {}).get("mpicc"),
+            ", ".join(reasons) or "unknown reason"))
+
+    if not candidates and not details:
+        details.append("Searched for mpicc_abi and mpicc in: {0}.".format(
+            ", ".join(_path_dirs_with_overrides()) or "(PATH is empty)"))
+
+    # These do not change where MPICH is searched for, but a bad value can
+    # cause a good installation to be rejected.  For example, if the library
+    # path is Open MPI's, mpichversion loads Open MPI's libmpi_abi and
+    # claims to be Open MPI.
+    for env_name in ("MPICH_ABI_TEST_INCLUDE_PATH",
+                     "MPICH_ABI_TEST_LIBRARY_PATH"):
+        value = os.environ.get(env_name)
+        if value:
+            details.append("{0} is set to {1}{2}.".format(
+                env_name, value,
+                "" if os.path.isdir(value) else ", which is not a directory"))
+    return details
+
+
 def _tool_override_used(env_name):
     """Return whether a tool/path override was explicitly supplied."""
     return bool(os.environ.get(env_name))
@@ -647,12 +697,14 @@ def _mpich_candidate(mpicc, mpirun=None, mpirun_override=False,
     }
     wrapper_words = []
     wrapper_words.extend(_command_words(outputs["mpicc_show"]))
-    include_dirs = []
-    _add_unique_path(include_dirs, include_override, prepend=True)
+    own_include_dirs = []
     for directory in _flag_dirs_from_words(wrapper_words, "-I"):
-        _add_unique_path(include_dirs, directory)
+        _add_unique_path(own_include_dirs, directory)
     if prefix:
-        _add_unique_path(include_dirs, str(Path(prefix) / "include"))
+        _add_unique_path(own_include_dirs, str(Path(prefix) / "include"))
+    include_dirs = []
+    for directory in [include_override] + own_include_dirs:
+        _add_unique_path(include_dirs, directory)
     library_dirs = []
     _add_unique_path(library_dirs, library_override, prepend=True)
     for directory in _flag_dirs_from_words(wrapper_words, "-L"):
@@ -722,6 +774,10 @@ def _mpich_candidate(mpicc, mpirun=None, mpirun_override=False,
             "mentions_open_mpi": mentions_open_mpi,
             "mpich_device": mpich_device,
             "has_mpich_header": has_mpich_header,
+            # An include override applies to every candidate, so it says
+            # nothing about whether this one is MPICH.
+            "has_own_mpich_header": _has_header_marker(
+                _header_evidence(prefix, own_include_dirs), "mpich"),
             "explicit_override": explicit_override,
             "defines_mpi_abi": suitability["macros"]["MPI_ABI"],
             "links_mpi_abi": suitability["link_libraries"]["mpi_abi"],
@@ -759,10 +815,11 @@ def _mpich_report_candidates(candidates, include_invalid=False):
     """Return MPICH candidates worth reporting.
 
     When no valid MPICH MPI Forum ABI install is found, keep invalid
-    candidates only if they are plausibly MPICH or came from an explicit
-    operator override.  This preserves actionable diagnostics for a
-    non-ABI MPICH install without showing rejected Open MPI wrappers as
-    MPICH candidates.
+    candidates only if they are plausibly MPICH (including those that
+    have their own MPICH mpi.h, but whose tools gave conflicting evidence)
+    or came from an explicit operator override.  This preserves actionable
+    diagnostics for a non-ABI MPICH install without showing rejected Open
+    MPI wrappers as MPICH candidates.
     """
     if not include_invalid:
         return _dedupe_install_candidates(candidates)
@@ -773,6 +830,7 @@ def _mpich_report_candidates(candidates, include_invalid=False):
         evidence = candidate.get("evidence", {})
         if (candidate.get("valid") or
                 candidate.get("implementation") == "mpich" or
+                evidence.get("has_own_mpich_header") or
                 evidence.get("explicit_override")):
             reportable.append(candidate)
     return _dedupe_install_candidates(reportable, include_invalid=True)
