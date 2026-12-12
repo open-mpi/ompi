@@ -217,6 +217,17 @@ const MPI_Count starts[2] = {1, 2};
 ret = MPI_Type_create_subarray_c(2, sizes, subsizes, starts, MPI_ORDER_C,
                                  MPI_INT, &type);
 LC_CHECK(MPI_SUCCESS == ret, 58);
+/* Large-count contents: the integers are ndims and order. */
+int contents_integers[7];
+MPI_Aint contents_addresses[1];
+MPI_Count contents_large_counts[6];
+MPI_Datatype contents_datatypes[1];
+ret = MPI_Type_get_contents_c(type, 2, 0, 6, 1, contents_integers,
+                              contents_addresses, contents_large_counts,
+                              contents_datatypes);
+LC_CHECK(MPI_SUCCESS == ret && 2 == contents_integers[0] &&
+         MPI_ORDER_C == contents_integers[1] &&
+         6 == contents_large_counts[1], 79);
 ret = MPI_Type_size_c(type, &size);
 LC_CHECK(MPI_SUCCESS == ret && 6 * (MPI_Count) sizeof(int) == size, 59);
 ret = MPI_Type_get_extent_c(type, &lb, &extent);
@@ -233,6 +244,15 @@ const int psizes[1] = {1};
 ret = MPI_Type_create_darray_c(1, 0, 1, gsizes, distribs, dargs, psizes,
                                MPI_ORDER_C, MPI_INT, &type);
 LC_CHECK(MPI_SUCCESS == ret, 62);
+/* Large-count contents: the integers are size, rank, ndims, distribs,
+   dargs, psizes, and order; the gsizes are large counts. */
+ret = MPI_Type_get_contents_c(type, 7, 0, 1, 1, contents_integers,
+                              contents_addresses, contents_large_counts,
+                              contents_datatypes);
+LC_CHECK(MPI_SUCCESS == ret && 8 == contents_large_counts[0], 80);
+LC_CHECK(MPI_DISTRIBUTE_BLOCK == contents_integers[3] &&
+         MPI_DISTRIBUTE_DFLT_DARG == contents_integers[4] &&
+         MPI_ORDER_C == contents_integers[6], 81);
 ret = MPI_Type_size_c(type, &size);
 LC_CHECK(MPI_SUCCESS == ret && 8 * (MPI_Count) sizeof(int) == size, 63);
 ret = MPI_Type_get_extent_c(type, &lb, &extent);

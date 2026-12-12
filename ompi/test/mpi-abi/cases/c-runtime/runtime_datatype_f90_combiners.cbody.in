@@ -1,0 +1,60 @@
+/*
+ * Copyright (c) 2026      Jeffrey M. Squyres.  All rights reserved.
+ * $COPYRIGHT$
+ *
+ * Additional copyrights may follow
+ *
+ * $HEADER$
+ * SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+ */
+
+/*
+ * Test intent:
+ *   Validate the combiners and contents of the parameterized Fortran
+ *   datatypes, and that MPI_Type_match_size accepts the standard ABI
+ *   type class values.
+ */
+int ret = MPI_Init(&argc, &argv);
+LC_CHECK(MPI_SUCCESS == ret, 1);
+
+int integers[2];
+MPI_Aint addresses[1];
+MPI_Datatype types[1];
+MPI_Datatype type = MPI_DATATYPE_NULL;
+ret = MPI_Type_create_f90_integer(9, &type);
+LC_CHECK(MPI_SUCCESS == ret, 2);
+LC_CHECK(envelope_is(type, MPI_COMBINER_F90_INTEGER, 1, 0, 0), 3);
+ret = MPI_Type_get_contents(type, 1, 0, 0, integers, addresses, types);
+LC_CHECK(MPI_SUCCESS == ret && 9 == integers[0], 4);
+
+ret = MPI_Type_create_f90_real(6, MPI_UNDEFINED, &type);
+LC_CHECK(MPI_SUCCESS == ret, 5);
+LC_CHECK(envelope_is(type, MPI_COMBINER_F90_REAL, 2, 0, 0), 6);
+ret = MPI_Type_get_contents(type, 2, 0, 0, integers, addresses, types);
+LC_CHECK(MPI_SUCCESS == ret && 6 == integers[0] &&
+         MPI_UNDEFINED == integers[1], 7);
+
+ret = MPI_Type_create_f90_complex(6, MPI_UNDEFINED, &type);
+LC_CHECK(MPI_SUCCESS == ret, 8);
+LC_CHECK(envelope_is(type, MPI_COMBINER_F90_COMPLEX, 2, 0, 0), 9);
+integers[0] = integers[1] = -1;
+ret = MPI_Type_get_contents(type, 2, 0, 0, integers, addresses, types);
+LC_CHECK(MPI_SUCCESS == ret && 6 == integers[0] &&
+         MPI_UNDEFINED == integers[1], 17);
+
+int size = -1;
+ret = MPI_Type_match_size(MPI_TYPECLASS_INTEGER, 4, &type);
+LC_CHECK(MPI_SUCCESS == ret, 10);
+ret = MPI_Type_size(type, &size);
+LC_CHECK(MPI_SUCCESS == ret && 4 == size, 11);
+ret = MPI_Type_match_size(MPI_TYPECLASS_REAL, 8, &type);
+LC_CHECK(MPI_SUCCESS == ret, 12);
+ret = MPI_Type_size(type, &size);
+LC_CHECK(MPI_SUCCESS == ret && 8 == size, 13);
+ret = MPI_Type_match_size(MPI_TYPECLASS_COMPLEX, 16, &type);
+LC_CHECK(MPI_SUCCESS == ret, 14);
+ret = MPI_Type_size(type, &size);
+LC_CHECK(MPI_SUCCESS == ret && 16 == size, 15);
+
+ret = MPI_Finalize();
+LC_CHECK(MPI_SUCCESS == ret, 16);

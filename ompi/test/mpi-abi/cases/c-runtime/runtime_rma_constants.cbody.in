@@ -1,0 +1,87 @@
+/*
+ * Copyright (c) 2026      Jeffrey M. Squyres.  All rights reserved.
+ * $COPYRIGHT$
+ *
+ * Additional copyrights may follow
+ *
+ * $HEADER$
+ * SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+ */
+
+/*
+ * Test intent:
+ *   Validate the RMA constants that the standard ABI numbers
+ *   differently than Open MPI does internally: each window flavor
+ *   that MPI_WIN_CREATE_FLAVOR must report, the MPI_MODE_* assertions
+ *   passed to MPI_Win_fence and MPI_Win_lock, and MPI_LOCK_SHARED.
+ *   This detects an assertion that is converted to one that the probe
+ *   does not honor, or to an invalid value.  It cannot detect one that
+ *   the conversion drops, which is always legal, or a shared lock that
+ *   becomes an exclusive one, since there is only one rank.
+ */
+int ret = MPI_Init(&argc, &argv);
+LC_CHECK(MPI_SUCCESS == ret, 1);
+
+int flag = 0;
+int *flavor = NULL;
+int *base = NULL;
+MPI_Win win = MPI_WIN_NULL;
+ret = MPI_Win_allocate((MPI_Aint) (4 * sizeof(int)), (int) sizeof(int),
+                       MPI_INFO_NULL, MPI_COMM_SELF, &base, &win);
+LC_CHECK(MPI_SUCCESS == ret, 2);
+ret = MPI_Win_get_attr(win, MPI_WIN_CREATE_FLAVOR, &flavor, &flag);
+LC_CHECK(MPI_SUCCESS == ret && flag && MPI_WIN_FLAVOR_ALLOCATE == *flavor,
+         3);
+
+/* Active target: no epoch precedes the first fence, and none follows
+   the second. */
+base[0] = base[1] = 0;
+ret = MPI_Win_fence(MPI_MODE_NOPRECEDE, win);
+LC_CHECK(MPI_SUCCESS == ret, 4);
+int value = 1094;
+ret = MPI_Put(&value, 1, MPI_INT, 0, 1, 1, MPI_INT, win);
+LC_CHECK(MPI_SUCCESS == ret, 5);
+ret = MPI_Win_fence(MPI_MODE_NOSTORE | MPI_MODE_NOSUCCEED, win);
+LC_CHECK(MPI_SUCCESS == ret && 1094 == base[1], 6);
+
+/* An epoch in which the window is neither stored to locally nor
+   updated by puts. */
+ret = MPI_Win_fence(MPI_MODE_NOPRECEDE | MPI_MODE_NOPUT, win);
+LC_CHECK(MPI_SUCCESS == ret, 7);
+value = -1;
+ret = MPI_Get(&value, 1, MPI_INT, 0, 1, 1, MPI_INT, win);
+LC_CHECK(MPI_SUCCESS == ret, 8);
+ret = MPI_Win_fence(MPI_MODE_NOSTORE | MPI_MODE_NOPUT | MPI_MODE_NOSUCCEED,
+                    win);
+LC_CHECK(MPI_SUCCESS == ret && 1094 == value, 9);
+
+/* Passive target with a shared lock and no conflicting locks. */
+ret = MPI_Win_lock(MPI_LOCK_SHARED, 0, MPI_MODE_NOCHECK, win);
+LC_CHECK(MPI_SUCCESS == ret, 10);
+value = -1;
+ret = MPI_Get(&value, 1, MPI_INT, 0, 1, 1, MPI_INT, win);
+LC_CHECK(MPI_SUCCESS == ret, 11);
+ret = MPI_Win_unlock(0, win);
+LC_CHECK(MPI_SUCCESS == ret && 1094 == value, 12);
+ret = MPI_Win_free(&win);
+LC_CHECK(MPI_SUCCESS == ret, 13);
+
+ret = MPI_Win_allocate_shared((MPI_Aint) sizeof(int), (int) sizeof(int),
+                              MPI_INFO_NULL, MPI_COMM_SELF, &base, &win);
+LC_CHECK(MPI_SUCCESS == ret, 14);
+ret = MPI_Win_get_attr(win, MPI_WIN_CREATE_FLAVOR, &flavor, &flag);
+LC_CHECK(MPI_SUCCESS == ret && flag && MPI_WIN_FLAVOR_SHARED == *flavor,
+         15);
+ret = MPI_Win_free(&win);
+LC_CHECK(MPI_SUCCESS == ret, 16);
+
+ret = MPI_Win_create_dynamic(MPI_INFO_NULL, MPI_COMM_SELF, &win);
+LC_CHECK(MPI_SUCCESS == ret, 17);
+ret = MPI_Win_get_attr(win, MPI_WIN_CREATE_FLAVOR, &flavor, &flag);
+LC_CHECK(MPI_SUCCESS == ret && flag && MPI_WIN_FLAVOR_DYNAMIC == *flavor,
+         18);
+ret = MPI_Win_free(&win);
+LC_CHECK(MPI_SUCCESS == ret, 19);
+
+ret = MPI_Finalize();
+LC_CHECK(MPI_SUCCESS == ret, 20);

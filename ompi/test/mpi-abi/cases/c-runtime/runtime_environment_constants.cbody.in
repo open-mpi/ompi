@@ -1,0 +1,148 @@
+/*
+ * Copyright (c) 2026      Jeffrey M. Squyres.  All rights reserved.
+ * $COPYRIGHT$
+ *
+ * Additional copyrights may follow
+ *
+ * $HEADER$
+ * SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+ */
+
+/*
+ * Test intent:
+ *   Validate integer constants that the standard ABI numbers
+ *   differently than Open MPI does internally, by passing each to the
+ *   library or checking a value that the library returns: the
+ *   predefined attribute keys and their values, MPI_ANY_SOURCE and
+ *   MPI_ANY_TAG in a receive and its status, MPI_ROOT in an
+ *   intercommunicator broadcast, MPI_SIMILAR, MPI_DIST_GRAPH, the
+ *   MPI_COMM_TYPE_* split types, and MPI_VERSION / MPI_SUBVERSION.
+ */
+int ret = MPI_Init(&argc, &argv);
+LC_CHECK(MPI_SUCCESS == ret, 1);
+int rank = -1;
+int size = -1;
+ret = MPI_Comm_rank(MPI_COMM_WORLD, &rank);
+LC_CHECK(MPI_SUCCESS == ret, 2);
+ret = MPI_Comm_size(MPI_COMM_WORLD, &size);
+LC_CHECK(MPI_SUCCESS == ret && @EXPECTED_RANKS@ == size, 3);
+
+int version = -1;
+int subversion = -1;
+ret = MPI_Get_version(&version, &subversion);
+LC_CHECK(MPI_SUCCESS == ret, 4);
+LC_CHECK(MPI_VERSION == version && MPI_SUBVERSION == subversion, 5);
+
+/* Predefined attributes: the library must return the standard ABI
+   values of the rank constants that it stores in them. */
+int flag = 0;
+int *value = NULL;
+ret = MPI_Comm_get_attr(MPI_COMM_WORLD, MPI_HOST, &value, &flag);
+LC_CHECK(MPI_SUCCESS == ret && flag, 6);
+LC_CHECK(MPI_PROC_NULL == *value || (*value >= 0 && *value < size), 7);
+ret = MPI_Comm_get_attr(MPI_COMM_WORLD, MPI_IO, &value, &flag);
+LC_CHECK(MPI_SUCCESS == ret && flag, 8);
+LC_CHECK(MPI_ANY_SOURCE == *value || MPI_PROC_NULL == *value ||
+         (*value >= 0 && *value < size), 9);
+ret = MPI_Comm_get_attr(MPI_COMM_WORLD, MPI_WTIME_IS_GLOBAL, &value, &flag);
+LC_CHECK(MPI_SUCCESS == ret && flag && (0 == *value || 1 == *value), 10);
+ret = MPI_Comm_get_attr(MPI_COMM_WORLD, MPI_APPNUM, &value, &flag);
+LC_CHECK(MPI_SUCCESS == ret && (!flag || *value >= 0), 11);
+ret = MPI_Comm_get_attr(MPI_COMM_WORLD, MPI_UNIVERSE_SIZE, &value, &flag);
+LC_CHECK(MPI_SUCCESS == ret && (!flag || *value >= size), 12);
+ret = MPI_Comm_get_attr(MPI_COMM_WORLD, MPI_LASTUSEDCODE, &value, &flag);
+LC_CHECK(MPI_SUCCESS == ret && flag && *value >= MPI_ERR_LASTCODE, 13);
+int error_class = -1;
+ret = MPI_Add_error_class(&error_class);
+LC_CHECK(MPI_SUCCESS == ret, 14);
+ret = MPI_Comm_get_attr(MPI_COMM_WORLD, MPI_LASTUSEDCODE, &value, &flag);
+LC_CHECK(MPI_SUCCESS == ret && flag && error_class == *value, 15);
+
+/* MPI_ANY_SOURCE / MPI_ANY_TAG */
+MPI_Status status;
+int buf = -1;
+if (1 == rank) {
+    buf = 1091;
+    ret = MPI_Send(&buf, 1, MPI_INT, 0, 1091, MPI_COMM_WORLD);
+    LC_CHECK(MPI_SUCCESS == ret, 16);
+} else {
+    ret = MPI_Probe(MPI_ANY_SOURCE, MPI_ANY_TAG, MPI_COMM_WORLD, &status);
+    LC_CHECK(MPI_SUCCESS == ret, 17);
+    LC_CHECK(1 == status.MPI_SOURCE && 1091 == status.MPI_TAG, 18);
+    ret = MPI_Recv(&buf, 1, MPI_INT, MPI_ANY_SOURCE, MPI_ANY_TAG,
+                   MPI_COMM_WORLD, &status);
+    LC_CHECK(MPI_SUCCESS == ret && 1091 == buf, 19);
+    LC_CHECK(1 == status.MPI_SOURCE && 1091 == status.MPI_TAG, 20);
+}
+
+/* MPI_SIMILAR: the same group in a different order. */
+MPI_Comm reversed = MPI_COMM_NULL;
+ret = MPI_Comm_split(MPI_COMM_WORLD, 0, size - rank, &reversed);
+LC_CHECK(MPI_SUCCESS == ret, 21);
+int result = -1;
+ret = MPI_Comm_compare(MPI_COMM_WORLD, reversed, &result);
+LC_CHECK(MPI_SUCCESS == ret && MPI_SIMILAR == result, 22);
+ret = MPI_Comm_free(&reversed);
+LC_CHECK(MPI_SUCCESS == ret, 23);
+
+/* MPI_DIST_GRAPH */
+const int peer = 1 - rank;
+MPI_Comm graph = MPI_COMM_NULL;
+ret = MPI_Dist_graph_create_adjacent(MPI_COMM_WORLD, 1, &peer,
+                                     MPI_UNWEIGHTED, 1, &peer,
+                                     MPI_UNWEIGHTED, MPI_INFO_NULL, 0,
+                                     &graph);
+LC_CHECK(MPI_SUCCESS == ret, 24);
+ret = MPI_Topo_test(graph, &result);
+LC_CHECK(MPI_SUCCESS == ret && MPI_DIST_GRAPH == result, 25);
+ret = MPI_Comm_free(&graph);
+LC_CHECK(MPI_SUCCESS == ret, 26);
+
+/* MPI_ROOT: a broadcast over an intercommunicator between the ranks. */
+MPI_Comm intercomm = MPI_COMM_NULL;
+ret = MPI_Intercomm_create(MPI_COMM_SELF, 0, MPI_COMM_WORLD, peer, 1092,
+                           &intercomm);
+LC_CHECK(MPI_SUCCESS == ret, 27);
+buf = (0 == rank) ? 1093 : -1;
+ret = MPI_Bcast(&buf, 1, MPI_INT, (0 == rank) ? MPI_ROOT : 0, intercomm);
+LC_CHECK(MPI_SUCCESS == ret && 1093 == buf, 28);
+ret = MPI_Comm_free(&intercomm);
+LC_CHECK(MPI_SUCCESS == ret, 29);
+
+/* MPI_COMM_TYPE_*: a split may yield MPI_COMM_NULL, but must succeed. */
+MPI_Info info = MPI_INFO_NULL;
+MPI_Comm split = MPI_COMM_NULL;
+ret = MPI_Info_create(&info);
+LC_CHECK(MPI_SUCCESS == ret, 30);
+ret = MPI_Info_set(info, "mpi_hw_resource_type", "mpi_shared_memory");
+LC_CHECK(MPI_SUCCESS == ret, 31);
+ret = MPI_Comm_split_type(MPI_COMM_WORLD, MPI_COMM_TYPE_HW_GUIDED, 0,
+                          info, &split);
+LC_CHECK(MPI_SUCCESS == ret && MPI_COMM_NULL != split, 32);
+ret = MPI_Comm_free(&split);
+LC_CHECK(MPI_SUCCESS == ret, 33);
+ret = MPI_Info_free(&info);
+LC_CHECK(MPI_SUCCESS == ret, 34);
+ret = MPI_Comm_split_type(MPI_COMM_WORLD, MPI_COMM_TYPE_HW_UNGUIDED, 0,
+                          MPI_INFO_NULL, &split);
+LC_CHECK(MPI_SUCCESS == ret, 35);
+if (MPI_COMM_NULL != split) {
+    ret = MPI_Comm_free(&split);
+    LC_CHECK(MPI_SUCCESS == ret, 36);
+}
+ret = MPI_Info_create(&info);
+LC_CHECK(MPI_SUCCESS == ret, 37);
+ret = MPI_Info_set(info, "mpi_pset_name", "mpi://WORLD");
+LC_CHECK(MPI_SUCCESS == ret, 38);
+ret = MPI_Comm_split_type(MPI_COMM_WORLD, MPI_COMM_TYPE_RESOURCE_GUIDED, 0,
+                          info, &split);
+LC_CHECK(MPI_SUCCESS == ret, 39);
+if (MPI_COMM_NULL != split) {
+    ret = MPI_Comm_free(&split);
+    LC_CHECK(MPI_SUCCESS == ret, 40);
+}
+ret = MPI_Info_free(&info);
+LC_CHECK(MPI_SUCCESS == ret, 41);
+
+ret = MPI_Finalize();
+LC_CHECK(MPI_SUCCESS == ret, 42);

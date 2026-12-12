@@ -34,13 +34,18 @@ C_RUNTIME_CASES = \
         cases/c-runtime/runtime_comm_buffer.cbody.in \
         cases/c-runtime/runtime_comm_create_split.cbody.in \
         cases/c-runtime/runtime_comm_errhandler_basic.cbody.in \
+        cases/c-runtime/runtime_datatype_combiners.cbody.in \
         cases/c-runtime/runtime_datatype_constructors.cbody.in \
         cases/c-runtime/runtime_datatype_contents.cbody.in \
+        cases/c-runtime/runtime_datatype_envelope.prologue.in \
+        cases/c-runtime/runtime_datatype_f90_combiners.cbody.in \
         cases/c-runtime/runtime_datatype_fortran_kinds.cbody.in \
         cases/c-runtime/runtime_dynamic_connect.cbody.in \
         cases/c-runtime/runtime_dynamic_name_service.cbody.in \
         cases/c-runtime/runtime_dynamic_spawn.cbody.in \
+        cases/c-runtime/runtime_environment_constants.cbody.in \
         cases/c-runtime/runtime_error_info_misc.cbody.in \
+        cases/c-runtime/runtime_file_constants.cbody.in \
         cases/c-runtime/runtime_file_io.cbody.in \
         cases/c-runtime/runtime_file_lifecycle.cbody.in \
         cases/c-runtime/runtime_group_setops.cbody.in \
@@ -73,6 +78,7 @@ C_RUNTIME_CASES = \
         cases/c-runtime/runtime_point_to_point_probe.cbody.in \
         cases/c-runtime/runtime_point_to_point_send_modes.cbody.in \
         cases/c-runtime/runtime_request_lifecycle.cbody.in \
+        cases/c-runtime/runtime_rma_constants.cbody.in \
         cases/c-runtime/runtime_rma_operations.cbody.in \
         cases/c-runtime/runtime_session_buffer.cbody.in \
         cases/c-runtime/runtime_session_core.cbody.in \
