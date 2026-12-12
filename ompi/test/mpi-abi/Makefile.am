@@ -22,6 +22,7 @@ C_ABI_CASES = \
         cases/c-abi/sendrecv_two_rank.cbody.in
 
 C_RUNTIME_CASES = \
+        cases/c-runtime/runtime_abi_info.cbody.in \
         cases/c-runtime/runtime_check_macro.prologue.in \
         cases/c-runtime/runtime_collective_basic.cbody.in \
         cases/c-runtime/runtime_collective_blocking.cbody.in \
