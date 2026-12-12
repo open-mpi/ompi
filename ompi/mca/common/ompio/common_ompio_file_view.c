@@ -144,7 +144,8 @@ int mca_common_ompio_set_view (ompio_file_t *fh,
     fh->f_flags  &= ~OMPIO_DATAREP_NATIVE;
     fh->f_datarep = strdup (datarep);
 
-    if ( !(strcmp(datarep, "external32") && strcmp(datarep, "EXTERNAL32"))) {
+    if (MCA_COMMON_OMPIO_DATAREP_EXTERNAL32 ==
+        mca_common_ompio_datarep_classify(datarep)) {
         fh->f_file_convertor = malloc ( sizeof(struct opal_convertor_t) );
         if ( NULL == fh->f_file_convertor ) {
             return OMPI_ERR_OUT_OF_RESOURCE;

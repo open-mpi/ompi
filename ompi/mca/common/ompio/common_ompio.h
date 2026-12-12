@@ -30,6 +30,7 @@
 #define MCA_COMMON_OMPIO_H
 
 #include <fcntl.h>
+#include <string.h>
 
 #include "mpi.h"
 #include "opal/class/opal_list.h"
@@ -73,6 +74,39 @@
 #define OMPIO_LOCK_NOT_THIS_OP       0x00000200
 #define OMPIO_DATAREP_NATIVE         0x00000400
 #define OMPIO_COLLECTIVE_OP          0x00000800
+
+/*
+ * How a datarep name maps onto the file representation OMPIO actually uses.
+ *
+ * The accept-list in the io/ompio component and the convertor selection in
+ * mca_common_ompio_set_view() have to agree on this decision: a name that is
+ * accepted there but not recognized here does not fail, it silently falls
+ * back to a native convertor.  Keep the decision in this one place.
+ *
+ * "internal" is implemented with the same representation and converter as
+ * "external32", which the standard permits.  The spelling the application
+ * passed is kept in fh->f_datarep, so MPI_File_get_view() reports it back
+ * unchanged.  The upper-case spellings are an Open MPI extension.
+ */
+typedef enum {
+    MCA_COMMON_OMPIO_DATAREP_UNSUPPORTED = -1,
+    MCA_COMMON_OMPIO_DATAREP_NATIVE = 0,
+    MCA_COMMON_OMPIO_DATAREP_EXTERNAL32 = 1
+} mca_common_ompio_datarep_class_t;
+
+static inline mca_common_ompio_datarep_class_t
+mca_common_ompio_datarep_classify(const char *datarep)
+{
+    if (0 == strcmp(datarep, "native") || 0 == strcmp(datarep, "NATIVE")) {
+        return MCA_COMMON_OMPIO_DATAREP_NATIVE;
+    }
+    if (0 == strcmp(datarep, "external32") || 0 == strcmp(datarep, "EXTERNAL32") ||
+        0 == strcmp(datarep, "internal") || 0 == strcmp(datarep, "INTERNAL")) {
+        return MCA_COMMON_OMPIO_DATAREP_EXTERNAL32;
+    }
+
+    return MCA_COMMON_OMPIO_DATAREP_UNSUPPORTED;
+}
 
 #define OMPIO_ROOT                    0
 
