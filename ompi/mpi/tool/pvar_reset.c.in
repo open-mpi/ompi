@@ -6,6 +6,7 @@
  * Copyright (c) 2017      IBM Corporation. All rights reserved.
  * Copyright (c) 2021      Amazon.com, Inc. or its affiliates.  All Rights
  *                         reserved.
+ * Copyright (c) 2026      Jeffrey M. Squyres.  All rights reserved.
  * $COPYRIGHT$
  *
  * Additional copyrights may follow
@@ -37,6 +38,12 @@ PROTOTYPE ERROR_CLASS pvar_reset(PVAR_SESSION session, PVAR_HANDLE handle)
                 ret = MPI_T_ERR_PVAR_NO_WRITE;
             }
         }
+    } else if (!mca_base_pvar_is_invalid (handle->pvar) &&
+               mca_base_pvar_is_readonly (handle->pvar)) {
+        /* A read-only variable "can only be read" (MPI-5.0 section
+           15.3.7), so it cannot be reset either. */
+        ompi_mpit_unlock ();
+        return MPI_T_ERR_PVAR_NO_WRITE;
     } else {
         ret = mca_base_pvar_handle_reset (handle);
     }

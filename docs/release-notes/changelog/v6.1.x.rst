@@ -8,6 +8,15 @@ Open MPI version v6.1.0
 --------------------------
 :Date: ...fill me in...
 
+- ``MPI_T_pvar_write`` and ``MPI_T_pvar_reset`` now return
+  ``MPI_T_ERR_PVAR_NO_WRITE`` for a read-only performance variable, as
+  MPI-5.0 requires; ``MPI_T_pvar_write`` returned ``MPI_T_ERR_INVALID``.
+  ``MPI_T_pvar_reset`` also no longer resets a read-only counter,
+  aggregate, timer, or watermark, such as the counters of the
+  ``monitoring`` component, which the standard does not allow and which
+  ``MPI_T_pvar_readreset`` already refused.  ``MPI_T_pvar_reset`` with
+  ``MPI_T_PVAR_ALL_HANDLES`` still ignores read-only variables.
+
 - Request completion and status functions now follow the MPI standard
   requirements when reporting errors, including for generalized
   requests whose ``free_fn`` callback fails.

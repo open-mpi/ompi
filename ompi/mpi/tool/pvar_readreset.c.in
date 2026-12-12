@@ -34,6 +34,12 @@ PROTOTYPE ERROR_CLASS pvar_readreset(PVAR_SESSION session, PVAR_HANDLE handle,
 
     ompi_mpit_lock ();
 
+    // The flags of a variable that is no longer valid mean nothing
+    if (mca_base_pvar_is_invalid (handle->pvar)) {
+        ompi_mpit_unlock ();
+        return MPI_T_ERR_INVALID_HANDLE;
+    }
+
     if (!mca_base_pvar_is_atomic (handle->pvar)) {
         ompi_mpit_unlock ();
         return MPI_T_ERR_PVAR_NO_ATOMIC;   // direct: not via ompit_opal_to_mpit_error
