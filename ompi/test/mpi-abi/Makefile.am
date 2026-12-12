@@ -104,6 +104,8 @@ C_CALLBACK_CASES = \
         cases/c-callback/callback_mpit_event_handle_init_thread.prologue.in \
         cases/c-callback/callback_mpit_event_handle_session.cbody.in \
         cases/c-callback/callback_mpit_event_handle_session.prologue.in \
+        cases/c-callback/callback_mpit_event_instance.cbody.in \
+        cases/c-callback/callback_mpit_event_instance.prologue.in \
         cases/c-callback/callback_mpit_events.cbody.in \
         cases/c-callback/callback_mpit_events.prologue.in \
         cases/c-callback/callback_mpit_win_created.cbody.in \
