@@ -251,6 +251,17 @@ jobs:
                   echo "cherry_pick_failed=${cherry_pick_failed}" >> "$GITHUB_OUTPUT"
                   echo "failed_sha=${failed_sha}"               >> "$GITHUB_OUTPUT"
 
+                  # Push output is kept in a file so that a rejected push can be
+                  # reported on the original PR by a later step.
+                  push_log="${RUNNER_TEMP}/backport-push.log"
+                  try_push() {
+                      local rc=0
+                      git push origin "$1" > "${push_log}" 2>&1 || rc=$?
+                      cat "${push_log}"
+                      return "${rc}"
+                  }
+
+                  push_failed=false
                   if [ "${cherry_pick_failed}" = "false" ]; then
                       # If every commit was already present in the target branch,
                       # cherry-pick dropped them all and HEAD hasn't moved.
@@ -259,16 +270,28 @@ jobs:
                           echo "nothing_to_backport=true" >> "$GITHUB_OUTPUT"
                       else
                           echo "nothing_to_backport=false" >> "$GITHUB_OUTPUT"
-                          # Push; on a naming collision from a concurrent run, fall back
-                          # to a name that includes the unique run ID.
-                          if ! git push origin "${BACKPORT_BRANCH}" 2>/dev/null; then
-                              BACKPORT_BRANCH="${BASE_BRANCH}-${GITHUB_RUN_ID}"
-                              git branch -m "${BACKPORT_BRANCH}"
-                              git push origin "${BACKPORT_BRANCH}"
-                              echo "backport_branch=${BACKPORT_BRANCH}" >> "$GITHUB_OUTPUT"
+                          if ! try_push "${BACKPORT_BRANCH}"; then
+                              if grep -q '\[remote rejected\]' "${push_log}"; then
+                                  # The server refused the content (e.g. a change to a
+                                  # workflow file); another branch name will not help.
+                                  push_failed=true
+                              else
+                                  # Possibly a naming collision with a concurrent run:
+                                  # retry under a name that includes the unique run ID.
+                                  BACKPORT_BRANCH="${BASE_BRANCH}-${GITHUB_RUN_ID}"
+                                  git branch -m "${BACKPORT_BRANCH}"
+                                  echo "backport_branch=${BACKPORT_BRANCH}" >> "$GITHUB_OUTPUT"
+                                  if ! try_push "${BACKPORT_BRANCH}"; then
+                                      push_failed=true
+                                  fi
+                              fi
+                          fi
+                          if [ "${push_failed}" = "true" ]; then
+                              echo "::error::Failed to push ${BACKPORT_BRANCH}; see the push output above."
                           fi
                       fi
                   fi
+                  echo "push_failed=${push_failed}" >> "$GITHUB_OUTPUT"
 
             # All commits were already present in the target branch — no PR needed.
             - name: Comment when nothing to backport
@@ -289,7 +312,8 @@ jobs:
             - name: Create backport PR
               if: >-
                   steps.cherry_pick.outputs.cherry_pick_failed == 'false' &&
-                  steps.cherry_pick.outputs.nothing_to_backport == 'false'
+                  steps.cherry_pick.outputs.nothing_to_backport == 'false' &&
+                  steps.cherry_pick.outputs.push_failed == 'false'
               uses: actions/github-script@v8
               env:
                   ORIGINAL_TITLE: ${{ steps.pr_meta.outputs.title }}
@@ -354,6 +378,62 @@ jobs:
                       });
 
                       core.notice(`Opened backport PR #${newPR.number}: ${newPR.html_url}`);
+
+            # The cherry-pick succeeded but the remote refused the push (for
+            # example, the app may not modify files under .github/workflows/).
+            # Report the git output on the original PR and fail the job.
+            - name: Comment on push failure
+              if: steps.cherry_pick.outputs.push_failed == 'true'
+              uses: actions/github-script@v8
+              env:
+                  PUSH_LOG: ${{ runner.temp }}/backport-push.log
+                  COMMITS: ${{ steps.pr_meta.outputs.commits }}
+              with:
+                  github-token: ${{ steps.app-token.outputs.token }}
+                  script: |
+                      const fs           = require('fs');
+                      const prNumber     = Number(process.env.PR_NUMBER);
+                      const targetBranch = process.env.TARGET_BRANCH;
+
+                      let log = '';
+                      try {
+                          log = fs.readFileSync(process.env.PUSH_LOG, 'utf8').trim();
+                      } catch (err) {
+                          log = `(push output unavailable: ${err.message})`;
+                      }
+
+                      const lines = [
+                          `⚠️ **Automatic backport to \`${targetBranch}\` failed.**`,
+                          '',
+                          'The commits cherry-picked cleanly, but pushing the backport branch was rejected:',
+                          '',
+                          '```text',
+                          log,
+                          '```',
+                      ];
+                      if (/without `workflows` permission/.test(log)) {
+                          lines.push('',
+                              'This PR modifies a GitHub Actions workflow, which the backport bot is not ' +
+                              'permitted to push.');
+                      }
+                      lines.push('',
+                          'Please create the backport manually:',
+                          '',
+                          '```bash',
+                          `git fetch origin ${targetBranch}`,
+                          `git checkout -b backport/pr-${prNumber}-to-${targetBranch} origin/${targetBranch}`,
+                          `git cherry-pick -x ${process.env.COMMITS}`,
+                          `git push <your-fork> backport/pr-${prNumber}-to-${targetBranch}`,
+                          '```');
+
+                      await github.rest.issues.createComment({
+                          owner:        context.repo.owner,
+                          repo:         context.repo.repo,
+                          issue_number: prNumber,
+                          body:         lines.join('\n'),
+                      });
+
+                      core.setFailed(`Push of backport branch for ${targetBranch} was rejected — manual backport required.`);
 
             # If cherry-pick failed, leave a comment on the original PR so a
             # developer knows to create the backport manually.
