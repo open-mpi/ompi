@@ -2,6 +2,7 @@
 /*
  * Copyright (c) 2026      Triad National Security, LLC. All rights
  *                         reserved.
+ * Copyright (c) 2026      Jeffrey M. Squyres.  All rights reserved.
  * $COPYRIGHT$
  *
  * Additional copyrights may follow
@@ -31,7 +32,7 @@ BEGIN_C_DECLS
    initialization to avoid data races under MPI_THREAD_MULTIPLE.  The individual
    converter implementations (_impl functions) are private to
    mpit_abi_handle_convert.c. */
-OMPI_DECLSPEC extern const struct ompi_mpit_abi_converters ompi_mpit_abi_standard_converters;
+OMPI_HIDDEN extern const struct ompi_mpit_abi_converters ompi_mpit_abi_standard_converters;
 
 END_C_DECLS
 
