@@ -17,6 +17,11 @@
  * release the handle (which is not yet on the variable's list of bound
  * handles or on the session's list), and not hand the freed handle back to
  * the caller.
+ *
+ * Freeing a session that still has handles in it must free those handles,
+ * not just destruct them: each handle's last reference is released, its
+ * variable is told it is unbound, and it leaves the variable's list of
+ * bound handles.
  */
 
 #include "opal_config.h"
@@ -51,6 +56,86 @@ static int get_value(const mca_base_pvar_t *pvar __opal_attribute_unused__, void
     }
     *(unsigned long *) value = counter_value;
     return OPAL_SUCCESS;
+}
+
+/* The session being freed, the number of UNBIND notifications seen, and
+   how many of them looked wrong. */
+static mca_base_pvar_session_t *freeing_session = NULL;
+static int unbind_count = 0;
+static int unbind_bad_refcount = 0;
+
+/* A handle's destructor tells its variable that the handle is unbound
+   before it takes the handle off the session's list.  So, while the
+   session is being freed, exactly one handle in the session -- the one
+   being destructed -- must have no references left; a handle that is
+   only destructed, never released, still has its reference, and the
+   memory it holds is never freed. */
+static int notify(mca_base_pvar_t *pvar __opal_attribute_unused__, mca_base_pvar_event_t event,
+                  void *obj __opal_attribute_unused__, int *count)
+{
+    mca_base_pvar_handle_t *handle;
+    int unreferenced = 0;
+
+    if (MCA_BASE_PVAR_HANDLE_BIND == event) {
+        *count = 1;
+    } else if (MCA_BASE_PVAR_HANDLE_UNBIND == event && NULL != freeing_session) {
+        ++unbind_count;
+        OPAL_LIST_FOREACH (handle, &freeing_session->handles, mca_base_pvar_handle_t) {
+            if (0 == ((opal_object_t *) handle)->obj_reference_count) {
+                ++unreferenced;
+            }
+        }
+        if (1 != unreferenced) {
+            ++unbind_bad_refcount;
+        }
+    }
+
+    return OPAL_SUCCESS;
+}
+
+/* Free a session that still has handles in it. */
+static void test_session_free_with_handles(void)
+{
+    mca_base_pvar_session_t *session;
+    mca_base_pvar_handle_t *handle;
+    mca_base_pvar_t *pvar;
+    int index, count, rc, i;
+    const int num_handles = 3;
+
+    index = mca_base_pvar_register("opal", "test", "pvar", "notified",
+                                   "a test counter that watches its handles", OPAL_INFO_LVL_4,
+                                   MCA_BASE_PVAR_CLASS_COUNTER, MCA_BASE_VAR_TYPE_UNSIGNED_LONG,
+                                   NULL, MCA_BASE_VAR_BIND_NO_OBJECT,
+                                   MCA_BASE_PVAR_FLAG_READONLY | MCA_BASE_PVAR_FLAG_CONTINUOUS,
+                                   get_value, NULL, notify, NULL);
+    check("pvar_register (notified) succeeds", index >= 0);
+    rc = mca_base_pvar_get(index, (const mca_base_pvar_t **) &pvar);
+    check("pvar_get (notified) succeeds", OPAL_SUCCESS == rc);
+    if (0 > index || OPAL_SUCCESS != rc) {
+        return;
+    }
+
+    data_available = 1;
+    session = OBJ_NEW(mca_base_pvar_session_t);
+    for (i = 0; i < num_handles; ++i) {
+        handle = NULL;
+        rc = mca_base_pvar_handle_alloc(session, index, NULL, &handle, &count);
+        check("handle_alloc for a session that will be freed succeeds",
+              OPAL_SUCCESS == rc && NULL != handle);
+    }
+    check("the handles are in the session",
+          (size_t) num_handles == opal_list_get_size(&session->handles));
+    check("the handles are bound to the variable",
+          (size_t) num_handles == opal_list_get_size(&pvar->bound_handles));
+
+    freeing_session = session;
+    OBJ_RELEASE(session);
+    freeing_session = NULL;
+
+    check("freeing the session unbinds each of its handles", num_handles == unbind_count);
+    check("freeing the session releases each of its handles", 0 == unbind_bad_refcount);
+    check("freeing the session leaves no handle bound to the variable",
+          0 == opal_list_get_size(&pvar->bound_handles));
 }
 
 int main(int argc, char *argv[])
@@ -108,6 +193,9 @@ int main(int argc, char *argv[])
     }
 
     OBJ_RELEASE(session);
+
+    test_session_free_with_handles();
+
     opal_finalize();
 
     printf("RESULT: %s (%d failures)\n", 0 == failures ? "PASS" : "FAIL", failures);
