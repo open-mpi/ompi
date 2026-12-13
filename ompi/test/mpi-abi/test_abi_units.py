@@ -657,10 +657,11 @@ class InstalledParserTests(unittest.TestCase):
                          {"_init", "MPI_Send"})
 
     def test_darwin_otool_install_name(self):
-        line = ("\t/opt/open mpi/lib/libmpi_abi.0.dylib "
-                "(compatibility version 1.0.0, current version 1.0.0)")
-        self.assertEqual(_darwin_otool_install_name(line),
-                         "/opt/open mpi/lib/libmpi_abi.0.dylib")
+        for suffix in DARWIN_LIBRARY_SUFFIXES:
+            library = "/opt/open mpi/lib/libmpi_abi" + suffix
+            line = ("\t" + library + " (compatibility version 1.0.0, "
+                    "current version 1.0.0)")
+            self.assertEqual(_darwin_otool_install_name(line), library)
         self.assertEqual(_darwin_otool_install_name("  /plain/path.dylib  "),
                          "/plain/path.dylib")
 
@@ -730,22 +731,25 @@ class InstalledParserTests(unittest.TestCase):
              "opal_output"])
 
     def test_linux_library_line_and_resolution(self):
-        output = "\n".join([
-            "\tlinux-vdso.so.1 (0x0000ffff8dfcd000)",
-            "\tlibmpi_abi.so.0 => /opt/ompi/lib/libmpi_abi.so.0 "
-            "(0x0000ffff8dc00000)",
-            "\tlibmissing.so => not found",
-        ])
-        self.assertEqual(
-            _linux_resolved_library(output, "libmpi_abi.so"),
-            "/opt/ompi/lib/libmpi_abi.so.0")
-        self.assertIsNone(_linux_resolved_library(output, "libmissing.so"))
-        self.assertIsNone(_linux_resolved_library(output, "libabsent.so"))
-        self.assertIsNotNone(_linux_library_line(output, "libmissing.so"))
+        for suffix in ELF_LIBRARY_SUFFIXES:
+            library = "libmpi_abi" + suffix
+            output = "\n".join([
+                "\tlinux-vdso.so.1 (0x0000ffff8dfcd000)",
+                "\t" + library + " => /opt/ompi/lib/" + library +
+                " (0x0000ffff8dc00000)",
+                "\tlibmissing.so => not found",
+            ])
+            self.assertEqual(
+                _linux_resolved_library(output, "libmpi_abi.so"),
+                "/opt/ompi/lib/" + library)
+            self.assertIsNone(
+                _linux_resolved_library(output, "libmissing.so"))
+            self.assertIsNone(_linux_resolved_library(output, "libabsent.so"))
+            self.assertIsNotNone(_linux_library_line(output, "libmissing.so"))
 
     def test_abi_library_basename_matches(self):
-        for basename in ("libmpi_abi.so", "libmpi_abi.so.0",
-                         "libmpi_abi.dylib", "libmpi_abi.0.dylib"):
+        for basename in ("libmpi_abi" + suffix
+                         for suffix in LIBRARY_SUFFIXES):
             self.assertTrue(
                 _abi_library_basename_matches(basename, "mpi_abi"),
                 basename)
@@ -760,13 +764,14 @@ class InstalledParserTests(unittest.TestCase):
                 basename)
 
     def test_abi_library_preference_key_orders_dynamic_first(self):
-        ordered = sorted(
-            [Path("libmpi_abi.a"), Path("libmpi_abi.so"),
-             Path("libmpi_abi.0.dylib")],
-            key=_abi_library_preference_key)
-        self.assertEqual([p.name for p in ordered],
-                         ["libmpi_abi.0.dylib", "libmpi_abi.so",
-                          "libmpi_abi.a"])
+        for darwin in DARWIN_LIBRARY_SUFFIXES:
+            for elf in ELF_LIBRARY_SUFFIXES:
+                names = ["libmpi_abi.a", "libmpi_abi" + elf,
+                         "libmpi_abi" + darwin]
+                ordered = sorted((Path(name) for name in names),
+                                 key=_abi_library_preference_key)
+                self.assertEqual([p.name for p in ordered],
+                                 [names[2], names[1], names[0]])
 
     def test_parse_c_signature(self):
         parsed = _parse_c_signature(

@@ -434,11 +434,15 @@ def _installed_helper_unit_checks():
         pass
     # A Linux shared object must be inspected with "nm -D" (.dynsym), but a
     # static archive (.a) and non-Linux platforms must use "nm -g".
-    nm_command_cases = (
-        ("libmpi_abi.so", "Linux", ["nm", "-D", "libmpi_abi.so"]),
-        ("libmpi_abi.so.40.30", "Linux", ["nm", "-D", "libmpi_abi.so.40.30"]),
+    # No particular library version may matter, so try several.
+    nm_command_cases = tuple(
+        ("libmpi_abi" + suffix, "Linux", ["nm", "-D", "libmpi_abi" + suffix])
+        for suffix in (".so", ".so.1", ".so.1.0.0", ".so.40", ".so.custom")
+    ) + tuple(
+        ("libmpi_abi" + suffix, "Darwin", ["nm", "-g", "libmpi_abi" + suffix])
+        for suffix in (".dylib", ".1.dylib", ".40.dylib", ".custom.dylib")
+    ) + (
         ("libmpi_abi.a", "Linux", ["nm", "-g", "libmpi_abi.a"]),
-        ("libmpi_abi.dylib", "Darwin", ["nm", "-g", "libmpi_abi.dylib"]),
         ("libmpi_abi.a", "Darwin", ["nm", "-g", "libmpi_abi.a"]),
     )
     for library, system, expected in nm_command_cases:
