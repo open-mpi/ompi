@@ -3,8 +3,9 @@
 # This workflow supports two modes:
 #
 # 1. Automatic (label-based): Apply one or more "backport:vX.Y.z" labels to a
-#    PR before merging.  Once the PR is merged, this workflow fires and creates
-#    a cherry-pick PR for each labelled target branch.
+#    PR.  When the PR is merged, this workflow fires and creates a cherry-pick
+#    PR for each labelled target branch.  A label that is added after the PR
+#    was merged starts a backport to that one branch.
 #
 # 2. Manual (workflow_dispatch): After a PR has already been merged, trigger
 #    this workflow manually via the GitHub Actions UI, providing the PR number
@@ -28,7 +29,7 @@ name: Backport
 
 on:
     pull_request_target:
-        types: [closed]
+        types: [closed, labeled]
     workflow_dispatch:
         inputs:
             pr_number:
@@ -49,13 +50,18 @@ jobs:
     prepare:
         name: Prepare backport targets
         runs-on: ubuntu-latest
-        # For pull_request_target: only act when the PR was actually merged AND
-        # carries at least one "backport:" label (avoids a spurious job run on
-        # every other merge).  For workflow_dispatch: always proceed.
+        # For pull_request_target: only act on a merged PR, and only when it
+        # was merged with at least one "backport:" label, or when a
+        # "backport:" label was added after it was merged (avoids a spurious
+        # job run on every other merge or label).  For workflow_dispatch:
+        # always proceed.
         if: >
             github.event_name == 'workflow_dispatch' ||
             (github.event.pull_request.merged == true &&
-             contains(toJson(github.event.pull_request.labels.*.name), '"backport:'))
+             ((github.event.action == 'closed' &&
+               contains(toJson(github.event.pull_request.labels.*.name), '"backport:')) ||
+              (github.event.action == 'labeled' &&
+               startsWith(github.event.label.name, 'backport:'))))
         outputs:
             matrix: ${{ steps.targets.outputs.matrix }}
             has_targets: ${{ steps.targets.outputs.has_targets }}
@@ -89,7 +95,12 @@ jobs:
                               .filter(Boolean);
                       } else {
                           prNumber = context.payload.pull_request.number;
-                          const labels = context.payload.pull_request.labels.map(l => l.name);
+                          // A label added after the merge backports to that
+                          // branch only; at merge time, every backport label
+                          // counts.
+                          const labels = context.payload.action === 'labeled'
+                              ? [context.payload.label.name]
+                              : context.payload.pull_request.labels.map(l => l.name);
                           for (const label of labels) {
                               const match = label.match(/^backport:(.+)$/);
                               if (match) {
