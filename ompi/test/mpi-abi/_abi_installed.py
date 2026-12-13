@@ -1866,13 +1866,18 @@ def _installed_libmpi_abi_path(tools, dirs, env):
     return None
 
 
-def _defined_nm_symbols(output):
+def _defined_nm_symbols(output, strip_underscore=True):
     """Extract defined symbol names from nm output.
 
     Undefined symbols, including weak undefined symbols, are deliberately
     excluded.  Counting a referenced-but-not-defined MPI symbol as an
     export would make the libmpi_abi symbol check pass for a missing ABI
     entry point.
+
+    Mach-O adds an underscore to every C symbol.  strip_underscore removes
+    one from each name that starts with it; pass False for ELF to get the
+    names as they are.  Lines that do not have a symbol type, such as the
+    heading of each architecture in a universal library, are ignored.
     """
     symbols = set()
     for line in output.splitlines():
@@ -1881,9 +1886,11 @@ def _defined_nm_symbols(output):
             continue
         symbol = parts[-1]
         symbol_type = parts[-2] if len(parts) >= 3 else parts[0]
+        if not re.match(r"[A-Za-z]$", symbol_type):
+            continue
         if symbol_type in ("U", "w", "v"):
             continue
-        if symbol.startswith("_"):
+        if strip_underscore and symbol.startswith("_"):
             symbol = symbol[1:]
         symbols.add(symbol)
     return symbols
@@ -1907,8 +1914,35 @@ def _nm_symbol_table_command(nm, library, system):
     return [nm, "-g", library]
 
 
+# Symbols that ELF linkers define in a shared library.  GNU ld and lld
+# define the first five; the others are defined by other linkers, such as
+# the Solaris and illumos link-editor.
+LINKER_DEFINED_SYMBOLS = frozenset((
+    "_init", "_fini", "__bss_start", "_edata", "_end",
+    "_DYNAMIC", "_GLOBAL_OFFSET_TABLE_", "_PROCEDURE_LINKAGE_TABLE_",
+    "_etext"))
+
+
+def _non_mpi_exports(defined_symbols):
+    """Return the exported symbols that are not in the MPI namespace.
+
+    Implementation symbols such as ompi_* belong in libopen_mpi, or must
+    be hidden.  The MPIX_ extension namespace and the symbols that
+    linkers define are allowed.
+
+    This is deliberately strict: it also reports the symbols of a
+    compiler runtime library that was linked statically into libmpi_abi
+    with default visibility.  Such symbols are really exported, and can
+    interpose on those of an application built with another compiler.
+    """
+    return sorted(
+        name for name in defined_symbols
+        if not re.match(r"P?MPIX?_", name)
+        and name not in LINKER_DEFINED_SYMBOLS)
+
+
 def _symbol_table_check(prototypes, excluded_names, tools, dirs, env):
-    """Optionally verify libmpi_abi exports all expected ABI symbols."""
+    """Verify that libmpi_abi exports the ABI symbols, and only MPI names."""
     nm = shutil.which("nm")
     library = _installed_libmpi_abi_path(tools, dirs, env)
     if nm is None or library is None:
@@ -1934,8 +1968,10 @@ def _symbol_table_check(prototypes, excluded_names, tools, dirs, env):
             log=result["log"],
             library=str(library))
 
-    output = result["stdout"] + result["stderr"]
-    defined_symbols = _defined_nm_symbols(output)
+    # Not stderr: nm may print warnings there that look like symbols.
+    defined_symbols = _defined_nm_symbols(
+        result["stdout"],
+        strip_underscore="Darwin" == platform.system())
     expected = [
         name for name in sorted(prototypes)
         if (name.startswith("MPI_") or name.startswith("PMPI_"))
@@ -1953,6 +1989,28 @@ def _symbol_table_check(prototypes, excluded_names, tools, dirs, env):
             checked=len(expected),
             missing=missing[:20],
             missing_count=len(missing),
+            log=result["log"])
+
+    # A static archive has no export table, and "nm -g" lists the hidden
+    # symbols of its members as global, so check the namespace of
+    # shared libraries only.
+    if str(library).endswith(".a"):
+        return _pass(
+            "installed_libmpi_abi_symbols",
+            library=str(library),
+            checked=len(expected),
+            namespace_checked=False,
+            log=result["log"])
+
+    unexpected = _non_mpi_exports(defined_symbols)
+    if unexpected:
+        return _fail(
+            "installed_libmpi_abi_symbols",
+            "libmpi_abi exports symbols outside the MPI namespace",
+            library=str(library),
+            checked=len(expected),
+            unexpected=unexpected[:20],
+            unexpected_count=len(unexpected),
             log=result["log"])
 
     return _pass(

@@ -50,6 +50,7 @@ from _abi_installed import (
     _defined_nm_symbols,
     _linux_library_line,
     _linux_resolved_library,
+    _non_mpi_exports,
     _open_mpi_library_stem,
     _parse_c_header_typedef_names,
     _parse_c_signature,
@@ -643,6 +644,18 @@ class InstalledParserTests(unittest.TestCase):
         self.assertNotIn("MPI_Recv", symbols)
         self.assertNotIn("weak_undefined", symbols)
 
+    def test_defined_nm_symbols_other_lines(self):
+        output = "\n".join([
+            "libmpi_abi.dylib (for architecture arm64):",
+            "nm: warning: lib.so: unsupported GNU_PROPERTY_TYPE (5) "
+            "type: 0xc0010002",
+            "0000000000001000 T _init",
+            "0000000000002000 T MPI_Send",
+        ])
+        self.assertEqual(_defined_nm_symbols(output), {"init", "MPI_Send"})
+        self.assertEqual(_defined_nm_symbols(output, strip_underscore=False),
+                         {"_init", "MPI_Send"})
+
     def test_darwin_otool_install_name(self):
         line = ("\t/opt/open mpi/lib/libmpi_abi.0.dylib "
                 "(compatibility version 1.0.0, current version 1.0.0)")
@@ -702,6 +715,19 @@ class InstalledParserTests(unittest.TestCase):
         for name in ("ld-linux-x86-64.so.2", "libmpi_abi.a",
                      "libmpi_abi.txt", "mpi_abi.so"):
             self.assertIsNone(_open_mpi_library_stem(name), name)
+
+    def test_non_mpi_exports(self):
+        symbols = {"MPI_Send", "PMPI_Send", "MPIX_Query_cuda_support",
+                   "PMPIX_Query_cuda_support", "_init", "_fini",
+                   "__bss_start", "_edata", "_end", "_DYNAMIC",
+                   "_GLOBAL_OFFSET_TABLE_", "init", "end",
+                   "ompi_convert_abi_obj_handle_intern_obj_handle",
+                   "mpi_send_", "opal_output"}
+        self.assertEqual(
+            _non_mpi_exports(symbols),
+            ["end", "init", "mpi_send_",
+             "ompi_convert_abi_obj_handle_intern_obj_handle",
+             "opal_output"])
 
     def test_linux_library_line_and_resolution(self):
         output = "\n".join([
