@@ -389,11 +389,20 @@ class ABIConverterBuilder:
     def generate_subarray_order_convert_fn(self):
         self.generic_convert(ConvertFuncs.SUBARRAY_ORDER, 'order', 'int', consts.SUBARRAY_ORDER_TYPES)
 
+    def generate_subarray_order_convert_fn_intern_to_abi(self):
+        self.generic_convert_reverse(ConvertOMPIToStandard.SUBARRAY_ORDER, 'order', 'int', consts.SUBARRAY_ORDER_TYPES)
+
     def generate_subarray_distrib_types_convert_fn(self):
         self.generic_convert(ConvertFuncs.SUBARRAY_DISTRIB_TYPES, 'dist', 'int', consts.SUBARRAY_DISTRIB_TYPES)
 
+    def generate_subarray_distrib_types_convert_fn_intern_to_abi(self):
+        self.generic_convert_reverse(ConvertOMPIToStandard.SUBARRAY_DISTRIB_TYPES, 'dist', 'int', consts.SUBARRAY_DISTRIB_TYPES)
+
     def generate_subarray_dargs_types_convert_fn(self):
         self.generic_convert(ConvertFuncs.SUBARRAY_DARGS_TYPES, 'darg', 'int', consts.SUBARRAY_DARGS_TYPES)
+
+    def generate_subarray_dargs_types_convert_fn_intern_to_abi(self):
+        self.generic_convert_reverse(ConvertOMPIToStandard.SUBARRAY_DARGS_TYPES, 'darg', 'int', consts.SUBARRAY_DARGS_TYPES)
 
     def generate_whence_convert_fn(self):
         self.generic_convert(ConvertFuncs.WHENCE, 'whence', 'int', consts.WHENCE_VALUES)
@@ -722,6 +731,12 @@ extern "C" {
         self.generate_rma_mode_bits_convert_fn_intern_to_abi()
         self.generate_buffer_convert_fn()
         self.generate_buffer_convert_fn_intern_to_abi()
+        self.generate_subarray_order_convert_fn()
+        self.generate_subarray_order_convert_fn_intern_to_abi()
+        self.generate_subarray_distrib_types_convert_fn()
+        self.generate_subarray_distrib_types_convert_fn_intern_to_abi()
+        self.generate_subarray_dargs_types_convert_fn()
+        self.generate_subarray_dargs_types_convert_fn_intern_to_abi()
 
         #
         # the following only need abi to intern converters
@@ -734,9 +749,6 @@ extern "C" {
         self.generate_win_delete_attr_convert_fn()
         self.generate_comm_split_type_convert_fn()
         self.generate_weight_convert_fn()
-        self.generate_subarray_order_convert_fn()
-        self.generate_subarray_distrib_types_convert_fn()
-        self.generate_subarray_dargs_types_convert_fn()
         self.generate_root_convert_fn()
         self.generate_t_cb_safety_convert_fn()
         self.generate_win_lock_convert_fn()

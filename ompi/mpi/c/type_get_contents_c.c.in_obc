@@ -91,6 +91,27 @@ PROTOTYPE ERROR_CLASS type_get_contents_c(DATATYPE mtype,
                                 MPI_ERR_INTERN, FUNC_NAME );
     }
 
+#if OMPI_ABI_SRC
+    /* Subarray and darray constructors store the order, distribution,
+     * and distribution argument values in Open MPI's numbering; return
+     * them in the standard ABI's.  The order is the last integer, and a
+     * darray's distribs and dargs precede its psizes, which precede the
+     * order, in both the int and the large-count layouts. */
+    if (MPI_COMBINER_SUBARRAY == type || MPI_COMBINER_DARRAY == type) {
+        array_of_integers[ci - 1] =
+            ompi_convert_subarray_order_ompi_to_standard(array_of_integers[ci - 1]);
+    }
+    if (MPI_COMBINER_DARRAY == type) {
+        size_t ndims = (size_t) array_of_integers[2];
+        int *distribs = &array_of_integers[ci - 1 - 3 * ndims];
+        int *dargs = &array_of_integers[ci - 1 - 2 * ndims];
+        for (i = 0; i < ndims; i++) {
+            distribs[i] = ompi_convert_subarray_distrib_type_ompi_to_standard(distribs[i]);
+            dargs[i] = ompi_convert_subarray_dargs_type_ompi_to_standard(dargs[i]);
+        }
+    }
+#endif
+
     /* Iterate over the actual number of constituent datatypes (cd), not
      * the caller-provided capacity (max_datatypes): only the first cd
      * entries of array_of_datatypes[] were filled in above, so iterating
