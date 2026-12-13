@@ -1029,10 +1029,10 @@ static void opal_mpi_pvar_session_destructor(mca_base_pvar_session_t *session)
     mca_base_pvar_handle_t *handle, *next;
 
     /* it is likely a user error if there are any allocated handles when the session
-     * is freed. clean it up anyway. The handle destructor will remove the handle from
-     * the session's handle list. */
+     * is freed. clean it up anyway by releasing each handle. The handle destructor
+     * will remove the handle from the session's handle list. */
     OPAL_LIST_FOREACH_SAFE (handle, next, &session->handles, mca_base_pvar_handle_t) {
-        OBJ_DESTRUCT(handle);
+        OBJ_RELEASE(handle);
     }
 
     OBJ_DESTRUCT(&session->handles);
@@ -1051,6 +1051,8 @@ static void mca_base_pvar_handle_constructor(mca_base_pvar_handle_t *handle)
 
 static void mca_base_pvar_handle_destructor(mca_base_pvar_handle_t *handle)
 {
+    /* test/util/mca_base_pvar_test.c relies on the variable being notified
+       before the handle is removed from the session's list (below). */
     if (handle->pvar) {
         (void) mca_base_pvar_notify(handle, MCA_BASE_PVAR_HANDLE_UNBIND, NULL);
     }
