@@ -452,18 +452,24 @@ error:
 
 OPAL_DECLSPEC void opal_common_ucx_wpctx_release(opal_common_ucx_ctx_t *ctx)
 {
-    _ctx_record_t *ctx_rec = NULL, *next;
-
     /* Application is expected to guarantee that no operation
      * is performed on the context that is being released */
 
     /* destroy key so that other threads don't invoke destructors */
     OBJ_DESTRUCT(&ctx->tls_key);
 
-    /* loop through list of records */
-    OPAL_LIST_FOREACH_SAFE (ctx_rec, next, &ctx->ctx_records, _ctx_record_t) {
-        _tlocal_ctx_rec_cleanup(ctx_rec);
+    /* Destroying the key released the records of all running threads. A thread
+     * that is exiting releases its own record, so wait for it: releasing the
+     * record here as well would close its endpoints twice, and the context must
+     * not go away under it. */
+    opal_mutex_lock(&ctx->mutex);
+    while (!opal_list_is_empty(&ctx->ctx_records) || 0 < ctx->num_releasing) {
+        opal_mutex_unlock(&ctx->mutex);
+        /* the exiting thread needs the workers to progress to close */
+        opal_progress();
+        opal_mutex_lock(&ctx->mutex);
     }
+    opal_mutex_unlock(&ctx->mutex);
 
     free(ctx->recv_worker_addrs);
     free(ctx->recv_worker_displs);
@@ -496,6 +502,7 @@ int opal_common_ucx_wpmem_create(opal_common_ucx_ctx_t *ctx, void **mem_base, si
     mem->mem_addrs = NULL;
     mem->mem_displs = NULL;
     mem->skip_periodic_flush = false;
+    mem->num_records = 0;
 
     OBJ_CONSTRUCT(&mem->mutex, opal_mutex_t);
 
@@ -594,6 +601,20 @@ void opal_common_ucx_wpmem_free(opal_common_ucx_wpmem_t *mem)
 
     OBJ_DESTRUCT(&mem->tls_key);
 
+    /* Destroying the key released the records of all running threads. A thread
+     * that is exiting releases its own record, so wait for it: its rkeys have
+     * to be destroyed before the window memory, and before MPI_Finalize
+     * destroys the workers. */
+    opal_mutex_lock(&mem->mutex);
+    while (0 < mem->num_records) {
+        opal_mutex_unlock(&mem->mutex);
+        /* the thread may still be closing endpoints, which needs progress */
+        opal_progress();
+        opal_mutex_lock(&mem->mutex);
+    }
+    opal_mutex_unlock(&mem->mutex);
+    OBJ_DESTRUCT(&mem->mutex);
+
     free(mem->mem_addrs);
     free(mem->mem_displs);
 
@@ -627,7 +648,8 @@ static void _tlocal_ctx_rec_cleanup(_ctx_record_t *ctx_rec)
     }
 
     opal_common_ucx_winfo_t *winfo = ctx_rec->winfo;
-    opal_common_ucx_wpool_t *wpool = ctx_rec->gctx->wpool;
+    opal_common_ucx_ctx_t *gctx = ctx_rec->gctx;
+    opal_common_ucx_wpool_t *wpool = gctx->wpool;
 
     opal_mutex_lock(&winfo->mutex);
     int rc = opal_common_ucx_winfo_flush(winfo, 0, OPAL_COMMON_UCX_FLUSH_B, OPAL_COMMON_UCX_SCOPE_WORKER, NULL);
@@ -635,22 +657,29 @@ static void _tlocal_ctx_rec_cleanup(_ctx_record_t *ctx_rec)
     memset(winfo->inflight_ops, 0, winfo->comm_size * sizeof(short));
     opal_mutex_unlock(&winfo->mutex);
     if (rc != OPAL_SUCCESS) {
+        /* release the record anyway, opal_common_ucx_wpctx_release() waits
+         * until it is gone */
         MCA_COMMON_UCX_ERROR("opal_common_ucx_flush failed: %d", rc);
-        return;
     }
 
     /* Remove the context record from the ctx list before releasing the worker,
      * so that flush and fence in other threads do not use endpoints that are
      * being closed. They have nothing to wait for here, the worker flush above
      * completed all operations. */
-    opal_mutex_lock(&ctx_rec->gctx->mutex);
-    opal_list_remove_item(&ctx_rec->gctx->ctx_records, &ctx_rec->super);
-    opal_mutex_unlock(&ctx_rec->gctx->mutex);
+    opal_mutex_lock(&gctx->mutex);
+    opal_list_remove_item(&gctx->ctx_records, &ctx_rec->super);
+    gctx->num_releasing++;
+    opal_mutex_unlock(&gctx->mutex);
 
     /* Remove worker from active and return to idle list. */
     _wpool_put_winfo(wpool, winfo);
 
     OBJ_RELEASE(ctx_rec);
+
+    /* last use of the context */
+    opal_mutex_lock(&gctx->mutex);
+    gctx->num_releasing--;
+    opal_mutex_unlock(&gctx->mutex);
 
     return;
 }
@@ -738,8 +767,10 @@ static void _tlocal_mem_rec_cleanup(_mem_record_t *mem_rec)
         return;
     }
 
+    opal_common_ucx_wpmem_t *gmem = mem_rec->gmem;
+
     opal_mutex_lock(&mem_rec->winfo->mutex);
-    for (i = 0; i < mem_rec->gmem->ctx->comm_size; i++) {
+    for (i = 0; i < mem_rec->comm_size; i++) {
         if (mem_rec->rkeys[i]) {
             ucp_rkey_destroy(mem_rec->rkeys[i]);
             OPAL_COMMON_UCX_DEBUG_ATOMIC_ADD(opal_common_ucx_unpacked_rkey_counts, -1);
@@ -749,6 +780,11 @@ static void _tlocal_mem_rec_cleanup(_mem_record_t *mem_rec)
     free(mem_rec->rkeys);
 
     OBJ_RELEASE(mem_rec);
+
+    /* last use of the window memory */
+    opal_mutex_lock(&gmem->mutex);
+    gmem->num_records--;
+    opal_mutex_unlock(&gmem->mutex);
 
     return;
 }
@@ -764,12 +800,17 @@ static _mem_record_t *_tlocal_add_mem_rec(opal_common_ucx_wpmem_t *mem, _ctx_rec
     mem_rec->gmem = mem;
     mem_rec->ctx_rec = ctx_rec;
     mem_rec->winfo = ctx_rec->winfo;
-    mem_rec->rkeys = calloc(mem->ctx->comm_size, sizeof(*mem_rec->rkeys));
+    mem_rec->comm_size = mem->ctx->comm_size;
+    mem_rec->rkeys = calloc(mem_rec->comm_size, sizeof(*mem_rec->rkeys));
 
     rc = opal_tsd_tracked_key_set(&mem->tls_key, mem_rec);
     if (OPAL_SUCCESS != rc) {
         return NULL;
     }
+
+    opal_mutex_lock(&mem->mutex);
+    mem->num_records++;
+    opal_mutex_unlock(&mem->mutex);
 
     return mem_rec;
 }

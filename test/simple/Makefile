@@ -9,7 +9,8 @@ PROGS = mpi_no_op mpi_barrier hello hello_nodename abort multi_abort comm_abort 
 		no-disconnect nonzero interlib pinterlib add_host ft_intercomm \
 		buffer_attach_detach_f08 \
 		osc_ucx_bottom_accumulate session_osc_rma spawn_osc_rma request_errors \
-		osc_ucx_thread_exit_flush_mt osc_ucx_win_free_mt
+		osc_ucx_thread_exit_flush_mt osc_ucx_win_free_mt \
+		osc_ucx_thread_exit_win_free_mt
 
 all: $(PROGS)
 
