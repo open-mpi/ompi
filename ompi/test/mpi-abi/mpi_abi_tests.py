@@ -86,7 +86,8 @@ def command(args):
     _, report_path, summary_path = write_outputs(manifest, report, outdir)
     if progress.enabled:
         print("")
-    print(_summary_text(report, colors), end="")
+    print(_summary_text(report, colors, verbose=progress.verbose),
+          end="")
     print("Wrote {0}".format(report_path))
     print("Wrote {0}".format(summary_path))
 

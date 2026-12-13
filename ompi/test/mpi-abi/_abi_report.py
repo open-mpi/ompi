@@ -285,8 +285,15 @@ def build_report(manifest, mode, srcdir, builddir, outdir, progress=None):
     }
 
 
-def _append_check_section(lines, colors, title, checks):
-    """Append a titled block of per-check result lines to the summary."""
+def _append_check_section(lines, colors, title, checks, verbose):
+    """Append a titled block of per-check result lines to the summary.
+
+    Each mode populates only some of the fast/installed/cross sections
+    (e.g., check-abi never runs cross checks), so an empty section is
+    shown as "none" only in verbose output.
+    """
+    if not checks and not verbose:
+        return
     lines.append(title)
     if checks:
         for check in checks:
@@ -299,8 +306,44 @@ def _append_check_section(lines, colors, title, checks):
     lines.append("")
 
 
-def _summary_text(report, colors=None):
-    """Render a human-readable summary from a report object."""
+# Result categories always shown in the totals block, in display order.
+# Any other result value that appears (e.g., ERROR) is appended after them.
+_TOTALS_RESULTS = ("PASS", "SKIP", "XFAIL", "FAIL")
+
+
+def _result_totals(report):
+    """Return (total, [(result, count), ...]) across every check section."""
+    checks = (report["fast_checks"] + report["installed_checks"] +
+              report["cross_checks"])
+    counts = _check_counts(checks)
+    ordered = [(result, counts.get(result, 0)) for result in _TOTALS_RESULTS]
+    ordered.extend(sorted(
+        (str(result), count) for result, count in counts.items()
+        if result not in _TOTALS_RESULTS))
+    return len(checks), ordered
+
+
+def _append_result_totals(lines, colors, report):
+    """Append an Automake-style "# TOTAL / # PASS / ..." block."""
+    total, ordered = _result_totals(report)
+    width = max(len(result) for result, _ in ordered + [("TOTAL", 0)])
+    lines.append("Test results:")
+    lines.append("# {0:<{1}} {2}".format("TOTAL:", width + 1, total))
+    for result, count in ordered:
+        line = "# {0:<{1}} {2}".format(result + ":", width + 1, count)
+        # Like Automake, only color a non-zero count so a clean run's
+        # zero FAIL line does not show up in red.
+        lines.append(colors.result(result, line) if count else line)
+    lines.append("")
+
+
+def _summary_text(report, colors=None, verbose=True):
+    """Render a human-readable summary from a report object.
+
+    The tool-discovery and symbol-diagnostics JSON dumps (and empty check
+    sections) are emitted only when verbose is true.  The abi-summary.txt
+    file is always rendered verbosely; the console copy honors VERBOSE.
+    """
     if colors is None:
         colors = _Colors(False)
     lines = []
@@ -349,11 +392,12 @@ def _summary_text(report, colors=None):
             report["summary"]["constant_test_status"].items()):
         lines.append("  {0}: {1}".format(key, value))
     lines.append("")
-    _append_check_section(lines, colors, "Fast checks:", report["fast_checks"])
-    _append_check_section(
-        lines, colors, "Installed checks:", report["installed_checks"])
-    _append_check_section(
-        lines, colors, "Cross checks:", report["cross_checks"])
+    _append_check_section(lines, colors, "Fast checks:",
+                          report["fast_checks"], verbose)
+    _append_check_section(lines, colors, "Installed checks:",
+                          report["installed_checks"], verbose)
+    _append_check_section(lines, colors, "Cross checks:",
+                          report["cross_checks"], verbose)
     if report.get("cross_environment") is not None:
         env = report["cross_environment"]
         lines.append("Cross environment:")
@@ -372,13 +416,21 @@ def _summary_text(report, colors=None):
     for key, value in sorted(report["summary"]["language_coverage"].items()):
         lines.append("  {0}: {1}".format(key, value))
     lines.append("")
-    lines.append("Tools:")
-    lines.append(json.dumps(report["tools"], indent=2, sort_keys=True))
-    lines.append("")
-    lines.append("Symbol diagnostics:")
-    lines.append(json.dumps(
-        report["symbol_diagnostics"], indent=2, sort_keys=True))
-    lines.append("")
+    if verbose:
+        lines.append("Tools:")
+        lines.append(json.dumps(report["tools"], indent=2, sort_keys=True))
+        lines.append("")
+        lines.append("Symbol diagnostics:")
+        lines.append(json.dumps(
+            report["symbol_diagnostics"], indent=2, sort_keys=True))
+        lines.append("")
+    else:
+        lines.append("Tool discovery and symbol diagnostics omitted from "
+                     "console output;")
+        lines.append("see abi-summary.txt / abi-report.json, or re-run "
+                     "with VERBOSE=1.")
+        lines.append("")
+    _append_result_totals(lines, colors, report)
     return "\n".join(lines)
 
 
