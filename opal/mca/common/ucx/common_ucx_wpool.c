@@ -606,13 +606,16 @@ static void _tlocal_ctx_rec_cleanup(_ctx_record_t *ctx_rec)
         return;
     }
 
-    /* Remove worker from active and return to idle list. */
-    _wpool_put_winfo(wpool, winfo);
-
-    /* Remove the context record from the ctx list. */
+    /* Remove the context record from the ctx list before releasing the worker,
+     * so that flush and fence in other threads do not use endpoints that are
+     * being closed. They have nothing to wait for here, the worker flush above
+     * completed all operations. */
     opal_mutex_lock(&ctx_rec->gctx->mutex);
     opal_list_remove_item(&ctx_rec->gctx->ctx_records, &ctx_rec->super);
     opal_mutex_unlock(&ctx_rec->gctx->mutex);
+
+    /* Remove worker from active and return to idle list. */
+    _wpool_put_winfo(wpool, winfo);
 
     OBJ_RELEASE(ctx_rec);
 

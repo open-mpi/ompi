@@ -473,6 +473,7 @@ test/simple/create_from_group_first_msg
 test/simple/session_osc_rma
 test/simple/spawn_osc_rma
 test/simple/request_errors
+test/simple/osc_ucx_thread_exit_flush_mt
 test/simple/spawn_tree
 test/simple/init-exit77
 test/simple/mpi_info

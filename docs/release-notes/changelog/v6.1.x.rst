@@ -156,6 +156,10 @@ Open MPI version v6.1.0
 - ``osc/ucx`` no longer fails with ``Failed to set ctx_rec tls key`` once a
   few hundred windows exist on Linux.
 
+- ``osc/ucx`` no longer fails or crashes in a program initialized with
+  ``MPI_THREAD_MULTIPLE`` when a thread exits while another thread
+  flushes a window it has used.
+
 - **Build System**: Open MPI now requires Autoconf 2.69 or later for
   developers building from Git or modifying the build system. Released
   tarballs remain unaffected. This update enables adoption of modern
