@@ -12,6 +12,8 @@
 # the command.  If an unauthorised user attempts /backport, the bot replies
 # with an explanatory comment.  For valid commands it acknowledges with a 👀
 # reaction; invalid or unrecognised commands get a usage hint as a comment.
+# The Backport workflow then reports the outcome for each branch on the PR.
+# If handling the command fails, that is reported on the PR too.
 
 name: Backport slash command
 
@@ -169,4 +171,27 @@ jobs:
                               pr_number: process.env.PR_NUMBER,
                               branches:  process.env.BRANCHES,
                           },
+                      });
+
+            # If anything above failed, say so on the PR: otherwise the 👀
+            # reaction would be the only response, and the backport would
+            # silently never happen.  If the GitHub App token could not be
+            # created, fall back to the workflow's own token (this job may
+            # write issues).
+            - name: Report a failure to handle the command
+              if: failure() && contains(github.event.comment.body, '/backport')
+              uses: actions/github-script@v8
+              with:
+                  github-token: ${{ steps.app-token.outputs.token || github.token }}
+                  script: |
+                      const runUrl = `${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`;
+                      await github.rest.issues.createComment({
+                          owner:        context.repo.owner,
+                          repo:         context.repo.repo,
+                          issue_number: context.payload.issue.number,
+                          body: [
+                              '⚠️ **The `/backport` command failed, so no backport was started.**',
+                              '',
+                              `Details: [workflow run](${runUrl})`,
+                          ].join('\n'),
                       });

@@ -8,12 +8,21 @@
 #
 # 2. Manual (workflow_dispatch): After a PR has already been merged, trigger
 #    this workflow manually via the GitHub Actions UI, providing the PR number
-#    and a comma-separated list of target branches.
+#    and a comma-separated list of target branches.  The "/backport" comment
+#    command (backport-command.yaml) does this.
 #
 # For every successful cherry-pick, a new PR is opened against the target
-# branch and tagged with a "target:vX.Y.z" label.  If the cherry-pick
-# produces conflicts, a comment is posted on the original PR instead so a
-# developer can handle it manually.
+# branch and tagged with a "target:vX.Y.z" label.
+#
+# Every attempt reports back to the original PR with one comment per target
+# branch, whatever the outcome:
+#
+#   ✅  the backport PR was opened
+#   ℹ️  nothing to backport: the commits are already on the target branch
+#   ❌  a commit did not cherry-pick cleanly; it must be backported by hand
+#   🚫  the commits change GitHub Actions workflow files, which the bot's
+#       GitHub App is not allowed to push; it must be backported by hand
+#   ⚠️  anything else went wrong (with the failed step and a link to the run)
 
 name: Backport
 
@@ -51,19 +60,27 @@ jobs:
             matrix: ${{ steps.targets.outputs.matrix }}
             has_targets: ${{ steps.targets.outputs.has_targets }}
             pr_number: ${{ steps.targets.outputs.pr_number }}
+            error: ${{ steps.targets.outputs.error }}
         steps:
             - name: Determine backport targets
               id: targets
               uses: actions/github-script@v8
               with:
                   script: |
+                      // Record the reason before failing, so that the
+                      // report-prepare-failure job can tell the PR.
+                      function fail(message) {
+                          core.setOutput('error', message);
+                          core.setFailed(message);
+                      }
+
                       let branches = [];
                       let prNumber;
 
                       if (context.eventName === 'workflow_dispatch') {
                           prNumber = Number(context.payload.inputs.pr_number);
                           if (!Number.isFinite(prNumber) || prNumber <= 0 || !Number.isInteger(prNumber)) {
-                              core.setFailed(`Invalid pr_number: "${context.payload.inputs.pr_number}"`);
+                              fail(`Invalid pr_number: "${context.payload.inputs.pr_number}"`);
                               return;
                           }
                           branches = context.payload.inputs.branches
@@ -87,7 +104,7 @@ jobs:
                       const validBranchRe = /^[a-zA-Z0-9][a-zA-Z0-9._\-/]*$/;
                       const invalid = branches.filter(b => !validBranchRe.test(b));
                       if (invalid.length > 0) {
-                          core.setFailed(`Invalid branch name(s): ${invalid.join(', ')}`);
+                          fail(`Invalid branch name(s): ${invalid.join(', ')}`);
                           return;
                       }
                       branches = [...new Set(branches)];
@@ -101,6 +118,46 @@ jobs:
                       } else {
                           core.notice(`Will backport PR #${prNumber} to: ${branches.join(', ')}`);
                       }
+
+    # -------------------------------------------------------------------------
+    # If the targets could not be determined, say so on the original PR:
+    # otherwise the backport would silently never happen.
+    # -------------------------------------------------------------------------
+    report-prepare-failure:
+        name: Report a failure to prepare the backport
+        needs: prepare
+        if: always() && needs.prepare.result == 'failure'
+        runs-on: ubuntu-latest
+        permissions:
+            issues: write
+            pull-requests: write
+        steps:
+            - name: Comment on the original PR
+              uses: actions/github-script@v8
+              env:
+                  PR_NUMBER: ${{ github.event.pull_request.number || github.event.inputs.pr_number }}
+                  ERROR: ${{ needs.prepare.outputs.error }}
+              with:
+                  script: |
+                      const prNumber = Number(process.env.PR_NUMBER);
+                      const runUrl = `${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`;
+                      if (!Number.isInteger(prNumber) || prNumber <= 0) {
+                          core.warning(`Cannot report the failure: no valid PR number (${process.env.PR_NUMBER}).`);
+                          return;
+                      }
+                      const reason = process.env.ERROR || 'see the workflow run for details';
+                      await github.rest.issues.createComment({
+                          owner:        context.repo.owner,
+                          repo:         context.repo.repo,
+                          issue_number: prNumber,
+                          body: [
+                              '⚠️ **Backport could not start.**',
+                              '',
+                              `Reason: ${reason}`,
+                              '',
+                              `Details: [workflow run](${runUrl})`,
+                          ].join('\n'),
+                      });
 
     # -------------------------------------------------------------------------
     # One job per target branch.  All branches run in parallel; a failure on
@@ -130,12 +187,14 @@ jobs:
                   private-key: ${{ secrets.APP_PRIVATE_KEY }}
 
             - name: Checkout repository (full history)
+              id: checkout
               uses: actions/checkout@v6
               with:
                   fetch-depth: 0
                   token: ${{ steps.app-token.outputs.token }}
 
             - name: Configure git identity
+              id: git_identity
               run: |
                   git config user.name  "${{ steps.app-token.outputs.app-slug }}[bot]"
                   git config user.email "${{ steps.app-token.outputs.app-slug }}[bot]@users.noreply.github.com"
@@ -168,7 +227,7 @@ jobs:
                       core.setOutput('commits', shas.join(' '));
 
             # Verify the target release branch actually exists before doing any
-            # work.  Post a comment and skip if it does not.
+            # work.  The report step tells the PR if it does not.
             - name: Validate target branch exists
               id: validate
               uses: actions/github-script@v8
@@ -184,18 +243,24 @@ jobs:
                           core.setOutput('branch_exists', 'true');
                       } catch (err) {
                           if (err.status !== 404) throw err;
-                          await github.rest.issues.createComment({
-                              owner:        context.repo.owner,
-                              repo:         context.repo.repo,
-                              issue_number: Number(process.env.PR_NUMBER),
-                              body: `⚠️ Cannot backport to \`${process.env.TARGET_BRANCH}\`: branch does not exist in this repository.`,
-                          });
                           core.setOutput('branch_exists', 'false');
                       }
 
             # Cherry-pick every commit from the PR onto a new branch based on
-            # the target release branch.  Push the branch on success; set a
-            # flag on conflict so the next step can report the failure.
+            # the target release branch, and push it.  What happened is recorded
+            # in files in ${RUNNER_TEMP}/backport-report, which the last step
+            # reads to report back to the original PR.  Every expected outcome
+            # is recorded in the file (and step output) "result":
+            #
+            #   pushed            ready for a PR
+            #   nothing           every commit is already on the target branch
+            #   conflict          a commit did not cherry-pick cleanly
+            #   workflows         the push was refused because the commits
+            #                     change GitHub Actions workflow files
+            #   push_failed       the push failed for another reason
+            #
+            # Anything unexpected makes the step fail, which the report step
+            # also tells the PR about.
             - name: Cherry-pick commits onto backport branch
               id: cherry_pick
               if: steps.validate.outputs.branch_exists == 'true'
@@ -203,6 +268,16 @@ jobs:
                   COMMITS: ${{ steps.pr_meta.outputs.commits }}
               run: |
                   set -euo pipefail
+
+                  REPORT_DIR="${RUNNER_TEMP}/backport-report"
+                  mkdir -p "${REPORT_DIR}"
+                  : > "${REPORT_DIR}/applied"
+                  : > "${REPORT_DIR}/dropped"
+
+                  finish() {
+                      echo "$1" > "${REPORT_DIR}/result"
+                      echo "result=$1" >> "$GITHUB_OUTPUT"
+                  }
 
                   # Resolve a unique branch name.  The counter handles the common
                   # case of re-running a backport; the push-retry below handles the
@@ -218,14 +293,13 @@ jobs:
                       counter=$((counter + 1))
                       BACKPORT_BRANCH="${BASE_BRANCH}-${counter}"
                   done
-                  echo "backport_branch=${BACKPORT_BRANCH}" >> "$GITHUB_OUTPUT"
 
                   git fetch origin "${TARGET_BRANCH}"
                   git checkout -b "${BACKPORT_BRANCH}" "origin/${TARGET_BRANCH}"
 
-                  cherry_pick_failed=false
-                  failed_sha=""
+                  failed=false
                   for sha in $COMMITS; do
+                      line="${sha} $(git log -1 --format=%s "${sha}")"
                       echo "Cherry-picking ${sha} ..."
 
                       # Detect merge commits (more than one parent) and cherry-pick
@@ -233,63 +307,78 @@ jobs:
                       parent_count=$(git cat-file -p "${sha}" | grep -c '^parent ' || true)
                       if [ "${parent_count}" -gt 1 ]; then
                           echo "  Merge commit detected, using -m 1"
-                          cherry_flags="-m 1"
+                          cherry_flags=(-m 1)
                       else
-                          cherry_flags=""
+                          cherry_flags=()
                       fi
 
-                      # --empty=drop silently skips commits already applied to the
-                      # target branch rather than recording a no-op empty commit.
-                      if ! git cherry-pick --empty=drop -x ${cherry_flags} "${sha}"; then
-                          cherry_pick_failed=true
-                          failed_sha="${sha}"
+                      # --empty=drop skips commits already applied to the
+                      # target branch rather than recording a no-op empty
+                      # commit; the report lists them.
+                      before=$(git rev-parse HEAD)
+                      if git -c advice.mergeConflict=false cherry-pick --empty=drop -x "${cherry_flags[@]}" "${sha}" > "${REPORT_DIR}/git_output" 2>&1; then
+                          cat "${REPORT_DIR}/git_output"
+                          if [ "$(git rev-parse HEAD)" != "${before}" ]; then
+                              echo "${line}" >> "${REPORT_DIR}/applied"
+                          elif [ "${parent_count}" -le 1 ]; then
+                              # (An empty merge commit is not worth a mention.)
+                              echo "${line}" >> "${REPORT_DIR}/dropped"
+                          fi
+                      else
+                          cat "${REPORT_DIR}/git_output"
+                          failed=true
+                          echo "${line}" > "${REPORT_DIR}/failed"
+                          git diff --name-only --diff-filter=U > "${REPORT_DIR}/conflicts" || true
                           git cherry-pick --abort 2>/dev/null || true
                           break
                       fi
                   done
 
-                  echo "cherry_pick_failed=${cherry_pick_failed}" >> "$GITHUB_OUTPUT"
-                  echo "failed_sha=${failed_sha}"               >> "$GITHUB_OUTPUT"
-
-                  if [ "${cherry_pick_failed}" = "false" ]; then
-                      # If every commit was already present in the target branch,
-                      # cherry-pick dropped them all and HEAD hasn't moved.
-                      new_commits=$(git rev-list --count "origin/${TARGET_BRANCH}..HEAD")
-                      if [ "${new_commits}" -eq 0 ]; then
-                          echo "nothing_to_backport=true" >> "$GITHUB_OUTPUT"
-                      else
-                          echo "nothing_to_backport=false" >> "$GITHUB_OUTPUT"
-                          # Push; on a naming collision from a concurrent run, fall back
-                          # to a name that includes the unique run ID.
-                          if ! git push origin "${BACKPORT_BRANCH}" 2>/dev/null; then
-                              BACKPORT_BRANCH="${BASE_BRANCH}-${GITHUB_RUN_ID}"
-                              git branch -m "${BACKPORT_BRANCH}"
-                              git push origin "${BACKPORT_BRANCH}"
-                              echo "backport_branch=${BACKPORT_BRANCH}" >> "$GITHUB_OUTPUT"
-                          fi
-                      fi
+                  if [ "${failed}" = "true" ]; then
+                      finish conflict
+                      exit 0
                   fi
 
-            # All commits were already present in the target branch — no PR needed.
-            - name: Comment when nothing to backport
-              if: steps.cherry_pick.outputs.nothing_to_backport == 'true'
-              uses: actions/github-script@v8
-              with:
-                  github-token: ${{ steps.app-token.outputs.token }}
-                  script: |
-                      await github.rest.issues.createComment({
-                          owner:        context.repo.owner,
-                          repo:         context.repo.repo,
-                          issue_number: Number(process.env.PR_NUMBER),
-                          body: `ℹ️ All commits from this PR are already present in \`${process.env.TARGET_BRANCH}\` — no backport needed.`,
-                      });
-                      core.notice(`Nothing to backport to ${process.env.TARGET_BRANCH} — all commits already present.`);
+                  # If every commit was already present in the target branch,
+                  # cherry-pick dropped them all and HEAD hasn't moved.
+                  if [ "$(git rev-list --count "origin/${TARGET_BRANCH}..HEAD")" -eq 0 ]; then
+                      finish nothing
+                      exit 0
+                  fi
+
+                  # A GitHub App needs the "workflows" permission to push
+                  # changes to .github/workflows/; ours does not have it.
+                  git diff --name-only "origin/${TARGET_BRANCH}..HEAD" -- .github/workflows \
+                      > "${REPORT_DIR}/workflow_files"
+
+                  # Push; on a naming collision from a concurrent run, fall back
+                  # to a name that includes the unique run ID.
+                  if ! git push origin "${BACKPORT_BRANCH}" 2> "${REPORT_DIR}/push_error"; then
+                      cat "${REPORT_DIR}/push_error"
+                      if grep -qF "without \`workflows\` permission" "${REPORT_DIR}/push_error"; then
+                          finish workflows
+                          exit 0
+                      fi
+                      BACKPORT_BRANCH="${BASE_BRANCH}-${GITHUB_RUN_ID}"
+                      git branch -m "${BACKPORT_BRANCH}"
+                      if ! git push origin "${BACKPORT_BRANCH}" 2> "${REPORT_DIR}/push_error"; then
+                          cat "${REPORT_DIR}/push_error"
+                          if grep -qF "without \`workflows\` permission" "${REPORT_DIR}/push_error"; then
+                              finish workflows
+                          else
+                              finish push_failed
+                          fi
+                          exit 0
+                      fi
+                  fi
+                  echo "backport_branch=${BACKPORT_BRANCH}" >> "$GITHUB_OUTPUT"
+                  echo "${BACKPORT_BRANCH}" > "${REPORT_DIR}/branch"
+                  finish pushed
 
             # Open a PR against the target branch and attach the target:* label.
             - name: Create backport PR
-              if: >-
-                  steps.cherry_pick.outputs.cherry_pick_failed == 'false' &&
-                  steps.cherry_pick.outputs.nothing_to_backport == 'false'
+              id: create_pr
+              if: steps.cherry_pick.outputs.result == 'pushed'
               uses: actions/github-script@v8
               env:
                   ORIGINAL_TITLE: ${{ steps.pr_meta.outputs.title }}
@@ -345,6 +434,8 @@ jobs:
                           head:  process.env.BACKPORT_BRANCH,
                           base:  targetBranch,
                       });
+                      core.setOutput('number', String(newPR.number));
+                      core.setOutput('url',    newPR.html_url);
 
                       await github.rest.issues.addLabels({
                           owner:        context.repo.owner,
@@ -355,37 +446,153 @@ jobs:
 
                       core.notice(`Opened backport PR #${newPR.number}: ${newPR.html_url}`);
 
-            # If cherry-pick failed, leave a comment on the original PR so a
-            # developer knows to create the backport manually.
-            - name: Comment on cherry-pick failure
-              if: steps.cherry_pick.outputs.cherry_pick_failed == 'true'
+            # Always tell the original PR what happened, whatever it was.  If
+            # the GitHub App token could not be created, fall back to the
+            # workflow's own token (this job may write issues).
+            - name: Report back to the original PR
+              if: always()
               uses: actions/github-script@v8
               env:
-                  FAILED_SHA: ${{ steps.cherry_pick.outputs.failed_sha }}
+                  COMMITS:        ${{ steps.pr_meta.outputs.commits }}
+                  BRANCH_EXISTS:  ${{ steps.validate.outputs.branch_exists }}
+                  BACKPORT_PR:    ${{ steps.create_pr.outputs.number }}
+                  STEP_OUTCOMES: >-
+                      [["Generate GitHub App token", "${{ steps.app-token.outcome }}"],
+                       ["Checkout repository (full history)", "${{ steps.checkout.outcome }}"],
+                       ["Configure git identity", "${{ steps.git_identity.outcome }}"],
+                       ["Fetch PR metadata", "${{ steps.pr_meta.outcome }}"],
+                       ["Validate target branch exists", "${{ steps.validate.outcome }}"],
+                       ["Cherry-pick commits onto backport branch", "${{ steps.cherry_pick.outcome }}"],
+                       ["Create backport PR", "${{ steps.create_pr.outcome }}"]]
               with:
-                  github-token: ${{ steps.app-token.outputs.token }}
+                  github-token: ${{ steps.app-token.outputs.token || github.token }}
                   script: |
-                      const prNumber     = Number(process.env.PR_NUMBER);
-                      const targetBranch = process.env.TARGET_BRANCH;
-                      const failedSha    = process.env.FAILED_SHA;
+                      const fs = require('fs');
+                      const path = require('path');
+
+                      const prNumber = Number(process.env.PR_NUMBER);
+                      const target   = process.env.TARGET_BRANCH;
+                      const dir      = path.join(process.env.RUNNER_TEMP, 'backport-report');
+                      const runUrl   = `${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`;
+
+                      // Contents of a file written by the cherry-pick step
+                      // ('' if it does not exist).
+                      const read = name => {
+                          try {
+                              return fs.readFileSync(path.join(dir, name), 'utf8').trim();
+                          } catch (err) {
+                              return '';
+                          }
+                      };
+                      // GitHub refuses a comment longer than 65536 characters,
+                      // which would leave the PR without a report.  Keep the
+                      // lists short, and cut off the whole report if it is
+                      // still too long (see below).
+                      const clip = (text, max = 200) =>
+                          text.length > max ? text.slice(0, max) + '...' : text;
+                      const capped = (items, max = 30) => items.length <= max ? items :
+                          [...items.slice(0, max), `... and ${items.length - max} more`];
+                      // "<sha> <subject>" lines, with the SHA abbreviated.
+                      const commits = name => read(name).split('\n').filter(Boolean)
+                          .map(l => clip(`${l.slice(0, 10)} ${l.slice(41)}`));
+                      const files = name => capped(read(name).split('\n').filter(Boolean)
+                          .map(f => `- \`${clip(f)}\``));
+                      // Show text verbatim, so that (for example) an "@name" in
+                      // a commit subject does not notify anyone.
+                      const verbatim = text => ['', '```', ...[text].flat(), '```'];
+                      // Keep the end of long tool output, where the error is.
+                      const tail = (text, max = 3000) =>
+                          text.length > max ? '[...]\n' + text.slice(-max) : text;
+                      const details = (summary, text) => !text ? [] : [
+                          '', '<details>', `<summary>${summary}</summary>`,
+                          ...verbatim(tail(text)), '', '</details>',
+                      ];
+                      const manual = (extra) => [
+                          '',
+                          'To backport it by hand:',
+                          '',
+                          '```bash',
+                          `git fetch origin ${target}`,
+                          `git checkout -b backport/pr-${prNumber}-to-${target} origin/${target}`,
+                          `git cherry-pick -x ${(process.env.COMMITS || '<commits of this PR>').trim()}`,
+                          ...extra,
+                          '```',
+                          '',
+                          `Then push the branch to your fork and open a pull request against \`${target}\`.`,
+                      ];
+
+                      const result = read('result');
+                      const lines = [];
+                      // Everything but a new PR or nothing to do is a failure.
+                      let failed = true;
+                      if (process.env.BRANCH_EXISTS === 'false') {
+                          lines.push(`⚠️ **Cannot backport to \`${target}\`: the branch does not exist in this repository.**`);
+                      } else if (result === 'pushed' && process.env.BACKPORT_PR) {
+                          failed = false;
+                          lines.push(`✅ **Backport to \`${target}\`: #${process.env.BACKPORT_PR}**`,
+                                     '', `Cherry-picked ${commits('applied').length} commit(s).`);
+                          const dropped = commits('dropped');
+                          if (dropped.length > 0) {
+                              lines.push('', `Already on \`${target}\`, so not included:`, ...verbatim(capped(dropped)));
+                          }
+                      } else if (result === 'nothing') {
+                          failed = false;
+                          lines.push(`ℹ️ **Nothing to backport to \`${target}\`: every commit of this PR is already there.**`);
+                      } else if (result === 'conflict') {
+                          const conflicts = files('conflicts');
+                          const applied = commits('applied');
+                          lines.push(`❌ **Automatic backport to \`${target}\` failed: a commit does not cherry-pick cleanly.**`,
+                                     '', 'This commit could not be cherry-picked:', ...verbatim(commits('failed')));
+                          if (conflicts.length > 0) {
+                              lines.push('', 'Conflicting files:', '', ...conflicts);
+                          }
+                          if (applied.length > 0) {
+                              lines.push('', 'These commits before it cherry-picked cleanly:', ...verbatim(capped(applied)));
+                          }
+                          lines.push(...manual(['# resolve the conflicts, then: git cherry-pick --continue']));
+                          lines.push(...details('Output of git cherry-pick', read('git_output')));
+                      } else if (result === 'workflows') {
+                          lines.push(`🚫 **Automatic backport to \`${target}\` failed: this PR changes GitHub Actions workflow files.**`,
+                                     '',
+                                     'The commits cherry-pick cleanly, but the backport bot is not allowed to push changes to these files:',
+                                     '', ...files('workflow_files'),
+                                     ...manual([]));
+                          lines.push(...details('Output of git push', read('push_error')));
+                      } else if (result === 'push_failed') {
+                          lines.push(`⚠️ **Automatic backport to \`${target}\` failed: the backport branch could not be pushed.**`,
+                                     ...manual([]));
+                          lines.push(...details('Output of git push', read('push_error')));
+                      } else if (result === 'pushed') {
+                          const branch = read('branch');
+                          lines.push(`⚠️ **Automatic backport to \`${target}\` failed: the backport branch was pushed, but the pull request could not be opened.**`,
+                                     '',
+                                     `To open it by hand, go to ${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/compare/${target}...${branch}?expand=1`);
+                      } else {
+                          const failedStep = JSON.parse(process.env.STEP_OUTCOMES)
+                              .find(([name, outcome]) => outcome === 'failure');
+                          lines.push(`⚠️ **Automatic backport to \`${target}\` failed` +
+                                     (failedStep ? ` in step "${failedStep[0]}".**` : '.**'));
+                      }
+                      // The outcome comes first and the link to the run last,
+                      // so both survive cutting off a report that is too long.
+                      let body = lines.join('\n');
+                      const maxBody = 60000;
+                      if (body.length > maxBody) {
+                          body = body.slice(0, maxBody);
+                          if ((body.match(/^```/gm) || []).length % 2 === 1) {
+                              body += '\n```';
+                          }
+                          body += '\n\n[... the rest of this report is too long to show; see the workflow run ...]';
+                      }
+                      body += `\n\nDetails: [workflow run](${runUrl})`;
 
                       await github.rest.issues.createComment({
                           owner:        context.repo.owner,
                           repo:         context.repo.repo,
                           issue_number: prNumber,
-                          body: [
-                              `⚠️ **Automatic backport to \`${targetBranch}\` failed.**`,
-                              '',
-                              `Cherry-pick of commit ${failedSha} produced conflicts.`,
-                              'Please create the backport manually:',
-                              '',
-                              '```bash',
-                              `git fetch origin ${targetBranch}`,
-                              `git checkout -b backport/pr-${prNumber}-to-${targetBranch} origin/${targetBranch}`,
-                              `git cherry-pick -x <commits>`,
-                              `git push origin backport/pr-${prNumber}-to-${targetBranch}`,
-                              '```',
-                          ].join('\n'),
+                          body,
                       });
-
-                      core.warning(`Cherry-pick to ${targetBranch} failed at ${failedSha} — manual backport required.`);
+                      // Also make the run itself show the failure.
+                      if (failed) {
+                          core.setFailed(lines[0].replace(/\*\*/g, ''));
+                      }
