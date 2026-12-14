@@ -95,6 +95,14 @@ basically contains a concatenation of all fully expanded C templates.
 These files contain preprocessing directives to ensure they can support
 compilers with and without TS 29113 support, allowing use of
 ``CFI_cdesc_t`` types when available (see `Fortran 2018`_ for more details).
+The generated files are distributed in tarballs, which may be built with
+another Fortran compiler than the one that generated them, so what they
+contain must not depend on ``configure``.  The Fortran files therefore have
+both variants of each procedure with choice buffers, selected by ``#if
+OMPI_FORTRAN_HAVE_TS`` (from ``configure-fortran-output.h``): the TS 29113
+one (e.g. ``MPI_Send_f08ts``) and the ignore-TKR one (``MPI_Send_f08``).
+The C wrappers take such buffers as ``OMPI_CFI_BUFFER *``, which
+``ompi/mpi/fortran/use-mpi-f08/base/ts.h`` defines for either case.
 
 .. _Fortran 2018: https://fortranwiki.org/fortran/show/Fortran+2018
 
@@ -264,7 +272,12 @@ declarations live in generated ``.h.in`` files under
    with correct ``!DIR$ IGNORE_TKR`` directives. This file is compiled twice
    during the build: once with ``OMPI_BUILD_MPI_PROFILING`` defined to
    generate ``PMPI_*`` interfaces, and once without the define to generate
-   ``MPI_*`` interfaces.
+   ``MPI_*`` interfaces.  As for ``use mpi_f08``, a procedure with choice
+   buffers has both variants: the TS 29113 one (e.g.
+   ``MPI_Comm_attach_buffer_FTS``), which
+   ``use-mpi-ignore-tkr/api_f90_generated.F90`` implements and only TS
+   builds compile, and the ignore-TKR one (``MPI_Comm_attach_buffer``),
+   which the ``mpif.h`` bindings implement.
 
 3. **Check PMPI support:** Verify both ``MPI_*`` and ``PMPI_*`` interfaces
    are generated for the new function.
