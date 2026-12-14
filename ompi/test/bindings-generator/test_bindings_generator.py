@@ -28,6 +28,7 @@ under `make check` (wired into check-local) and therefore in CI.
 Keep this module Python 3.7 compatible.
 """
 
+import argparse
 import io
 import os
 from pathlib import Path
@@ -45,6 +46,7 @@ _TEST_DIR = Path(os.path.dirname(os.path.abspath(__file__)))
 _TOP_SRCDIR = _TEST_DIR.parent.parent.parent
 _BINDINGS_DIR = _TOP_SRCDIR / 'ompi' / 'mpi' / 'bindings'
 _C_TEMPLATE_DIR = _TOP_SRCDIR / 'ompi' / 'mpi' / 'c'
+_F08_TEMPLATE_DIR = _TOP_SRCDIR / 'ompi' / 'mpi' / 'fortran' / 'use-mpi-f08'
 _MPI_H_IN = _TOP_SRCDIR / 'ompi' / 'include' / 'mpi.h.in'
 
 sys.path.insert(0, str(_BINDINGS_DIR))
@@ -54,7 +56,7 @@ sys.path.insert(0, str(_BINDINGS_DIR))
 # has a main() guard, so importing it here runs no work and needs neither
 # pympistandard nor any command-line arguments.
 import c_header                                         # noqa: E402
-from ompi_bindings import c, consts, util               # noqa: E402
+from ompi_bindings import c, consts, fortran, util      # noqa: E402
 from ompi_bindings.c_type import Type                   # noqa: E402
 from ompi_bindings.parser import Parameter, Prototype, ReturnType, SourceTemplate  # noqa: E402
 
@@ -541,6 +543,118 @@ class TestAbiHeaderOmitsDeprecatedFeatures(unittest.TestCase):
                     self.assertNotRegex(
                         text, r'\bP?%s(?:%s)?\b' % (
                             re.escape(name), consts.ABI_INTERNAL_SUFFIX))
+
+
+class TestTsVariants(unittest.TestCase):
+    """The generated Fortran does not depend on TS 29113 support.
+
+    The generated files are distributed, so a build must be able to use
+    them whatever its Fortran compiler: procedures with choice buffers come
+    in both variants, chosen by OMPI_FORTRAN_HAVE_TS.
+    """
+
+    def setUp(self):
+        # Without pympistandard, the generator keeps the template's names;
+        # do not leave that cached for other tests.
+        self.saved_names = fortran._STANDARD_PARAMETER_NAMES
+        fortran._STANDARD_PARAMETER_NAMES = None
+
+    def tearDown(self):
+        fortran._STANDARD_PARAMETER_NAMES = self.saved_names
+
+    @staticmethod
+    def generate(function, template_name, fort_std, lang=None):
+        args = argparse.Namespace(prototype_files=[str(_F08_TEMPLATE_DIR / template_name)],
+                                  fort_std=fort_std, pympistd_dir=None, lang=lang)
+        buf = io.StringIO()
+        function(args, util.OutputFile(buf))
+        return buf.getvalue()
+
+    def branches(self, text):
+        """Return the text of the TS and of the non-TS branches."""
+        self.assertEqual(text.count('#if OMPI_FORTRAN_HAVE_TS\n'),
+                         text.count('#endif /* OMPI_FORTRAN_HAVE_TS */\n'))
+        ts, no_ts = [], []
+        for block in text.split('#if OMPI_FORTRAN_HAVE_TS\n')[1:]:
+            block = block.split('#endif /* OMPI_FORTRAN_HAVE_TS */\n')[0]
+            a, b = block.split('#else\n')
+            ts.append(a)
+            no_ts.append(b)
+        return ''.join(ts), ''.join(no_ts)
+
+    def assertDifferOnlyInNames(self, ts, no_ts, names):
+        """Check that the variants are the same once the TS names are
+        replaced by the others.
+
+        names maps the TS names to the others.  The #define lines are
+        skipped: the profiling rename macros are checked by name, and use
+        mpi's TS variant renames the generic name as well as the _FTS one.
+        Whitespace is collapsed, as the continuation lines are aligned
+        with the name.
+        """
+        for ts_name, name in names.items():
+            ts = re.sub(r'\b%s\b' % re.escape(ts_name), name, ts)
+
+        def normalize(text):
+            return [' '.join(line.split()) for line in text.splitlines()
+                    if not line.startswith('#define ')]
+
+        self.assertEqual(normalize(ts), normalize(no_ts))
+
+    def test_interfaces_with_buffers(self):
+        for fort_std, names in (('f08', {'MPI_Send_f08ts': 'MPI_Send_f08',
+                                         'MPI_Send_c_f08ts': 'MPI_Send_c_f08'}),
+                                ('f90', {'MPI_Send_FTS': 'MPI_Send'})):
+            with self.subTest(fort_std=fort_std):
+                text = self.generate(fortran.generate_interface, 'send_ts.c.in', fort_std)
+                ts, no_ts = self.branches(text)
+                for ts_name, name in names.items():
+                    self.assertIn(f'subroutine {ts_name}(', ts)
+                    self.assertIn(f'subroutine {name}(', no_ts)
+                    self.assertNotIn(ts_name, no_ts)
+                    # The profiling rename macros too
+                    self.assertIn(f'#define {ts_name} P{ts_name}\n', ts)
+                    self.assertIn(f'#define {name} P{name}\n', no_ts)
+                self.assertDifferOnlyInNames(ts, no_ts, names)
+
+    def test_mpi_f08_procedures_with_buffers(self):
+        names = {'MPI_Send_f08ts': 'MPI_Send_f08', 'MPI_Send_c_f08ts': 'MPI_Send_c_f08'}
+        ts, no_ts = self.branches(self.generate(fortran.generate_code, 'send_ts.c.in', 'f08',
+                                                lang='fortran'))
+        for ts_name, name in names.items():
+            self.assertIn(f'subroutine {ts_name}(', ts)
+            self.assertIn(f'subroutine {name}(', no_ts)
+        self.assertDifferOnlyInNames(ts, no_ts, names)
+
+    def test_undefined_guard_is_an_error(self):
+        # An undefined OMPI_FORTRAN_HAVE_TS must not silently select the
+        # ignore-TKR variants.
+        check = '#if !defined(OMPI_FORTRAN_HAVE_TS)\n#error '
+        for fort_std in ('f08', 'f90'):
+            with self.subTest(fort_std=fort_std):
+                self.assertIn(check, self.generate(fortran.generate_interface,
+                                                   'send_ts.c.in', fort_std))
+        self.assertIn(check, self.generate(fortran.generate_code, 'send_ts.c.in', 'f08',
+                                           lang='fortran'))
+
+    def test_no_buffers_no_variants(self):
+        for fort_std in ('f08', 'f90'):
+            with self.subTest(fort_std=fort_std):
+                text = self.generate(fortran.generate_interface, 'status_get_tag.c.in', fort_std)
+                self.assertNotIn('#if OMPI_FORTRAN_HAVE_TS\n', text)
+
+    def test_use_mpi_procedures_are_ts_only(self):
+        # Only TS builds compile them, so they need no variants
+        text = self.generate(fortran.generate_code, 'send_ts.c.in', 'f90', lang='fortran')
+        self.assertNotIn('#if OMPI_FORTRAN_HAVE_TS\n', text)
+        self.assertIn('subroutine MPI_Send_FTS(', text)
+
+    def test_c_wrappers_do_not_vary(self):
+        for fort_std in ('f08', 'f90'):
+            with self.subTest(fort_std=fort_std):
+                text = self.generate(fortran.generate_code, 'send_ts.c.in', fort_std, lang='c')
+                self.assertNotIn('#if OMPI_FORTRAN_HAVE_TS\n', text)
+                self.assertIn('OMPI_CFI_BUFFER *', text)
 
 
 if __name__ == '__main__':
