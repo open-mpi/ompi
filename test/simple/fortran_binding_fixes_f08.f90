@@ -1,6 +1,8 @@
 ! -*- f90 -*-
 !
 ! Copyright (c) 2026      Jeffrey M. Squyres.  All rights reserved.
+! Copyright (c) 2026      Triad National Security, LLC. All rights
+!                         reserved.
 ! $COPYRIGHT$
 !
 ! Additional copyrights may follow
@@ -25,6 +27,9 @@
 ! - attribute get/set report invalid handles and keyvals as errors
 ! - MPI_Startall with count 0 succeeds; a negative count is MPI_ERR_ARG
 ! - MPI_Graph_create with nnodes = 0 succeeds
+! - a zero-count in-place MPI_Ialltoallw / MPI_Alltoallw_init (mpi_f08
+!   and mpif.h) does not store the converted datatype arrays in a
+!   request that cannot hold them
 !
 ! Run with any number of processes, e.g. mpirun -np 2.
 !
@@ -61,6 +66,9 @@ program fortran_binding_fixes_f08
     type(MPI_Request) :: reqs(1)
     type(MPI_Comm) :: graph
     integer :: gindex(1), gedges(1)
+    integer, allocatable :: aw_counts(:), aw_displs(:)
+    type(MPI_Datatype), allocatable :: aw_types(:)
+    integer, asynchronous :: aw_buf(1)
 
     nfail = 0
     call MPI_Init()
@@ -271,6 +279,34 @@ program fortran_binding_fixes_f08
     if (ierr /= MPI_SUCCESS) nfail = nfail + 1
     call report('graph_create nnodes=0', nfail)
 
+    ! zero-count in-place alltoallw: coll/libnbc returns a request that
+    ! cannot hold the converted datatype arrays (ompi_request_empty, or
+    ! a persistent no-op request)
+    allocate(aw_counts(nprocs), aw_displs(nprocs), aw_types(nprocs))
+    aw_counts = 0
+    aw_displs = 0
+    aw_types = MPI_INTEGER
+    call MPI_Ialltoallw(MPI_IN_PLACE, aw_counts, aw_displs, aw_types, aw_buf, &
+                        aw_counts, aw_displs, aw_types, MPI_COMM_WORLD, req, ierr)
+    if (ierr /= MPI_SUCCESS) then
+        nfail = nfail + 1
+    else
+        call MPI_Wait(req, MPI_STATUS_IGNORE)
+    end if
+    call MPI_Alltoallw_init(MPI_IN_PLACE, aw_counts, aw_displs, aw_types, aw_buf, &
+                            aw_counts, aw_displs, aw_types, MPI_COMM_WORLD, &
+                            MPI_INFO_NULL, req, ierr)
+    if (ierr /= MPI_SUCCESS) then
+        nfail = nfail + 1
+    else
+        call MPI_Start(req)
+        call MPI_Wait(req, MPI_STATUS_IGNORE)
+        call MPI_Request_free(req)
+    end if
+    deallocate(aw_counts, aw_displs, aw_types)
+    call alltoallw_init_in_place_mpifh(nfail)
+    call report('zero-count in-place alltoallw', nfail)
+
     call MPI_Finalize()
     if (nfail /= 0) stop 1
 
@@ -304,3 +340,29 @@ contains
         end if
     end subroutine report
 end program fortran_binding_fixes_f08
+
+! The mpif.h bindings have their own MPI_ALLTOALLW_INIT wrapper.
+subroutine alltoallw_init_in_place_mpifh(nfail)
+    implicit none
+    include 'mpif.h'
+    integer, intent(inout) :: nfail
+    integer :: nprocs, req, ierr
+    integer, allocatable :: counts(:), displs(:), types(:)
+    integer :: buf(1)
+
+    call MPI_Comm_size(MPI_COMM_WORLD, nprocs, ierr)
+    allocate(counts(nprocs), displs(nprocs), types(nprocs))
+    counts = 0
+    displs = 0
+    types = MPI_INTEGER
+    call MPI_Alltoallw_init(MPI_IN_PLACE, counts, displs, types, buf, counts, &
+                            displs, types, MPI_COMM_WORLD, MPI_INFO_NULL, req, ierr)
+    if (ierr /= MPI_SUCCESS) then
+        nfail = nfail + 1
+    else
+        call MPI_Start(req, ierr)
+        call MPI_Wait(req, MPI_STATUS_IGNORE, ierr)
+        call MPI_Request_free(req, ierr)
+    end if
+    deallocate(counts, displs, types)
+end subroutine alltoallw_init_in_place_mpifh

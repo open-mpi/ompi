@@ -12,7 +12,7 @@
  * Copyright (c) 2014-2020 Research Organization for Information Science
  *                         and Technology (RIST).  All rights reserved.
  * Copyright (c) 2024      NVIDIA CORPORATION. All rights reserved.
- * Copyright (c) 2025      Triad National Security, LLC. All rights
+ * Copyright (c) 2025-2026 Triad National Security, LLC. All rights
  *                         reserved.
  * $COPYRIGHT$
  *
@@ -115,40 +115,16 @@ ompi_coll_base_nbc_reserve_tags(ompi_communicator_t* comm, int32_t reserve)
 }
 
 /**
- * Append an array to a request object to be freed upon completion
- * of the associated operation.
- * The request object must be of type ompi_coll_base_nbc_request_t.
+ * Hand an array over to a request object, to be freed upon completion
+ * of the associated operation (or when a persistent request is freed;
+ * see ompi_coll_base_add_release_arrays_cb()).
+ *
+ * Any request can be passed, but only an ompi_coll_base_nbc_request_t
+ * can store the array.  For other requests, the array is freed right
+ * away if the request no longer needs it, and leaked otherwise.
  */
-__opal_attribute_always_inline__ static inline int
-ompi_coll_base_append_array_to_release(struct ompi_request_t *req, void *array_ptr)
-{
-    int i, ret = OMPI_SUCCESS;
-    struct ompi_coll_base_nbc_request_t *request = (struct ompi_coll_base_nbc_request_t *)req;
-
-    /*
-     * important sanity check - doing steps below on a non-libnbc request can lead
-     * to difficult to debug memory corruption problems
-     */
-    assert(request->super.req_type == OMPI_REQUEST_COLL);
-
-    for(i = 0; i < OMPI_REQ_NB_RELEASE_ARRAYS; i++ ) {
-        if (0 == request->data.release_arrays[i]) {
-            break;
-        }
-    }
-
-    if (OMPI_REQ_NB_RELEASE_ARRAYS > i) {
-        request->data.release_arrays[i] = (intptr_t) array_ptr;
-        ++i;
-        if (OMPI_REQ_NB_RELEASE_ARRAYS > i) {
-            request->data.release_arrays[i] = 0;
-        }
-    } else {
-        ret = OMPI_ERR_OUT_OF_RESOURCE;
-    }
-
-    return ret;
-}
+OMPI_DECLSPEC int ompi_coll_base_append_array_to_release(struct ompi_request_t *req,
+                                                         void *array_ptr);
 
 typedef struct ompi_coll_base_nbc_request_t ompi_coll_base_nbc_request_t;
 

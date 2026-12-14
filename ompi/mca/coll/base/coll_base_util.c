@@ -14,7 +14,7 @@
  * Copyright (c) 2023-2026 Jeffrey M. Squyres.  All rights reserved.
  *
  * Copyright (c) 2024      NVIDIA CORPORATION. All rights reserved.
- * Copyright (c) 2025      Triad National Security, LLC. All rights
+ * Copyright (c) 2025-2026 Triad National Security, LLC. All rights
  *                         reserved.
  *
  * $COPYRIGHT$
@@ -444,11 +444,65 @@ int ompi_coll_base_retain_datatypes_w( ompi_request_t *req,
     return OMPI_SUCCESS;
 }
 
+/*
+ * Whether a request that is not an ompi_coll_base_nbc_request_t is done
+ * with the arrays handed to it: a nonblocking request that has already
+ * completed (e.g., ompi_request_empty), or a persistent no-op request,
+ * which never starts an operation.
+ */
+static bool arrays_unused(ompi_request_t *req)
+{
+    if (req->req_persistent) {
+        return OMPI_REQUEST_NOOP == req->req_type;
+    }
+    return REQUEST_COMPLETE(req);
+}
+
+int ompi_coll_base_append_array_to_release(ompi_request_t *req, void *array_ptr)
+{
+    ompi_coll_base_nbc_request_t *request = (ompi_coll_base_nbc_request_t *)req;
+    int i;
+
+    assert(NULL != req);
+
+    if (!is_nbc_request(req)) {
+        /* There is nowhere to keep the array.  An in-flight request from
+         * another component (e.g., coll/ucc) may still read it, so it
+         * has to be leaked. */
+        if (arrays_unused(req)) {
+            free(array_ptr);
+        }
+        return OMPI_SUCCESS;
+    }
+
+    for (i = 0; i < OMPI_REQ_NB_RELEASE_ARRAYS; i++) {
+        if (0 == request->data.release_arrays[i]) {
+            break;
+        }
+    }
+
+    if (OMPI_REQ_NB_RELEASE_ARRAYS <= i) {
+        return OMPI_ERR_OUT_OF_RESOURCE;
+    }
+    request->data.release_arrays[i] = (intptr_t) array_ptr;
+    ++i;
+    if (OMPI_REQ_NB_RELEASE_ARRAYS > i) {
+        request->data.release_arrays[i] = 0;
+    }
+    return OMPI_SUCCESS;
+}
+
 int ompi_coll_base_add_release_arrays_cb(ompi_request_t *req)
 {
     ompi_coll_base_nbc_request_t *request = (ompi_coll_base_nbc_request_t *)req;
 
     assert(NULL != request);
+
+    /* ompi_coll_base_append_array_to_release() already disposed of the
+     * arrays of any other request. */
+    if (!is_nbc_request(req)) {
+        return OMPI_SUCCESS;
+    }
 
     if (req->req_persistent) {
         if (req->req_free != free_objs_callback &&
