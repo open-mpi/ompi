@@ -36,6 +36,11 @@ struct mca_allocator_base_module_t;
 
 /**
  * The allocate function typedef for the function to be provided by the component.
+ *
+ * The align argument is the alignment required of the returned memory, in bytes: zero if there
+ * is no requirement beyond what the component gives anyway, or a power of two. A component
+ * that cannot honour a given alignment returns NULL, it does not ignore it. realloc has no
+ * alignment argument, and does not preserve one.
  */
 typedef void *(*mca_allocator_base_module_alloc_fn_t)(struct mca_allocator_base_module_t *,
                                                       size_t size, size_t align);
