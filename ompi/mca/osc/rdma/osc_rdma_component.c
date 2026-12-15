@@ -1715,8 +1715,8 @@ int ompi_osc_rdma_shared_query(
                 continue;
             }
             ompi_osc_rdma_peer_extended_t *ex_peer = (ompi_osc_rdma_peer_extended_t *) peer;
-            if (ompi_osc_rdma_peer_local_base(peer)) {
-                if (module->same_size && ex_peer->super.base) {
+            if (ompi_osc_rdma_peer_shared_mem(peer)) {
+                if (module->same_size && ex_peer->super.local_base) {
                     break;
                 } else if (ex_peer->size > 0) {
                     break;
@@ -1729,7 +1729,7 @@ int ompi_osc_rdma_shared_query(
         peer = ompi_osc_module_get_peer (module, rank);
     }
 
-    if (NULL == peer || !ompi_osc_rdma_peer_local_base(peer)) {
+    if (NULL == peer || !ompi_osc_rdma_peer_shared_mem(peer)) {
         return OMPI_ERR_NOT_SUPPORTED;
     }
 
