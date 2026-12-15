@@ -29,6 +29,21 @@ Open MPI version v6.1.0
   ``MPI_T_pvar_readreset`` already refused.  ``MPI_T_pvar_reset`` with
   ``MPI_T_PVAR_ALL_HANDLES`` still ignores read-only variables.
 
+- The temporary buffers of the collective algorithms of the ``base``,
+  ``basic``, ``inter``, ``han``, ``accelerator``, ``libnbc`` and
+  ``portals4`` components are now taken from a pool of memory shared by
+  the whole process, rather than allocated and freed on every call, so
+  that a large buffer is reused by the next call instead of being given
+  back to the system, faulted in and registered by the network again.
+  The pool is bounded and independent of the number of communicators; it
+  is controlled by the new ``coll_base_scratch_arena_size``,
+  ``coll_base_scratch_max_arenas``, ``coll_base_scratch_min_size`` and
+  ``coll_base_scratch_allocator`` MCA parameters, described in the
+  collective components section of the documentation.  The ``basic``
+  allocator now honors the alignment it is asked for.  The binomial
+  ``gather`` also sizes the buffer of an inner node to its subtree
+  instead of the whole message.
+
 - Request completion and status functions now follow the MPI standard
   requirements when reporting errors, including for generalized
   requests whose ``free_fn`` callback fails.
