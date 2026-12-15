@@ -502,13 +502,17 @@ def _env_positive_int(name, default):
 
 
 def _runtime_loader_var():
-    """Return the runtime library-path environment variable for the host."""
+    """Return the runtime library-path environment variable for the host.
+
+    Windows (including Cygwin and MSYS) searches PATH for DLLs instead, and
+    has no such variable.  Other POSIX systems use LD_LIBRARY_PATH.
+    """
     system = platform.system()
     if system == "Darwin":
         return "DYLD_LIBRARY_PATH"
-    if system == "Linux":
-        return "LD_LIBRARY_PATH"
-    return None
+    if system == "Windows" or system.startswith(("CYGWIN", "MSYS", "MINGW")):
+        return None
+    return "LD_LIBRARY_PATH"
 
 
 def _runtime_loader_env(library_path, loader_var, replace=False):

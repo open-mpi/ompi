@@ -191,8 +191,8 @@ runner defaults local MPICH launch jobs to `UCX_TLS=self,sm` so local
 one- and two-rank tests do not require selecting an Ethernet interface.
 
 For each launched cross-direction executable, the runner sanitizes the
-platform runtime library path.  On Linux this means replacing
-`LD_LIBRARY_PATH`; on macOS it means replacing `DYLD_LIBRARY_PATH` and
+platform runtime library path.  On Linux and other POSIX systems this
+means replacing `LD_LIBRARY_PATH`; on macOS it means replacing `DYLD_LIBRARY_PATH` and
 rewriting the generated executable's ABI dylib load commands when the
 compile-side wrapper embedded absolute install names.  The replacement
 contains only the selected run-side MPI library directory unless an
