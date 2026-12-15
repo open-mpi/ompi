@@ -1,6 +1,7 @@
 /*
  * Copyright (c) 2026      Triad National Security, LLC. All rights
  *                         reserved.
+ * Copyright (c) 2026      Jeffrey M. Squyres.  All rights reserved.
  * $COPYRIGHT$
  *
  * Additional copyrights may follow
@@ -13,8 +14,7 @@
  *   Drive MPI_T communicator and errhandler events under the MPI Standard
  *   ABI and confirm payloads carry Standard-ABI integer handles
  *   (open-mpi/ompi#13280).  Skips stably (77) when the event APIs are
- *   unavailable, events are not registered, or no registration can be
- *   allocated.
+ *   unavailable or events are not registered.
  */
 int ret = MPI_Init(&argc, &argv);
 if (MPI_SUCCESS != ret) {
@@ -35,7 +35,13 @@ if (MPI_SUCCESS != ret) {
 /* Locate the communicator-created and errhandler-invoked events by name. */
 int num_events = 0;
 ret = MPI_T_event_get_num(&num_events);
-if (MPI_SUCCESS != ret || num_events < 1) {
+if (MPI_SUCCESS != ret) {
+    fprintf(stderr, "ABI_FAIL:mpit:event_get_num:%d\n", ret);
+    (void) MPI_T_finalize();
+    (void) MPI_Finalize();
+    return 29;
+}
+if (num_events < 1) {
     (void) MPI_T_finalize();
     (void) MPI_Finalize();
     return 77;
@@ -59,8 +65,16 @@ for (int event_index = 0; event_index < num_events; ++event_index) {
     ret = MPI_T_event_get_info(event_index, name, &name_len, &verbosity,
                                datatypes, displacements, &num_elements,
                                &enumtype, &info, desc, &desc_len, &bind);
-    if (MPI_SUCCESS != ret) {
+    if (MPI_T_ERR_INVALID_INDEX == ret) {
+        /* The event's component was closed. */
         continue;
+    }
+    if (MPI_SUCCESS != ret) {
+        fprintf(stderr, "ABI_FAIL:mpit:event_get_info:%d:%d\n", event_index,
+                ret);
+        (void) MPI_T_finalize();
+        (void) MPI_Finalize();
+        return 30;
     }
     if (MPI_INFO_NULL != info) {
         (void) MPI_Info_free(&info);
@@ -92,9 +106,11 @@ ret = MPI_T_event_handle_alloc(created_index, NULL, MPI_INFO_NULL,
                                &mpit_created_state.registration);
 if (MPI_SUCCESS != ret ||
     (MPI_T_event_registration) 0 == mpit_created_state.registration) {
+    /* The event exists, so this is a failure and not a reason to skip. */
+    fprintf(stderr, "ABI_FAIL:mpit:created_alloc:%d\n", ret);
     (void) MPI_T_finalize();
     (void) MPI_Finalize();
-    return 77;
+    return 27;
 }
 
 ret = MPI_T_event_register_callback(mpit_created_state.registration,
@@ -122,11 +138,13 @@ ret = MPI_T_event_handle_alloc(errhandler_index, NULL, MPI_INFO_NULL,
                                &mpit_errhandler_state.registration);
 if (MPI_SUCCESS != ret ||
     (MPI_T_event_registration) 0 == mpit_errhandler_state.registration) {
+    /* The event exists, so this is a failure and not a reason to skip. */
+    fprintf(stderr, "ABI_FAIL:mpit:errhandler_alloc:%d\n", ret);
     (void) MPI_T_event_handle_free(mpit_created_state.registration, NULL,
                                    NULL);
     (void) MPI_T_finalize();
     (void) MPI_Finalize();
-    return 77;
+    return 28;
 }
 
 ret = MPI_T_event_register_callback(mpit_errhandler_state.registration,

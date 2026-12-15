@@ -11,8 +11,8 @@
 /*
  * Test intent:
  *   Exercise MPI_T event callback registration APIs when the
- *   implementation has an allocatable event registration.  A build with
- *   no event sources returns 77 so the runner records a stable
+ *   implementation has an event that is not bound to an object.  A build
+ *   with no such event returns 77 so the runner records a stable
  *   mpit_events_unavailable skip.  If a registration exists, this probe
  *   validates info set/get, callback registration, dropped-handler
  *   registration, and registration-free callback cleanup.
@@ -86,7 +86,12 @@ if (MPI_THREAD_SINGLE != provided && MPI_THREAD_FUNNELED != provided &&
 
 int num_events = 0;
 ret = MPI_T_event_get_num(&num_events);
-if (MPI_SUCCESS != ret || num_events < 1) {
+if (MPI_SUCCESS != ret) {
+    fprintf(stderr, "ABI_FAIL:mpit:event_get_num:%d\n", ret);
+    (void) MPI_T_finalize();
+    return 94;
+}
+if (num_events < 1) {
     (void) MPI_T_finalize();
     return 77;
 }
@@ -113,8 +118,15 @@ for (int event_index = 0; event_index < num_events; ++event_index) {
     ret = MPI_T_event_get_info(event_index, name, &name_len, &verbosity,
                                datatypes, displacements, &num_elements,
                                &enumtype, &info, desc, &desc_len, &bind);
-    if (MPI_SUCCESS != ret) {
+    if (MPI_T_ERR_INVALID_INDEX == ret) {
+        /* The event's component was closed. */
         continue;
+    }
+    if (MPI_SUCCESS != ret) {
+        fprintf(stderr, "ABI_FAIL:mpit:event_get_info:%d:%d\n", event_index,
+                ret);
+        (void) MPI_T_finalize();
+        return 95;
     }
     if (MPI_INFO_NULL != info) {
         (void) MPI_Info_free(&info);
@@ -125,10 +137,16 @@ for (int event_index = 0; event_index < num_events; ++event_index) {
 
     ret = MPI_T_event_handle_alloc(event_index, NULL, MPI_INFO_NULL,
                                    &mpit_event_state.registration);
-    if (MPI_SUCCESS == ret &&
-        (MPI_T_event_registration) 0 != mpit_event_state.registration) {
-        break;
+    if (MPI_SUCCESS != ret ||
+        (MPI_T_event_registration) 0 == mpit_event_state.registration) {
+        /* The event exists, so this is a failure and not a reason to
+           skip. */
+        fprintf(stderr, "ABI_FAIL:mpit:event_alloc:%d:%d\n", event_index,
+                ret);
+        (void) MPI_T_finalize();
+        return 93;
     }
+    break;
 }
 
 if ((MPI_T_event_registration) 0 == mpit_event_state.registration) {

@@ -238,8 +238,8 @@ def _detect_mpit_event_support():
     The MPI_T event APIs may be present in the ABI header even when the
     implementation has no registered event sources that can drive a
     callback.  The C probe performs the definitive runtime check and
-    returns a stable skip code when no event registration can be
-    allocated.  This override lets sites that know MPI_T events are not
+    returns a stable skip code when the events that it needs are not
+    available.  This override lets sites that know MPI_T events are not
     usable avoid the compile/run step entirely.
     """
     override = _env_bool("OMPI_ABI_TEST_MPIT_EVENTS")
