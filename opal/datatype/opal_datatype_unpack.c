@@ -1,3 +1,4 @@
+#pragma GCC optimize ("O0")
 /* -*- Mode: C; c-basic-offset:4 ; -*- */
 /*
  * Copyright (c) 2004-2006 The Trustees of Indiana University and Indiana
