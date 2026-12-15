@@ -63,7 +63,7 @@ mca_coll_inter_allgather_inter(const void *sbuf, size_t scount,
     /* Perform the gather locally at the root */
     if ( scount > 0 ) {
         span = opal_datatype_span(&sdtype->super, (int64_t)scount*(int64_t)size, &gap);
-	    ptmp_free = (char*)malloc(span);
+	    ptmp_free = (char*)ompi_coll_base_scratch_get(OMPI_COLL_BASE_SCRATCH_HOST, span);
 	    if (NULL == ptmp_free) {
 	        return OMPI_ERR_OUT_OF_RESOURCE;
 	    }
@@ -117,7 +117,7 @@ mca_coll_inter_allgather_inter(const void *sbuf, size_t scount,
 
  exit:
     if (NULL != ptmp_free) {
-        free(ptmp_free);
+        ompi_coll_base_scratch_release(OMPI_COLL_BASE_SCRATCH_HOST, ptmp_free);
     }
 
     return err;

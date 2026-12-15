@@ -29,6 +29,7 @@
 #include "ompi/datatype/ompi_datatype.h"
 #include "ompi/mca/coll/coll.h"
 #include "ompi/mca/coll/base/coll_tags.h"
+#include "ompi/mca/coll/base/coll_base_util.h"
 #include "ompi/mca/pml/pml.h"
 
 
@@ -66,7 +67,7 @@ mca_coll_inter_gather_inter(const void *sbuf, size_t scount,
         size_local = ompi_comm_size(comm->c_local_comm);
         span = opal_datatype_span(&sdtype->super, (int64_t)scount*(int64_t)size_local, &gap);
 
-        ptmp_free = (char*)malloc(span);
+        ptmp_free = (char*)ompi_coll_base_scratch_get(OMPI_COLL_BASE_SCRATCH_HOST, span);
         if (NULL == ptmp_free) {
             return OMPI_ERR_OUT_OF_RESOURCE;
         }
@@ -85,7 +86,7 @@ mca_coll_inter_gather_inter(const void *sbuf, size_t scount,
                 return err;
             }
 	}
-        free(ptmp_free);
+        ompi_coll_base_scratch_release(OMPI_COLL_BASE_SCRATCH_HOST, ptmp_free);
     } else {
         /* I am the root, loop receiving the data. */
 	err = MCA_PML_CALL(recv(rbuf, rcount*(size_t)size, rdtype, 0,
