@@ -30,6 +30,7 @@
 ! - a zero-count in-place MPI_Ialltoallw / MPI_Alltoallw_init (mpi_f08
 !   and mpif.h) does not store the converted datatype arrays in a
 !   request that cannot hold them
+! - a failed MPI_Ialltoallw does not use the request it did not return
 !
 ! Run with any number of processes, e.g. mpirun -np 2.
 !
@@ -303,9 +304,19 @@ program fortran_binding_fixes_f08
         call MPI_Wait(req, MPI_STATUS_IGNORE)
         call MPI_Request_free(req)
     end if
-    deallocate(aw_counts, aw_displs, aw_types)
     call alltoallw_init_in_place_mpifh(nfail)
     call report('zero-count in-place alltoallw', nfail)
+
+    ! a failed ialltoallw returns no request, so the binding must not
+    ! hand its datatype arrays to one
+    aw_counts = 1
+    aw_types = MPI_DATATYPE_NULL
+    call MPI_Ialltoallw(MPI_IN_PLACE, aw_counts, aw_displs, aw_types, aw_buf, &
+                        aw_counts, aw_displs, aw_types, MPI_COMM_WORLD, req, ierr)
+    call MPI_Error_class(ierr, i)
+    if (i /= MPI_ERR_TYPE) nfail = nfail + 1
+    deallocate(aw_counts, aw_displs, aw_types)
+    call report('ialltoallw error', nfail)
 
     call MPI_Finalize()
     if (nfail /= 0) stop 1
