@@ -125,6 +125,21 @@ def _installed_test_env(tools):
         replace=False)
 
 
+def _interface_query_output(command):
+    """Return the output of an interface query, or None if it failed."""
+    try:
+        result = subprocess.run(
+            command,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            check=False,
+            timeout=_command_timeout())
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    return result.stdout if result.returncode == 0 else None
+
+
 def _host_ipv4_interfaces():
     """Return active host IPv4 interface names.
 
@@ -134,23 +149,27 @@ def _host_ipv4_interfaces():
     small and diagnostic: it is only used to pick a safer default for the
     local MPICH compatibility tests, and explicit environment variables
     remain available for unusual hosts.
-    """
-    try:
-        result = subprocess.run(
-            ["ifconfig"],
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            text=True,
-            check=False,
-            timeout=_command_timeout())
-    except (OSError, subprocess.TimeoutExpired):
-        return []
-    if result.returncode != 0:
-        return []
 
+    Use ip if it finds any interfaces, and ifconfig otherwise.  Many
+    Linux distributions no longer install ifconfig by default, and some
+    ifconfig implementations (e.g., BusyBox, or older net-tools) print a
+    format that this function does not parse.  macOS has only ifconfig.
+    """
+    # Each line describes one address, e.g.,
+    # "2: eth0    inet 192.0.2.1/24 brd 192.0.2.255 scope global eth0 ..."
     interfaces = []
+    output = _interface_query_output(
+        ["ip", "-o", "-4", "addr", "show", "up"])
+    for line in (output or "").splitlines():
+        words = line.split()
+        if len(words) > 2 and words[2] == "inet":
+            interfaces.append(words[1])
+    if interfaces:
+        return interfaces
+
+    output = _interface_query_output(["ifconfig"])
     current = None
-    for line in result.stdout.splitlines():
+    for line in (output or "").splitlines():
         if line and not line[0].isspace() and ":" in line:
             current = line.split(":", 1)[0]
         elif current and line.lstrip().startswith("inet "):

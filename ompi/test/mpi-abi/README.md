@@ -249,7 +249,8 @@ Useful variables:
   The default is `tcp`; `sockets` is also useful on local macOS hosts.
   Set to `system` to leave `FI_PROVIDER` unchanged.
 * `MPICH_ABI_TEST_OFI_IFACE`: interface name for MPICH OFI `tcp` or
-  `sockets` provider runs.  If unset, the runner tries to select a
+  `sockets` provider runs.  If unset, the runner uses `ip`, or
+  `ifconfig` if `ip` finds no interfaces, to try to select a
   non-loopback, non-tunnel IPv4 interface.
 * `MPICH_ABI_TEST_UCX_TLS`: UCX transports for MPICH UCX runs.  The
   default is `self,sm`; set to `system` to leave `UCX_TLS` unchanged.
