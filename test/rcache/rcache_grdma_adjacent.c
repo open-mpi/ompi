@@ -17,6 +17,9 @@
  *
  * No accelerator is needed: the two driver calls grdma makes are
  * replaced by functions describing three adjacent allocations.
+ * Runs with whichever memory component the memory framework selects,
+ * and is skipped if none provides memory hooks, as grdma cannot cache
+ * registrations without them (see rcache_grdma_reuse).
  */
 
 #include "opal_config.h"
@@ -29,10 +32,15 @@
 #include "opal/constants.h"
 #include "opal/mca/accelerator/accelerator.h"
 #include "opal/mca/base/base.h"
+#include "opal/mca/memory/base/base.h"
+#include "opal/mca/memory/memory.h"
 #include "opal/mca/rcache/base/base.h"
 #include "opal/mca/rcache/rcache.h"
+#include "opal/memoryhooks/memory.h"
 #include "opal/runtime/opal.h"
 #include "opal/runtime/opal_params.h"
+
+#define SKIP 77
 
 enum { BEFORE, TEMP, AFTER, ALLOCATIONS };
 
@@ -86,6 +94,15 @@ static int check(const char *what, bool ok)
     return ok ? 0 : 1;
 }
 
+static bool have_memory_hooks(void)
+{
+    int support = opal_mem_hooks_support_level();
+
+    return NULL != opal_memory->memoryc_valid
+           || (OPAL_MEMORY_FREE_SUPPORT | OPAL_MEMORY_MUNMAP_SUPPORT)
+                  == ((OPAL_MEMORY_FREE_SUPPORT | OPAL_MEMORY_MUNMAP_SUPPORT) & support);
+}
+
 static mca_rcache_base_registration_t *get(mca_rcache_base_module_t *rcache, int i, uint32_t flags)
 {
     mca_rcache_base_registration_t *reg = NULL;
@@ -115,9 +132,22 @@ int main(int argc, char *argv[])
     mca_rcache_base_module_t *rcache;
     int failures = 0, count;
 
+#if !defined(__linux__)
+    /* patcher's mmap interception is only reliable on Linux (see
+       rcache_grdma_reuse) */
+    printf("SKIP: only runs on Linux\n");
+    return SKIP;
+#endif
+
     if (OPAL_SUCCESS != opal_init(&argc, &argv)) {
         fprintf(stderr, "opal_init failed\n");
         return 1;
+    }
+    if (OPAL_SUCCESS != mca_base_framework_open(&opal_memory_base_framework, 0)
+        || !have_memory_hooks()) {
+        printf("SKIP: no memory hooks\n");
+        opal_finalize();
+        return SKIP;
     }
     if (OPAL_SUCCESS != mca_base_framework_open(&opal_rcache_base_framework, 0)) {
         fprintf(stderr, "cannot open the rcache framework\n");
@@ -177,6 +207,7 @@ int main(int argc, char *argv[])
     (void) mca_rcache_base_module_destroy(rcache);
     munmap(memory, ALLOCATIONS * page);
     (void) mca_base_framework_close(&opal_rcache_base_framework);
+    (void) mca_base_framework_close(&opal_memory_base_framework);
     opal_finalize();
 
     return 0 == failures ? 0 : 1;
