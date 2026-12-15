@@ -38,6 +38,7 @@
 #include "ompi/request/request.h"
 #include "ompi/datatype/ompi_datatype.h"
 #include "ompi/communicator/communicator.h"
+#include "ompi/mca/coll/base/coll_base_util.h"
 
 #include <stdlib.h>
 #include <stdio.h>
@@ -265,6 +266,21 @@ void NBC_SchedCache_args_delete_key_dummy(void *k);
 
 #endif
 
+/* The temporary buffer of a request, which NBC_Schedule_request hands to the request and which
+ * is released when the request is freed. A request that is not persistent takes it from the
+ * process-wide scratch pool. A persistent one allocates it once, for all its starts, and
+ * keeps it until it is freed: the pool would only lend it for that long. Either kind is given
+ * back with NBC_Tmpbuf_release(), which frees what did not come from the pool. */
+static inline void *NBC_Tmpbuf_get(bool persistent, size_t size)
+{
+    return persistent ? malloc(size)
+                      : ompi_coll_base_scratch_get(OMPI_COLL_BASE_SCRATCH_HOST, size);
+}
+
+static inline void NBC_Tmpbuf_release(void *buf)
+{
+    ompi_coll_base_scratch_release(OMPI_COLL_BASE_SCRATCH_HOST, buf);
+}
 
 int NBC_Start(NBC_Handle *handle);
 int NBC_Schedule_request(NBC_Schedule *schedule, ompi_communicator_t *comm,
