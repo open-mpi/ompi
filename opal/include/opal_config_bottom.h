@@ -17,7 +17,7 @@
  *                         and Technology (RIST). All rights reserved.
  * Copyright (c) 2015-2017 Intel, Inc. All rights reserved.
  * Copyright (c) 2021      FUJITSU LIMITED.  All rights reserved.
- * Copyright (c) 2023      NVIDIA Corporation.  All rights reserved.
+ * Copyright (c) 2023-2026 NVIDIA Corporation.  All rights reserved.
  * Copyright (c) 2016      Amazon.com, Inc. or its affiliates.  All Rights reserved.
  * $COPYRIGHT$
  *
@@ -572,6 +572,82 @@ typedef struct {
     opal_short_float_t real;
     opal_short_float_t imag;
 } opal_short_float_complex_t;
+#    endif
+
+/* Quad-precision (IEEE binary128) real and complex types.
+
+   Depending on the compiler, the quad-precision types are spelled _Float128
+   (ISO/IEC TS 18661-3) or the older GNU extension __float128.  Neither is
+   part of ISO C, so spelling them out in the code triggers a -Wpedantic
+   diagnostic on every use.  Select the spelling exactly once, here, and
+   expose the result as the opal_float128_t and opal_float128_complex_t
+   typedefs, which are declared with __extension__ so that only the
+   declaration is exempted from -Wpedantic.  Everything else (the OPAL
+   datatype engine, the OMPI reduction operations and the configure-generated
+   ompi_fortran_real16_t / ompi_fortran_complex32_t) must use these names
+   and the OPAL_HAVE_FLOAT128* macros rather than test HAVE__FLOAT128 /
+   HAVE___FLOAT128 on its own, so that all the layers agree on which type
+   implements OPAL_DATATYPE_FLOAT16 / FLOAT128_COMPLEX.
+
+   The configure-generated feature macros are tested by value, so a
+   configuration that defines an unavailable type to 0 does not select it.
+   The real type must be exactly 16 bytes wide.  The complex type must be
+   exactly twice that and is only offered in the same spelling as the real
+   type, so that opal_float128_t is always the type of its real and
+   imaginary parts.
+
+     OPAL_HAVE_FLOAT128               1 if opal_float128_t is available, else 0
+     opal_float128_t                  the quad-precision real type
+     OPAL_SIZEOF_FLOAT128             its size (16)
+     OPAL_ALIGNMENT_FLOAT128          its alignment
+     OPAL_HAVE_FLOAT128_COMPLEX       1 if opal_float128_complex_t is available,
+                                      else 0
+     opal_float128_complex_t          the quad-precision complex type
+     OPAL_SIZEOF_FLOAT128_COMPLEX     its size (32)
+     OPAL_ALIGNMENT_FLOAT128_COMPLEX  its alignment
+
+   _Complex does not exist in C++, so the complex type is C-only.
+
+   Compilers that identify themselves as an old GCC (clang, for example) do
+   not have _Float128 built in: glibc declares it as a typedef of __float128
+   in <bits/floatn.h>, which <stdlib.h> includes.  Configure detects the type
+   with the default system headers (including <stdlib.h>) available, so make
+   the same headers available before using the type here, because this file
+   can be included ahead of any system header. */
+#    if defined(HAVE__FLOAT128) && HAVE__FLOAT128 && defined(SIZEOF__FLOAT128) \
+        && 16 == SIZEOF__FLOAT128
+#        include <stdlib.h>
+#        define OPAL_HAVE_FLOAT128 1
+#        define OPAL_SIZEOF_FLOAT128 SIZEOF__FLOAT128
+#        define OPAL_ALIGNMENT_FLOAT128 OPAL_ALIGNMENT__FLOAT128
+__opal_attribute_extension__ typedef _Float128 opal_float128_t;
+#        if !(defined(c_plusplus) || defined(__cplusplus)) && defined(HAVE__FLOAT128__COMPLEX) \
+            && HAVE__FLOAT128__COMPLEX && defined(SIZEOF__FLOAT128__COMPLEX)                    \
+            && 32 == SIZEOF__FLOAT128__COMPLEX
+#            define OPAL_HAVE_FLOAT128_COMPLEX 1
+#            define OPAL_SIZEOF_FLOAT128_COMPLEX SIZEOF__FLOAT128__COMPLEX
+#            define OPAL_ALIGNMENT_FLOAT128_COMPLEX OPAL_ALIGNMENT__FLOAT128_COMPLEX
+__opal_attribute_extension__ typedef _Float128 _Complex opal_float128_complex_t;
+#        endif
+#    elif defined(HAVE___FLOAT128) && HAVE___FLOAT128 && defined(SIZEOF___FLOAT128) \
+        && 16 == SIZEOF___FLOAT128
+#        define OPAL_HAVE_FLOAT128 1
+#        define OPAL_SIZEOF_FLOAT128 SIZEOF___FLOAT128
+#        define OPAL_ALIGNMENT_FLOAT128 OPAL_ALIGNMENT___FLOAT128
+__opal_attribute_extension__ typedef __float128 opal_float128_t;
+#        if !(defined(c_plusplus) || defined(__cplusplus)) && defined(HAVE___FLOAT128__COMPLEX) \
+            && HAVE___FLOAT128__COMPLEX && defined(SIZEOF___FLOAT128__COMPLEX)                    \
+            && 32 == SIZEOF___FLOAT128__COMPLEX
+#            define OPAL_HAVE_FLOAT128_COMPLEX 1
+#            define OPAL_SIZEOF_FLOAT128_COMPLEX SIZEOF___FLOAT128__COMPLEX
+#            define OPAL_ALIGNMENT_FLOAT128_COMPLEX OPAL_ALIGNMENT___FLOAT128_COMPLEX
+__opal_attribute_extension__ typedef __float128 _Complex opal_float128_complex_t;
+#        endif
+#    else
+#        define OPAL_HAVE_FLOAT128 0
+#    endif
+#    ifndef OPAL_HAVE_FLOAT128_COMPLEX
+#        define OPAL_HAVE_FLOAT128_COMPLEX 0
 #    endif
 
 /* gcc 13 does not define SSIZE_MAX as required by the POSIX standard.
