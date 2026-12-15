@@ -36,6 +36,13 @@
 #include "ompi/mca/coll/base/coll_tags.h"
 #include "ompi/mca/coll/base/coll_base_functions.h"
 #include "ompi/mca/topo/base/base.h"
+#include "ompi/mca/coll/base/base.h"
+#include "opal/mca/allocator/base/base.h"
+#include "opal/mca/allocator/allocator.h"
+#include "opal/mca/threads/mutex.h"
+#include "opal/align.h"
+#include "opal/sys/atomic.h"
+#include "opal/util/sys_limits.h"
 #include "ompi/mca/pml/pml.h"
 #include "coll_base_util.h"
 #include "coll_base_functions.h"
@@ -815,4 +822,222 @@ const char* mca_coll_base_colltype_to_str(int collid)
         return NULL;
     }
     return colltype_translation_table[collid];
+}
+
+/*
+ * The process-wide scratch memory, see coll_base_util.h.
+ *
+ * The buffers are handed out by a component of the OPAL allocator framework, the one named by
+ * the coll_base_scratch_allocator parameter. That component asks us for memory through the two
+ * segment callbacks below, and we answer with arenas: blocks of ompi_coll_base_scratch_arena_size
+ * bytes (a little more, see COLL_BASE_SCRATCH_SLACK), at most ompi_coll_base_scratch_max_arenas
+ * of them. When the limit is reached the callback refuses, the allocator returns NULL, and the
+ * request is a plain malloc.
+ *
+ * No arena exists until the first request that is not a plain malloc: they are allocated as
+ * the allocator asks for them, and kept until the coll framework is closed.
+ *
+ * The allocator cannot tell us whether a pointer is one of its own, and freeing a malloc'ed
+ * pointer through it would corrupt the heap, so every arena is also recorded here and
+ * ompi_coll_base_scratch_release() looks the pointer up before choosing how to free it.
+ *
+ * That lookup takes no lock, which is only sound while the list of arenas does not change
+ * under it: arenas are appended while the process runs (the entries below the count are never
+ * modified), and are removed only when the coll framework is closed, when no buffer is in
+ * use. The allocator components give a segment back through coll_base_scratch_segment_free()
+ * only when they are finalized or compacted, and nothing compacts them. A way to release
+ * arenas that stay unused for a long time (see coll_base_util.h) would remove entries while
+ * buffers are being released, and must then protect the lookup, with the lock or with a
+ * count of the buffers in use.
+ */
+
+/* Alignment of the buffers, that of malloc */
+#define COLL_BASE_SCRATCH_ALIGN OPAL_ALIGN_MIN
+
+/* An arena is a little larger than the parameter says. The allocators put a header in front of
+ * the buffers, and a power of two allocator (bucket) would otherwise lose a whole chunk of a
+ * large size class to it: with 16 MiB arenas it could cut only one 8 MiB chunk out of one,
+ * rather than two. */
+#define COLL_BASE_SCRATCH_SLACK 64
+
+typedef struct {
+    char *base;
+    size_t size;
+} coll_base_scratch_arena_t;
+
+size_t ompi_coll_base_scratch_arena_size = 16 * 1024 * 1024;
+int ompi_coll_base_scratch_max_arenas = 4;
+size_t ompi_coll_base_scratch_min_size = 0;
+char *ompi_coll_base_scratch_allocator_name = NULL;
+
+/* The allocator, set up on the first use. It is changed under the setup lock, and read
+ * without it: it is the last thing set up, after a write barrier. If the set up fails, which
+ * would fail again, that is remembered and every request is a malloc. */
+static mca_allocator_base_module_t *volatile coll_base_scratch_allocator = NULL;
+static volatile bool coll_base_scratch_failed = false;
+static opal_mutex_t coll_base_scratch_setup_lock = OPAL_MUTEX_STATIC_INIT;
+
+/* The arenas. Appending one, and removing them all when the framework is closed, is done under
+ * the lock; the lookup in release does not take it, see the comment at the top. */
+static coll_base_scratch_arena_t *coll_base_scratch_arenas = NULL;
+static opal_atomic_int32_t coll_base_scratch_num_arenas = 0;
+static opal_mutex_t coll_base_scratch_arenas_lock = OPAL_MUTEX_STATIC_INIT;
+
+/* The allocator asks for memory */
+static void *coll_base_scratch_segment_alloc(void *ctx __opal_attribute_unused__, size_t *size)
+{
+    size_t total = ompi_coll_base_scratch_arena_size + COLL_BASE_SCRATCH_SLACK;
+    void *base = NULL;
+
+    /* A request larger than an arena cannot be served, and a smaller one gets a whole arena,
+     * which the allocator then cuts to its own liking. */
+    if (*size > total) {
+        return NULL;
+    }
+    OPAL_THREAD_LOCK(&coll_base_scratch_arenas_lock);
+    if (coll_base_scratch_num_arenas < ompi_coll_base_scratch_max_arenas
+        && 0 == posix_memalign(&base, (size_t) opal_getpagesize(), total)) {
+        coll_base_scratch_arenas[coll_base_scratch_num_arenas].base = base;
+        coll_base_scratch_arenas[coll_base_scratch_num_arenas].size = total;
+        opal_atomic_wmb();
+        coll_base_scratch_num_arenas++;
+        *size = total;
+    }
+    OPAL_THREAD_UNLOCK(&coll_base_scratch_arenas_lock);
+    return base;
+}
+
+/* The allocator gives an arena back, because every buffer cut from it has been released. This
+ * happens when the allocator is finalized, at the close of the framework, when nobody looks
+ * arenas up any more: see the comment at the top before calling it at any other time. */
+static void coll_base_scratch_segment_free(void *ctx __opal_attribute_unused__, void *segment)
+{
+    OPAL_THREAD_LOCK(&coll_base_scratch_arenas_lock);
+    for (int i = 0; i < coll_base_scratch_num_arenas; ++i) {
+        if (coll_base_scratch_arenas[i].base == (char *) segment) {
+            coll_base_scratch_arenas[i] = coll_base_scratch_arenas[coll_base_scratch_num_arenas - 1];
+            coll_base_scratch_num_arenas--;
+            break;
+        }
+    }
+    OPAL_THREAD_UNLOCK(&coll_base_scratch_arenas_lock);
+    free(segment);
+}
+
+/* The allocator, or NULL if there is none and the request must be a malloc */
+static mca_allocator_base_module_t *coll_base_scratch_get_allocator(void)
+{
+    mca_allocator_base_module_t *alc = coll_base_scratch_allocator;
+
+    if (OPAL_LIKELY(NULL != alc)) {
+        opal_atomic_rmb();
+        return alc;
+    }
+    if (coll_base_scratch_failed) {
+        return NULL;
+    }
+
+    OPAL_THREAD_LOCK(&coll_base_scratch_setup_lock);
+    alc = coll_base_scratch_allocator;
+    if (NULL == alc && !coll_base_scratch_failed) {
+        mca_allocator_base_component_t *component = NULL;
+
+        if (NULL != ompi_coll_base_scratch_allocator_name) {
+            component = mca_allocator_component_lookup(ompi_coll_base_scratch_allocator_name);
+        }
+        coll_base_scratch_arenas = (NULL == component)
+                                       ? NULL
+                                       : calloc(ompi_coll_base_scratch_max_arenas,
+                                                sizeof(*coll_base_scratch_arenas));
+        if (NULL != coll_base_scratch_arenas) {
+            alc = component->allocator_init(true, coll_base_scratch_segment_alloc,
+                                            coll_base_scratch_segment_free, NULL);
+        }
+        if (NULL == alc) {
+            opal_output_verbose(1, ompi_coll_base_framework.framework_output,
+                                "coll:base: scratch allocator \"%s\" is not available, "
+                                "temporary buffers are not kept between calls",
+                                (NULL == ompi_coll_base_scratch_allocator_name)
+                                    ? "" : ompi_coll_base_scratch_allocator_name);
+            free(coll_base_scratch_arenas);
+            coll_base_scratch_arenas = NULL;
+            coll_base_scratch_failed = true;
+        } else {
+            opal_atomic_wmb();
+            coll_base_scratch_allocator = alc;
+        }
+    }
+    OPAL_THREAD_UNLOCK(&coll_base_scratch_setup_lock);
+    return alc;
+}
+
+void *ompi_coll_base_scratch_get(ompi_coll_base_scratch_type_t type __opal_attribute_unused__,
+                                 size_t size)
+{
+    mca_allocator_base_module_t *alc;
+    void *buf = NULL;
+
+    if (0 == size) {
+        size = 1;
+    }
+    if (size < ompi_coll_base_scratch_min_size || 0 >= ompi_coll_base_scratch_max_arenas
+        || size > ompi_coll_base_scratch_arena_size) {
+        return malloc(size);
+    }
+    alc = coll_base_scratch_get_allocator();
+    if (NULL != alc) {
+        buf = alc->alc_alloc(alc, size, COLL_BASE_SCRATCH_ALIGN);
+    }
+    /* Too large for the allocator, or every arena is taken and no more are allowed: this
+     * buffer lives for the call only */
+    return (NULL != buf) ? buf : malloc(size);
+}
+
+void ompi_coll_base_scratch_release(ompi_coll_base_scratch_type_t type __opal_attribute_unused__,
+                                    void *buf)
+{
+    int num = coll_base_scratch_num_arenas;
+
+    if (NULL == buf) {
+        return;
+    }
+    opal_atomic_rmb();
+    for (int i = 0; i < num; ++i) {
+        const coll_base_scratch_arena_t *arena = &coll_base_scratch_arenas[i];
+        if ((char *) buf > arena->base && (char *) buf < arena->base + arena->size) {
+            mca_allocator_base_module_t *alc = coll_base_scratch_allocator;
+            if (NULL != alc) {
+                alc->alc_free(alc, buf);
+            }
+            return;
+        }
+    }
+    free(buf);
+}
+
+void ompi_coll_base_scratch_finalize(void)
+{
+    mca_allocator_base_module_t *alc;
+
+    OPAL_THREAD_LOCK(&coll_base_scratch_setup_lock);
+    alc = coll_base_scratch_allocator;
+    coll_base_scratch_allocator = NULL;
+    coll_base_scratch_failed = false;
+    OPAL_THREAD_UNLOCK(&coll_base_scratch_setup_lock);
+
+    /* The allocator gives back, through our callback, the arenas it can tell are unused */
+    if (NULL != alc) {
+        (void) alc->alc_finalize(alc);
+    }
+
+    /* The coll framework is closed, so no buffer is in use any more: whatever arena is left,
+     * because the allocator keeps its segments or because it could not tell, goes too */
+    OPAL_THREAD_LOCK(&coll_base_scratch_arenas_lock);
+    for (int i = 0; i < coll_base_scratch_num_arenas; ++i) {
+        free(coll_base_scratch_arenas[i].base);
+    }
+    coll_base_scratch_num_arenas = 0;
+    free(coll_base_scratch_arenas);
+    coll_base_scratch_arenas = NULL;
+    OPAL_THREAD_UNLOCK(&coll_base_scratch_arenas_lock);
 }
