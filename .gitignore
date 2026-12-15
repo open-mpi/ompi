@@ -305,6 +305,7 @@ ompi/test/general/hw_resource_info
 ompi/test/general/info_mpi
 ompi/test/general/info_t
 ompi/test/general/instance
+ompi/test/general/keyval_free_ref
 ompi/test/general/message
 ompi/test/general/mpi_init
 ompi/test/general/op
@@ -417,6 +418,8 @@ ompi/test/mpirun/spawn_first_touch
 ompi/test/mpirun/tcp_stranger_connect
 ompi/test/mpirun/thread_sendrecv
 ompi/test/mpirun/wireup_stress
+
+test/rcache/rcache_grdma_reuse
 
 test/simple/abort
 test/simple/accept
