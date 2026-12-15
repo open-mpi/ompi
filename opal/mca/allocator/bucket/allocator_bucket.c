@@ -101,11 +101,34 @@ int mca_allocator_bucket_module_close(void)
     return OPAL_SUCCESS;
 }
 
+/*
+ * On a 64 bit machine the buffers of mca_allocator_bucket_alloc() come after a segment header
+ * and a chunk header (16 bytes each), and every chunk is a power of two of at least 32 bytes,
+ * so they are aligned to 32 bytes if the memory of the segment is. That covers the alignments
+ * that callers commonly ask for, such as that of malloc. Serving them from the buckets matters:
+ * mca_allocator_bucket_alloc_align() cannot reuse a chunk, it takes a new segment from the
+ * segment callback for every request, so a caller that asks for an alignment on every call,
+ * as the collectives do for their temporary buffers, would use up the memory it is allowed to
+ * take with the first few calls and never reuse it.
+ */
+#define MCA_ALLOCATOR_BUCKET_NATURAL_ALIGN ((size_t) 32)
+
 void *mca_allocator_bucket_alloc_wrapper(struct mca_allocator_base_module_t *allocator, size_t size,
                                          size_t align)
 {
+    void *buf;
+
     if (0 == align) {
         return mca_allocator_bucket_alloc(allocator, size);
+    }
+    if (align <= MCA_ALLOCATOR_BUCKET_NATURAL_ALIGN && 0 == (align & (align - 1))) {
+        buf = mca_allocator_bucket_alloc(allocator, size);
+        /* The segment callback is not required to return memory aligned as much as we would
+         * like: check, and take the slow path if it did not. */
+        if (NULL == buf || 0 == ((uintptr_t) buf & (align - 1))) {
+            return buf;
+        }
+        mca_allocator_bucket_free(allocator, buf);
     }
     return mca_allocator_bucket_alloc_align(allocator, size, align);
 }
