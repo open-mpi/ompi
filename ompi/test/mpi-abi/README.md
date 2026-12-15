@@ -216,6 +216,15 @@ Forum ABI header, wrapper, library layout, handle conversion, callback
 conversion, or runtime behavior diverges from the MPI standard ABI
 contract.
 
+Each target prints a `TEST:` line and a result line per check, then a
+summary that ends with Automake-style totals (`# TOTAL`, `# PASS`,
+`# SKIP`, `# XFAIL`, `# FAIL`).  The full summary, including the tool
+discovery and symbol diagnostics details, is always written to
+`abi-summary.txt` (and `abi-report.json`) in the target's results
+directory.  Set `VERBOSE=1` (for example, `make check-abi VERBOSE=1`) to
+also print those details on the console and to dump the captured
+commands and output of each failing check.
+
 Useful variables:
 
 * `OMPI_ABI_TEST_MPICC_ABI`: Open MPI standard ABI C wrapper.
