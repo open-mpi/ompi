@@ -11,6 +11,7 @@
  * Copyright (c) 2025-2026 Triad National Security, LLC. All rights
  *                         reserved.
  * Copyright (c) 2026      Jeffrey M. Squyres.  All rights reserved.
+ * Copyright (c) 2026      NVIDIA Corporation.  All rights reserved.
  * $COPYRIGHT$
  *
  * Additional copyrights may follow
@@ -26,8 +27,6 @@
 #include <assert.h>
 #include <stdlib.h>
 
-OMPI_HIDDEN opal_mutex_t ompi_mpit_big_lock = OPAL_MUTEX_STATIC_INIT;
-
 /* ompi_mpit_init_count and ompi_mpit_thread_level are read by the lower
    libopen_mpi layer (the instance and world-model init paths), which
    cannot reference symbols defined up here in libmpi.  They are
@@ -36,27 +35,17 @@ OMPI_HIDDEN opal_mutex_t ompi_mpit_big_lock = OPAL_MUTEX_STATIC_INIT;
 
 OMPI_HIDDEN bool ompi_mpit_init_failed = false;
 
-#if OPAL_ENABLE_DEBUG
-/* Per-thread depth of MPI_T big-lock sections this thread holds (debug only),
-   used by the OPAL raise-check hook to detect a producer raising an event
-   while this thread holds the big lock (a deadlock hazard -- sec. 5.10). */
-static opal_thread_local int ompi_mpit_locked_depth = 0;
-#endif
-
+/* The MPI_T lock is OPAL's MCA tool lock: code below the bindings
+   (OPAL and the components) has to take it too, when it invalidates or
+   frees what an MPI_T call might be using. */
 OMPI_HIDDEN void ompi_mpit_lock (void)
 {
-    opal_mutex_lock (&ompi_mpit_big_lock);
-#if OPAL_ENABLE_DEBUG
-    ++ompi_mpit_locked_depth;
-#endif
+    mca_base_tool_lock ();
 }
 
 OMPI_HIDDEN void ompi_mpit_unlock (void)
 {
-#if OPAL_ENABLE_DEBUG
-    --ompi_mpit_locked_depth;
-#endif
-    opal_mutex_unlock (&ompi_mpit_big_lock);
+    mca_base_tool_unlock ();
 }
 
 /* --- MPI_T events: callback contexts, trampolines, debug hook ------------ */
@@ -112,17 +101,17 @@ OMPI_HIDDEN void ompit_event_free_trampoline (mca_base_event_registration_t *reg
 }
 
 #if OPAL_ENABLE_DEBUG
-static void ompit_event_assert_no_big_lock (void)
+static void ompit_event_assert_no_mpit_lock (void)
 {
-    assert (0 == ompi_mpit_locked_depth
-            && "an MPI_T event was raised while this thread holds ompi_mpit_big_lock");
+    assert (!mca_base_tool_lock_held ()
+            && "an MPI_T event was raised while this thread holds the MPI_T lock");
 }
 #endif
 
 OMPI_HIDDEN void ompit_install_event_debug_hook (void)
 {
 #if OPAL_ENABLE_DEBUG
-    mca_base_event_debug_raise_check_fn = ompit_event_assert_no_big_lock;
+    mca_base_event_debug_raise_check_fn = ompit_event_assert_no_mpit_lock;
 #endif
 }
 
@@ -184,6 +173,25 @@ OMPI_HIDDEN int ompit_opal_to_mpit_error (int rc)
 }
 
 /*
+ * Translate the failure of a by-index control/performance variable lookup.
+ * MPI-5.0 sec. 15.3.6 and 15.3.7 ask for MPI_T_ERR_INVALID_INDEX both when the
+ * index is out of range and when it names a variable that has been
+ * invalidated, and the MCA layer signals those two cases with three different
+ * codes depending on which lookup path was taken.
+ */
+OMPI_HIDDEN int ompit_var_index_error (int rc)
+{
+    switch (rc) {
+    case OPAL_ERR_VALUE_OUT_OF_BOUNDS:
+    case OPAL_ERR_BAD_PARAM:
+    case OPAL_ERR_NOT_FOUND:
+        return MPI_T_ERR_INVALID_INDEX;
+    default:
+        return MPI_T_ERR_INVALID;
+    }
+}
+
+/*
  * Check whether a MPI object is valid or not.
  * If invalid return true, otherwise false.
  */
@@ -198,7 +206,7 @@ OMPI_HIDDEN bool ompit_obj_invalid(void *obj_handle)
         goto fn_exit;
     }
 
-    /* we are actually evaulating a pointer to an OMPI MPI opaque handle */
+    /* we are actually evaluating a pointer to an OMPI MPI opaque handle */
     opal_obj = *(opal_object_t **)obj_handle;
 
     /*
@@ -224,25 +232,25 @@ OMPI_HIDDEN bool ompit_obj_invalid(void *obj_handle)
      * standard concerning binding one of the T things to an MPI object.
      */
     if (0 == strncmp(obj_name, "ompi_communicator_t", strlen("ompi_communicator_t"))) {
-        ompi_communicator_t *comm = (ompi_communicator_t *)obj_handle;
+        ompi_communicator_t *comm = (ompi_communicator_t *) opal_obj;
         ret = ompi_comm_invalid(comm);
         goto fn_exit;
     }
 
     if (0 == strncmp(obj_name, "ompi_win_t", strlen("ompi_win_t"))) {
-        ompi_win_t *win = (ompi_win_t *)obj_handle;
+        ompi_win_t *win = (ompi_win_t *) opal_obj;
         ret = ompi_win_invalid(win);
         goto fn_exit;
     }
 
     if (0 == strncmp(obj_name, "ompi_file_t", strlen("ompi_file_t"))) {
-        ompi_file_t *file = (ompi_file_t *)obj_handle;
+        ompi_file_t *file = (ompi_file_t *) opal_obj;
         ret = ompi_file_invalid(file);
         goto fn_exit;
     }
 
     if (0 == strncmp(obj_name, "ompi_instance_t", strlen("ompi_instance_t"))) {
-        ompi_instance_t *instance = (ompi_instance_t *)obj_handle;
+        ompi_instance_t *instance = (ompi_instance_t *) opal_obj;
         ret = ompi_instance_invalid(instance);
         goto fn_exit;
     }
@@ -252,43 +260,43 @@ OMPI_HIDDEN bool ompit_obj_invalid(void *obj_handle)
      * do a smoke test for use of NULL objects.
      */
     if (0 == strncmp(obj_name, "ompi_info_t", strlen("ompi_info_t"))) {
-        ompi_info_t *info = (ompi_info_t *)obj_handle;
+        ompi_info_t *info = (ompi_info_t *) opal_obj;
         ret = (MPI_INFO_NULL == info) ? true : false;
         goto fn_exit;
     }
 
     if (0 == strncmp(obj_name, "ompi_datatype_t", strlen("ompi_datatype_t"))) {
-        ompi_datatype_t *datatype = (ompi_datatype_t *)obj_handle;
+        ompi_datatype_t *datatype = (ompi_datatype_t *) opal_obj;
         ret = (MPI_DATATYPE_NULL == datatype) ? true : false;
         goto fn_exit;
     }
 
     if (0 == strncmp(obj_name, "ompi_request_t", strlen("ompi_request_t"))) {
-        ompi_request_t *request = (ompi_request_t *)obj_handle;
+        ompi_request_t *request = (ompi_request_t *) opal_obj;
         ret = (MPI_REQUEST_NULL == request) ? true : false;
         goto fn_exit;
     }
 
     if (0 == strncmp(obj_name, "ompi_errhandler_t", strlen("ompi_errhandler_t"))) {
-        ompi_errhandler_t *errhandler = (ompi_errhandler_t *)obj_handle;
+        ompi_errhandler_t *errhandler = (ompi_errhandler_t *) opal_obj;
         ret = (MPI_ERRHANDLER_NULL == errhandler) ? true : false;
         goto fn_exit;
     }
 
-    if (0 == strncmp(obj_name, "ompi_opt_t", strlen("ompi_op_t"))) {
-        ompi_op_t *op = (ompi_op_t *)obj_handle;
+    if (0 == strncmp(obj_name, "ompi_op_t", strlen("ompi_op_t"))) {
+        ompi_op_t *op = (ompi_op_t *) opal_obj;
         ret = (MPI_OP_NULL == op) ? true : false;
         goto fn_exit;
     }
 
     if (0 == strncmp(obj_name, "ompi_message_t", strlen("ompi_message_t"))) {
-        ompi_message_t *message = (ompi_message_t *)obj_handle;
+        ompi_message_t *message = (ompi_message_t *) opal_obj;
         ret = (MPI_MESSAGE_NULL == message) ? true : false;
         goto fn_exit;
     }
 
     if (0 == strncmp(obj_name, "ompi_group_t", strlen("ompi_group_t"))) {
-        ompi_group_t *group = (ompi_group_t *)obj_handle;
+        ompi_group_t *group = (ompi_group_t *) opal_obj;
         ret = (MPI_GROUP_NULL == group) ? true : false;
         goto fn_exit;
     }

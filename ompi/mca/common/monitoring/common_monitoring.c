@@ -12,6 +12,8 @@
  * Copyright (c) 2018      Amazon.com, Inc. or its affiliates.  All Rights reserved.
  * Copyright (c) 2019      Triad National Security, LLC. All rights reserved.
  * Copyright (c) 2022      IBM Corporation. All rights reserved
+ * Copyright (c) 2026      NVIDIA Corporation.  All rights reserved.
+ * Copyright (c) 2026      Jeffrey M. Squyres.  All rights reserved.
  * $COPYRIGHT$
  *
  * Additional copyrights may follow
@@ -22,6 +24,9 @@
 
 #include "ompi_config.h"
 #include "common_monitoring.h"
+
+#include <assert.h>
+
 #include "common_monitoring_coll.h"
 #include "ompi/constants.h"
 #include "ompi/communicator/communicator.h"
@@ -86,6 +91,25 @@ static int rank_world = -1;
 static int nprocs_world = 0;
 
 opal_hash_table_t *ompi_common_monitoring_translation_ht = NULL;
+
+/* The performance variables registered in mca_common_monitoring_register(),
+   so that mca_common_monitoring_finalize() can invalidate them before it
+   frees the data that their callbacks read. */
+#define MONITORING_NUM_PVARS 15
+static int monitoring_pvars[MONITORING_NUM_PVARS];
+static int monitoring_num_pvars = 0;
+
+/* Record a performance variable registered in
+   mca_common_monitoring_register().  Check the bound before writing, so
+   that registering a new variable without raising MONITORING_NUM_PVARS
+   fails an assertion instead of overflowing monitoring_pvars[]. */
+static void monitoring_pvar_add(int *npvars, int index)
+{
+    assert(*npvars < MONITORING_NUM_PVARS);
+    if (*npvars < MONITORING_NUM_PVARS) {
+        monitoring_pvars[(*npvars)++] = index;
+    }
+}
 
 /* Reset all the monitoring arrays */
 static void mca_common_monitoring_reset ( void );
@@ -238,6 +262,25 @@ void mca_common_monitoring_finalize( void )
         0 < opal_atomic_sub_fetch_32(&mca_common_monitoring_hold, 1) ) return;
 
     OPAL_MONITORING_PRINT_INFO("common_component_finish");
+
+    /* The data freed below outlives this component's MCA variable group,
+       which is not deregistered until the framework closes -- and that can
+       be much later (e.g., at MPI_T_finalize(), if the MPI tool information
+       interface is still initialized after MPI_Finalize()).  Invalidate the
+       performance variables first, so that no MPI_T call is reading the
+       data when it is freed, and none reads it afterwards.  They stay
+       invalid for as long as the PML framework stays registered (monitoring
+       cannot be initialized again: mca_common_monitoring_enabled is cleared
+       below).  If the framework is registered again -- e.g., by a new
+       MPI_T_init_thread() after the last MPI_T_finalize() -- the variables
+       are registered again too, so leave the data in the state it was in
+       before mca_common_monitoring_add_procs() first allocated it. */
+    for (int i = 0; i < monitoring_num_pvars; ++i) {
+        if (0 <= monitoring_pvars[i]) {
+            (void) mca_base_pvar_mark_invalid(monitoring_pvars[i]);
+        }
+    }
+
     /* Dump monitoring information */
     mca_common_monitoring_flush(mca_common_monitoring_output_enabled,
                                 mca_common_monitoring_current_filename);
@@ -248,6 +291,10 @@ void mca_common_monitoring_finalize( void )
     free(mca_common_monitoring_output_stream_obj.lds_prefix);
     /* Free internal data structure */
     free((void *) pml_data);  /* a single allocation */
+    pml_data = pml_count = filtered_pml_data = filtered_pml_count = NULL;
+    osc_data_s = osc_count_s = osc_data_r = osc_count_r = NULL;
+    coll_data = coll_count = size_histogram = NULL;
+    nprocs_world = 0;
     opal_hash_table_remove_all( ompi_common_monitoring_translation_ht );
     OBJ_RELEASE(ompi_common_monitoring_translation_ht);
     mca_common_monitoring_coll_finalize();
@@ -259,6 +306,8 @@ void mca_common_monitoring_finalize( void )
 
 int mca_common_monitoring_register(void)
 {
+    int npvars = 0;
+
     /* Because we are playing tricks with the component close, we should not
      * use mca_base_component_var_register but instead stay with the basic
      * version mca_base_var_register.
@@ -307,128 +356,146 @@ int mca_common_monitoring_register(void)
     }
 
     /* PML PVARs */
-    (void)mca_base_pvar_register("ompi", "pml", "monitoring", "flush", "Flush the monitoring "
-                                 "information in the provided file. The filename is append with "
-                                 "the .%d.prof suffix, where %d is replaced with the processus "
-                                 "rank in MPI_COMM_WORLD.",
-                                 OPAL_INFO_LVL_1, MCA_BASE_PVAR_CLASS_GENERIC,
-                                 MCA_BASE_VAR_TYPE_STRING, NULL, MPI_T_BIND_NO_OBJECT, MCA_BASE_PVAR_FLAG_IWG,
-                                 mca_common_monitoring_get_flush, mca_common_monitoring_set_flush,
-                                 mca_common_monitoring_notify_flush, NULL);
+    monitoring_pvar_add(&npvars,
+        mca_base_pvar_register("ompi", "pml", "monitoring", "flush", "Flush the monitoring "
+                               "information in the provided file. The filename is append with "
+                               "the .%d.prof suffix, where %d is replaced with the processus "
+                               "rank in MPI_COMM_WORLD.",
+                               OPAL_INFO_LVL_1, MCA_BASE_PVAR_CLASS_GENERIC,
+                               MCA_BASE_VAR_TYPE_STRING, NULL, MPI_T_BIND_NO_OBJECT, MCA_BASE_PVAR_FLAG_IWG,
+                               mca_common_monitoring_get_flush, mca_common_monitoring_set_flush,
+                               mca_common_monitoring_notify_flush, NULL));
 
-    (void)mca_base_pvar_register("ompi", "pml", "monitoring", "messages_count", "Number of "
-                                 "messages sent to each peer through the PML framework.",
-                                 OPAL_INFO_LVL_4, MPI_T_PVAR_CLASS_SIZE,
-                                 MCA_MONITORING_VAR_TYPE, NULL, MPI_T_BIND_MPI_COMM,
-                                 MCA_BASE_PVAR_FLAG_READONLY | MCA_BASE_PVAR_FLAG_IWG,
-                                 mca_common_monitoring_get_pml_count, NULL,
-                                 mca_common_monitoring_comm_size_notify, NULL);
+    monitoring_pvar_add(&npvars,
+        mca_base_pvar_register("ompi", "pml", "monitoring", "messages_count", "Number of "
+                               "messages sent to each peer through the PML framework.",
+                               OPAL_INFO_LVL_4, MPI_T_PVAR_CLASS_SIZE,
+                               MCA_MONITORING_VAR_TYPE, NULL, MPI_T_BIND_MPI_COMM,
+                               MCA_BASE_PVAR_FLAG_READONLY | MCA_BASE_PVAR_FLAG_IWG,
+                               mca_common_monitoring_get_pml_count, NULL,
+                               mca_common_monitoring_comm_size_notify, NULL));
 
-    (void)mca_base_pvar_register("ompi", "pml", "monitoring", "messages_size", "Size of messages "
-                                 "sent to each peer in a communicator through the PML framework.",
-                                 OPAL_INFO_LVL_4, MPI_T_PVAR_CLASS_SIZE,
-                                 MCA_MONITORING_VAR_TYPE, NULL, MPI_T_BIND_MPI_COMM,
-                                 MCA_BASE_PVAR_FLAG_READONLY | MCA_BASE_PVAR_FLAG_IWG,
-                                 mca_common_monitoring_get_pml_size, NULL,
-                                 mca_common_monitoring_comm_size_notify, NULL);
+    monitoring_pvar_add(&npvars,
+        mca_base_pvar_register("ompi", "pml", "monitoring", "messages_size", "Size of messages "
+                               "sent to each peer in a communicator through the PML framework.",
+                               OPAL_INFO_LVL_4, MPI_T_PVAR_CLASS_SIZE,
+                               MCA_MONITORING_VAR_TYPE, NULL, MPI_T_BIND_MPI_COMM,
+                               MCA_BASE_PVAR_FLAG_READONLY | MCA_BASE_PVAR_FLAG_IWG,
+                               mca_common_monitoring_get_pml_size, NULL,
+                               mca_common_monitoring_comm_size_notify, NULL));
 
     /* OSC PVARs */
-    (void)mca_base_pvar_register("ompi", "osc", "monitoring", "messages_sent_count", "Number of "
-                                 "messages sent through the OSC framework with each peer.",
-                                 OPAL_INFO_LVL_4, MPI_T_PVAR_CLASS_SIZE,
-                                 MCA_MONITORING_VAR_TYPE, NULL, MPI_T_BIND_MPI_COMM,
-                                 MCA_BASE_PVAR_FLAG_READONLY | MCA_BASE_PVAR_FLAG_IWG,
-                                 mca_common_monitoring_get_osc_sent_count, NULL,
-                                 mca_common_monitoring_comm_size_notify, NULL);
+    monitoring_pvar_add(&npvars,
+        mca_base_pvar_register("ompi", "osc", "monitoring", "messages_sent_count", "Number of "
+                               "messages sent through the OSC framework with each peer.",
+                               OPAL_INFO_LVL_4, MPI_T_PVAR_CLASS_SIZE,
+                               MCA_MONITORING_VAR_TYPE, NULL, MPI_T_BIND_MPI_COMM,
+                               MCA_BASE_PVAR_FLAG_READONLY | MCA_BASE_PVAR_FLAG_IWG,
+                               mca_common_monitoring_get_osc_sent_count, NULL,
+                               mca_common_monitoring_comm_size_notify, NULL));
 
-    (void)mca_base_pvar_register("ompi", "osc", "monitoring", "messages_sent_size", "Size of "
-                                 "messages sent through the OSC framework with each peer.",
-                                 OPAL_INFO_LVL_4, MPI_T_PVAR_CLASS_SIZE,
-                                 MCA_MONITORING_VAR_TYPE, NULL, MPI_T_BIND_MPI_COMM,
-                                 MCA_BASE_PVAR_FLAG_READONLY | MCA_BASE_PVAR_FLAG_IWG,
-                                 mca_common_monitoring_get_osc_sent_size, NULL,
-                                 mca_common_monitoring_comm_size_notify, NULL);
+    monitoring_pvar_add(&npvars,
+        mca_base_pvar_register("ompi", "osc", "monitoring", "messages_sent_size", "Size of "
+                               "messages sent through the OSC framework with each peer.",
+                               OPAL_INFO_LVL_4, MPI_T_PVAR_CLASS_SIZE,
+                               MCA_MONITORING_VAR_TYPE, NULL, MPI_T_BIND_MPI_COMM,
+                               MCA_BASE_PVAR_FLAG_READONLY | MCA_BASE_PVAR_FLAG_IWG,
+                               mca_common_monitoring_get_osc_sent_size, NULL,
+                               mca_common_monitoring_comm_size_notify, NULL));
 
-    (void)mca_base_pvar_register("ompi", "osc", "monitoring", "messages_recv_count", "Number of "
-                                 "messages received through the OSC framework with each peer.",
-                                 OPAL_INFO_LVL_4, MPI_T_PVAR_CLASS_SIZE,
-                                 MCA_MONITORING_VAR_TYPE, NULL, MPI_T_BIND_MPI_COMM,
-                                 MCA_BASE_PVAR_FLAG_READONLY | MCA_BASE_PVAR_FLAG_IWG,
-                                 mca_common_monitoring_get_osc_recv_count, NULL,
-                                 mca_common_monitoring_comm_size_notify, NULL);
+    monitoring_pvar_add(&npvars,
+        mca_base_pvar_register("ompi", "osc", "monitoring", "messages_recv_count", "Number of "
+                               "messages received through the OSC framework with each peer.",
+                               OPAL_INFO_LVL_4, MPI_T_PVAR_CLASS_SIZE,
+                               MCA_MONITORING_VAR_TYPE, NULL, MPI_T_BIND_MPI_COMM,
+                               MCA_BASE_PVAR_FLAG_READONLY | MCA_BASE_PVAR_FLAG_IWG,
+                               mca_common_monitoring_get_osc_recv_count, NULL,
+                               mca_common_monitoring_comm_size_notify, NULL));
 
-    (void)mca_base_pvar_register("ompi", "osc", "monitoring", "messages_recv_size", "Size of "
-                                 "messages received through the OSC framework with each peer.",
-                                 OPAL_INFO_LVL_4, MPI_T_PVAR_CLASS_SIZE,
-                                 MCA_MONITORING_VAR_TYPE, NULL, MPI_T_BIND_MPI_COMM,
-                                 MCA_BASE_PVAR_FLAG_READONLY | MCA_BASE_PVAR_FLAG_IWG,
-                                 mca_common_monitoring_get_osc_recv_size, NULL,
-                                 mca_common_monitoring_comm_size_notify, NULL);
+    monitoring_pvar_add(&npvars,
+        mca_base_pvar_register("ompi", "osc", "monitoring", "messages_recv_size", "Size of "
+                               "messages received through the OSC framework with each peer.",
+                               OPAL_INFO_LVL_4, MPI_T_PVAR_CLASS_SIZE,
+                               MCA_MONITORING_VAR_TYPE, NULL, MPI_T_BIND_MPI_COMM,
+                               MCA_BASE_PVAR_FLAG_READONLY | MCA_BASE_PVAR_FLAG_IWG,
+                               mca_common_monitoring_get_osc_recv_size, NULL,
+                               mca_common_monitoring_comm_size_notify, NULL));
 
     /* COLL PVARs */
-    (void)mca_base_pvar_register("ompi", "coll", "monitoring", "messages_count", "Number of "
-                                 "messages exchanged through the COLL framework with each peer.",
-                                 OPAL_INFO_LVL_4, MPI_T_PVAR_CLASS_SIZE,
-                                 MCA_MONITORING_VAR_TYPE, NULL, MPI_T_BIND_MPI_COMM,
-                                 MCA_BASE_PVAR_FLAG_READONLY | MCA_BASE_PVAR_FLAG_IWG,
-                                 mca_common_monitoring_get_coll_count, NULL,
-                                 mca_common_monitoring_comm_size_notify, NULL);
+    monitoring_pvar_add(&npvars,
+        mca_base_pvar_register("ompi", "coll", "monitoring", "messages_count", "Number of "
+                               "messages exchanged through the COLL framework with each peer.",
+                               OPAL_INFO_LVL_4, MPI_T_PVAR_CLASS_SIZE,
+                               MCA_MONITORING_VAR_TYPE, NULL, MPI_T_BIND_MPI_COMM,
+                               MCA_BASE_PVAR_FLAG_READONLY | MCA_BASE_PVAR_FLAG_IWG,
+                               mca_common_monitoring_get_coll_count, NULL,
+                               mca_common_monitoring_comm_size_notify, NULL));
 
-    (void)mca_base_pvar_register("ompi", "coll", "monitoring", "messages_size", "Size of "
-                                 "messages exchanged through the COLL framework with each peer.",
-                                 OPAL_INFO_LVL_4, MPI_T_PVAR_CLASS_SIZE,
-                                 MCA_MONITORING_VAR_TYPE, NULL, MPI_T_BIND_MPI_COMM,
-                                 MCA_BASE_PVAR_FLAG_READONLY | MCA_BASE_PVAR_FLAG_IWG,
-                                 mca_common_monitoring_get_coll_size, NULL,
-                                 mca_common_monitoring_comm_size_notify, NULL);
+    monitoring_pvar_add(&npvars,
+        mca_base_pvar_register("ompi", "coll", "monitoring", "messages_size", "Size of "
+                               "messages exchanged through the COLL framework with each peer.",
+                               OPAL_INFO_LVL_4, MPI_T_PVAR_CLASS_SIZE,
+                               MCA_MONITORING_VAR_TYPE, NULL, MPI_T_BIND_MPI_COMM,
+                               MCA_BASE_PVAR_FLAG_READONLY | MCA_BASE_PVAR_FLAG_IWG,
+                               mca_common_monitoring_get_coll_size, NULL,
+                               mca_common_monitoring_comm_size_notify, NULL));
 
-    (void)mca_base_pvar_register("ompi", "coll", "monitoring", "o2a_count", "Number of messages "
-                                 "exchanged as one-to-all operations in a communicator.",
-                                 OPAL_INFO_LVL_4, MPI_T_PVAR_CLASS_COUNTER,
-                                 MCA_MONITORING_VAR_TYPE, NULL, MPI_T_BIND_MPI_COMM,
-                                 MCA_BASE_PVAR_FLAG_READONLY | MCA_BASE_PVAR_FLAG_IWG,
-                                 mca_common_monitoring_coll_get_o2a_count, NULL,
-                                 mca_common_monitoring_coll_messages_notify, NULL);
+    monitoring_pvar_add(&npvars,
+        mca_base_pvar_register("ompi", "coll", "monitoring", "o2a_count", "Number of messages "
+                               "exchanged as one-to-all operations in a communicator.",
+                               OPAL_INFO_LVL_4, MPI_T_PVAR_CLASS_COUNTER,
+                               MCA_MONITORING_VAR_TYPE, NULL, MPI_T_BIND_MPI_COMM,
+                               MCA_BASE_PVAR_FLAG_READONLY | MCA_BASE_PVAR_FLAG_IWG,
+                               mca_common_monitoring_coll_get_o2a_count, NULL,
+                               mca_common_monitoring_coll_messages_notify, NULL));
 
-    (void)mca_base_pvar_register("ompi", "coll", "monitoring", "o2a_size", "Size of messages "
-                                 "exchanged as one-to-all operations in a communicator.",
-                                 OPAL_INFO_LVL_4, MPI_T_PVAR_CLASS_AGGREGATE,
-                                 MCA_MONITORING_VAR_TYPE, NULL, MPI_T_BIND_MPI_COMM,
-                                 MCA_BASE_PVAR_FLAG_READONLY | MCA_BASE_PVAR_FLAG_IWG,
-                                 mca_common_monitoring_coll_get_o2a_size, NULL,
-                                 mca_common_monitoring_coll_messages_notify, NULL);
+    monitoring_pvar_add(&npvars,
+        mca_base_pvar_register("ompi", "coll", "monitoring", "o2a_size", "Size of messages "
+                               "exchanged as one-to-all operations in a communicator.",
+                               OPAL_INFO_LVL_4, MPI_T_PVAR_CLASS_AGGREGATE,
+                               MCA_MONITORING_VAR_TYPE, NULL, MPI_T_BIND_MPI_COMM,
+                               MCA_BASE_PVAR_FLAG_READONLY | MCA_BASE_PVAR_FLAG_IWG,
+                               mca_common_monitoring_coll_get_o2a_size, NULL,
+                               mca_common_monitoring_coll_messages_notify, NULL));
 
-    (void)mca_base_pvar_register("ompi", "coll", "monitoring", "a2o_count", "Number of messages "
-                                 "exchanged as all-to-one operations in a communicator.",
-                                 OPAL_INFO_LVL_4, MPI_T_PVAR_CLASS_COUNTER,
-                                 MCA_MONITORING_VAR_TYPE, NULL, MPI_T_BIND_MPI_COMM,
-                                 MCA_BASE_PVAR_FLAG_READONLY | MCA_BASE_PVAR_FLAG_IWG,
-                                 mca_common_monitoring_coll_get_a2o_count, NULL,
-                                 mca_common_monitoring_coll_messages_notify, NULL);
+    monitoring_pvar_add(&npvars,
+        mca_base_pvar_register("ompi", "coll", "monitoring", "a2o_count", "Number of messages "
+                               "exchanged as all-to-one operations in a communicator.",
+                               OPAL_INFO_LVL_4, MPI_T_PVAR_CLASS_COUNTER,
+                               MCA_MONITORING_VAR_TYPE, NULL, MPI_T_BIND_MPI_COMM,
+                               MCA_BASE_PVAR_FLAG_READONLY | MCA_BASE_PVAR_FLAG_IWG,
+                               mca_common_monitoring_coll_get_a2o_count, NULL,
+                               mca_common_monitoring_coll_messages_notify, NULL));
 
-    (void)mca_base_pvar_register("ompi", "coll", "monitoring", "a2o_size", "Size of messages "
-                                 "exchanged as all-to-one operations in a communicator.",
-                                 OPAL_INFO_LVL_4, MPI_T_PVAR_CLASS_AGGREGATE,
-                                 MCA_MONITORING_VAR_TYPE, NULL, MPI_T_BIND_MPI_COMM,
-                                 MCA_BASE_PVAR_FLAG_READONLY | MCA_BASE_PVAR_FLAG_IWG,
-                                 mca_common_monitoring_coll_get_a2o_size, NULL,
-                                 mca_common_monitoring_coll_messages_notify, NULL);
+    monitoring_pvar_add(&npvars,
+        mca_base_pvar_register("ompi", "coll", "monitoring", "a2o_size", "Size of messages "
+                               "exchanged as all-to-one operations in a communicator.",
+                               OPAL_INFO_LVL_4, MPI_T_PVAR_CLASS_AGGREGATE,
+                               MCA_MONITORING_VAR_TYPE, NULL, MPI_T_BIND_MPI_COMM,
+                               MCA_BASE_PVAR_FLAG_READONLY | MCA_BASE_PVAR_FLAG_IWG,
+                               mca_common_monitoring_coll_get_a2o_size, NULL,
+                               mca_common_monitoring_coll_messages_notify, NULL));
 
-    (void)mca_base_pvar_register("ompi", "coll", "monitoring", "a2a_count", "Number of messages "
-                                 "exchanged as all-to-all operations in a communicator.",
-                                 OPAL_INFO_LVL_4, MPI_T_PVAR_CLASS_COUNTER,
-                                 MCA_MONITORING_VAR_TYPE, NULL, MPI_T_BIND_MPI_COMM,
-                                 MCA_BASE_PVAR_FLAG_READONLY | MCA_BASE_PVAR_FLAG_IWG,
-                                 mca_common_monitoring_coll_get_a2a_count, NULL,
-                                 mca_common_monitoring_coll_messages_notify, NULL);
+    monitoring_pvar_add(&npvars,
+        mca_base_pvar_register("ompi", "coll", "monitoring", "a2a_count", "Number of messages "
+                               "exchanged as all-to-all operations in a communicator.",
+                               OPAL_INFO_LVL_4, MPI_T_PVAR_CLASS_COUNTER,
+                               MCA_MONITORING_VAR_TYPE, NULL, MPI_T_BIND_MPI_COMM,
+                               MCA_BASE_PVAR_FLAG_READONLY | MCA_BASE_PVAR_FLAG_IWG,
+                               mca_common_monitoring_coll_get_a2a_count, NULL,
+                               mca_common_monitoring_coll_messages_notify, NULL));
 
-    (void)mca_base_pvar_register("ompi", "coll", "monitoring", "a2a_size", "Size of messages "
-                                 "exchanged as all-to-all operations in a communicator.",
-                                 OPAL_INFO_LVL_4, MPI_T_PVAR_CLASS_AGGREGATE,
-                                 MCA_MONITORING_VAR_TYPE, NULL, MPI_T_BIND_MPI_COMM,
-                                 MCA_BASE_PVAR_FLAG_READONLY | MCA_BASE_PVAR_FLAG_IWG,
-                                 mca_common_monitoring_coll_get_a2a_size, NULL,
-                                 mca_common_monitoring_coll_messages_notify, NULL);
+    monitoring_pvar_add(&npvars,
+        mca_base_pvar_register("ompi", "coll", "monitoring", "a2a_size", "Size of messages "
+                               "exchanged as all-to-all operations in a communicator.",
+                               OPAL_INFO_LVL_4, MPI_T_PVAR_CLASS_AGGREGATE,
+                               MCA_MONITORING_VAR_TYPE, NULL, MPI_T_BIND_MPI_COMM,
+                               MCA_BASE_PVAR_FLAG_READONLY | MCA_BASE_PVAR_FLAG_IWG,
+                               mca_common_monitoring_coll_get_a2a_size, NULL,
+                               mca_common_monitoring_coll_messages_notify, NULL));
+
+    assert(MONITORING_NUM_PVARS == npvars);
+    monitoring_num_pvars = npvars;
 
     return OMPI_SUCCESS;
 }
@@ -441,14 +508,20 @@ int mca_common_monitoring_register(void)
 int mca_common_monitoring_add_procs(struct ompi_proc_t **procs,
                                     size_t nprocs)
 {
-    opal_process_name_t tmp, wp_name;
+    opal_process_name_t tmp;
     size_t i;
     int peer_rank;
     uint64_t key;
+
+    /* The PML calls add_procs from ompi_mpi_instance_init_common(), which runs
+       before MPI_COMM_WORLD is built, so this function must not look at
+       ompi_mpi_comm_world -- its groups are still NULL.  The job's size and
+       this process' rank in it come from the runtime instead; for the world
+       model they are exactly MPI_COMM_WORLD's size and rank. */
     if( 0 > rank_world )
-        rank_world = ompi_comm_rank((ompi_communicator_t*)&ompi_mpi_comm_world);
+        rank_world = (int)OMPI_PROC_MY_NAME->vpid;
     if( !nprocs_world )
-        nprocs_world = ompi_comm_size((ompi_communicator_t*)&ompi_mpi_comm_world);
+        nprocs_world = (int)ompi_process_info.num_procs;
 
     if( NULL == pml_data ) {
         int array_size = (10 + max_size_histogram) * nprocs_world;
@@ -478,19 +551,18 @@ int mca_common_monitoring_add_procs(struct ompi_proc_t **procs,
         if( tmp.jobid != ompi_proc_local_proc->super.proc_name.jobid )
             continue;
 
-        /* each process will only be added once, so there is no way it already exists in the hash */
-        for( peer_rank = 0; peer_rank < nprocs_world; peer_rank++ ) {
-            wp_name = ompi_group_get_proc_name(((ompi_communicator_t*)&ompi_mpi_comm_world)->c_remote_group, peer_rank);
-            if( 0 != opal_compare_proc( tmp, wp_name ) )
-                continue;
+        /* A process of this job is rank vpid in MPI_COMM_WORLD: ompi_proc_world()
+           builds the group in vpid order.  Looking the rank up that way also
+           avoids walking the communicator's group, which does not exist yet. */
+        peer_rank = (int)tmp.vpid;
+        if( peer_rank >= nprocs_world )
+            continue;
 
-            key = *((uint64_t*)&tmp);
-            /* save the rank of the process in MPI_COMM_WORLD in the hash using the proc_name as the key */
-            if( OPAL_SUCCESS != opal_hash_table_set_value_uint64(ompi_common_monitoring_translation_ht,
-                                                                 key, (void*)(uintptr_t)peer_rank) ) {
-                return OMPI_ERR_OUT_OF_RESOURCE;  /* failed to allocate memory or growing the hash table */
-            }
-            break;
+        key = *((uint64_t*)&tmp);
+        /* save the rank of the process in MPI_COMM_WORLD in the hash using the proc_name as the key */
+        if( OPAL_SUCCESS != opal_hash_table_set_value_uint64(ompi_common_monitoring_translation_ht,
+                                                             key, (void*)(uintptr_t)peer_rank) ) {
+            return OMPI_ERR_OUT_OF_RESOURCE;  /* failed to allocate memory or growing the hash table */
         }
     }
     return OMPI_SUCCESS;
@@ -499,7 +571,9 @@ int mca_common_monitoring_add_procs(struct ompi_proc_t **procs,
 static void mca_common_monitoring_reset( void )
 {
     int array_size = (10 + max_size_histogram) * nprocs_world;
-    memset((void *) pml_data, 0, array_size * sizeof(size_t));
+    if( NULL != pml_data ) {  /* Not allocated yet, or already freed */
+        memset((void *) pml_data, 0, array_size * sizeof(size_t));
+    }
     mca_common_monitoring_coll_reset();
 }
 
