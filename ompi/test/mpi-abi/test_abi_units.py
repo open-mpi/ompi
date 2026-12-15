@@ -55,6 +55,7 @@ from _abi_installed import (
     _darwin_otool_install_name,
     _defined_nm_symbols,
     _expected_abi_typedef_names,
+    _host_ipv4_interfaces,
     _linux_library_line,
     _linux_resolved_library,
     _non_mpi_exports,
@@ -1047,6 +1048,70 @@ class WrapperIntentTests(unittest.TestCase):
     def test_intent_honors_an_explicit_include_override(self):
         result = self.intent_check("-DMPI_ABI", "{include}")
         self.assertEqual(result["result"], "PASS")
+
+
+class HostInterfaceTests(unittest.TestCase):
+    """Finding the IPv4 interfaces with whichever tool the host has."""
+
+    IFCONFIG = (
+        "lo0: flags=8049<UP,LOOPBACK,RUNNING,MULTICAST> mtu 16384\n"
+        "\tinet 127.0.0.1 netmask 0xff000000\n"
+        "en0: flags=8863<UP,BROADCAST,SMART,RUNNING> mtu 1500\n"
+        "\tinet6 fe80::1%en0 prefixlen 64 secured scopeid 0xb\n"
+        "\tinet 192.0.2.1 netmask 0xffffff00 broadcast 192.0.2.255\n"
+        "en1: flags=8863<UP,BROADCAST,SMART,RUNNING> mtu 1500\n"
+        "\tether 00:00:5e:00:53:01\n")
+    IP = (
+        "1: lo    inet 127.0.0.1/8 scope host lo\\       "
+        "valid_lft forever preferred_lft forever\n"
+        "2: enp6s0    inet 192.0.2.1/24 brd 192.0.2.255 scope global "
+        "enp6s0\\       valid_lft forever preferred_lft forever\n"
+        "4: docker0    inet 198.51.100.1/24 brd 198.51.100.255 scope "
+        "global docker0\\       valid_lft forever preferred_lft forever\n")
+
+    def interfaces(self, outputs):
+        """Find the interfaces on a host that only has these tools."""
+        def run(command, **_kwargs):
+            if command[0] not in outputs:
+                raise FileNotFoundError(command[0])
+            returncode, stdout = outputs[command[0]]
+            return subprocess.CompletedProcess(
+                command, returncode, stdout, "")
+
+        with mock.patch("_abi_installed.subprocess.run", run):
+            return _host_ipv4_interfaces()
+
+    def test_ifconfig(self):
+        self.assertEqual(
+            self.interfaces({"ifconfig": (0, self.IFCONFIG)}),
+            ["lo0", "en0"])
+
+    def test_ip(self):
+        expected = ["lo", "enp6s0", "docker0"]
+        self.assertEqual(
+            self.interfaces({"ip": (0, self.IP)}), expected)
+        self.assertEqual(
+            self.interfaces({"ifconfig": (1, ""), "ip": (0, self.IP)}),
+            expected)
+
+    def test_ip_takes_precedence(self):
+        self.assertEqual(
+            self.interfaces({"ifconfig": (0, self.IFCONFIG),
+                             "ip": (0, self.IP)}),
+            ["lo", "enp6s0", "docker0"])
+
+    def test_ifconfig_is_the_fallback(self):
+        # E.g., an ip whose output has a different format
+        for ip in ((1, ""), (0, "unexpected output\n")):
+            with self.subTest(ip=ip):
+                self.assertEqual(
+                    self.interfaces({"ifconfig": (0, self.IFCONFIG),
+                                     "ip": ip}),
+                    ["lo0", "en0"])
+
+    def test_no_usable_tool(self):
+        self.assertEqual(self.interfaces({}), [])
+        self.assertEqual(self.interfaces({"ip": (1, "")}), [])
 
 
 class FortranProbeContractTests(unittest.TestCase):
