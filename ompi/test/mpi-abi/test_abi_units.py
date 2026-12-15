@@ -443,6 +443,22 @@ class EnvKnobTests(unittest.TestCase):
                 _env_bool("OMPI_ABI_TEST_KNOB")
 
 
+class RuntimeLoaderVarTests(unittest.TestCase):
+    def test_platforms(self):
+        for system, expected in (
+                ("Linux", "LD_LIBRARY_PATH"),
+                ("FreeBSD", "LD_LIBRARY_PATH"),
+                ("SunOS", "LD_LIBRARY_PATH"),
+                ("Darwin", "DYLD_LIBRARY_PATH"),
+                ("Windows", None),
+                ("CYGWIN_NT-10.0-19045", None),
+                ("MSYS_NT-10.0-19045", None)):
+            with self.subTest(system=system), \
+                    mock.patch("_abi_common.platform.system",
+                               return_value=system):
+                self.assertEqual(_runtime_loader_var(), expected)
+
+
 class DiscoveryCommandTests(unittest.TestCase):
     """Discovery must identify each tool using that tool's own libraries."""
 
