@@ -18,6 +18,8 @@
  * 2. extra_state is passed to the callback when error handler is invoked
  * 3. Destructor is invoked exactly once when error handler is freed
  * 4. Error handlers work correctly when attached to their respective objects
+ * 5. A comm error handler on MPI_COMM_WORLD / MPI_COMM_SELF is invoked
+ *    correctly for errors raised without a handle
  */
 
 #include <stdio.h>
@@ -160,6 +162,80 @@ static int test_comm_errhandler_x(int rank)
 
     /* Clean up */
     MPI_Comm_free(&comm);
+    MPI_Errhandler_free(&eh);
+
+    /* Verify destructor was called exactly once */
+    if (state.destructor_called != 1) {
+        fprintf(stderr, "Rank %d: Comm destructor not called after free "
+                "(destructor_called = %d)\n", rank, state.destructor_called);
+        errors++;
+    }
+
+    return errors;
+}
+
+/* Comm error handler callback for errors raised without a handle */
+static void nohandle_errhandler_x(MPI_Comm comm, int error_code, void *extra_state)
+{
+    extra_state_t *state = (extra_state_t *)extra_state;
+    int error_class = MPI_SUCCESS;
+
+    /* Verify we got the right state pointer */
+    assert(state != NULL);
+    assert(state->magic == STATE_MAGIC);
+
+    /* The error must be reported on MPI_COMM_WORLD or MPI_COMM_SELF with
+       a valid error code */
+    MPI_Error_class(error_code, &error_class);
+    if ((MPI_COMM_WORLD == comm || MPI_COMM_SELF == comm) &&
+        MPI_ERR_TYPE == error_class) {
+        state->call_count++;
+    }
+}
+
+/* Test an MPIX_Comm_create_errhandler_x handler on MPI_COMM_WORLD and
+   MPI_COMM_SELF for an error raised without a handle */
+static int test_comm_errhandler_x_nohandle(int rank)
+{
+    MPI_Errhandler eh = MPI_ERRHANDLER_NULL;
+    MPI_Errhandler world_eh = MPI_ERRHANDLER_NULL, self_eh = MPI_ERRHANDLER_NULL;
+    extra_state_t state;
+    int size, rc, errors = 0;
+
+    /* Initialize extra state */
+    state.magic = STATE_MAGIC;
+    state.call_count = 0;
+    state.destructor_called = 0;
+
+    /* Create error handler with extended callback */
+    MPIX_Comm_create_errhandler_x(nohandle_errhandler_x, my_destructor, &state, &eh);
+    if (MPI_ERRHANDLER_NULL == eh) {
+        fprintf(stderr, "Rank %d: MPIX_Comm_create_errhandler_x failed\n", rank);
+        return 1;
+    }
+
+    /* Errors without a handle go to the handler on MPI_COMM_WORLD or
+       MPI_COMM_SELF, depending on mpi_compat_mpi3, so set it on both */
+    MPI_Comm_get_errhandler(MPI_COMM_WORLD, &world_eh);
+    MPI_Comm_get_errhandler(MPI_COMM_SELF, &self_eh);
+    MPI_Comm_set_errhandler(MPI_COMM_WORLD, eh);
+    MPI_Comm_set_errhandler(MPI_COMM_SELF, eh);
+
+    rc = MPI_Type_size(MPI_DATATYPE_NULL, &size);
+
+    /* Verify the callback was invoked once with the expected arguments */
+    if (MPI_SUCCESS == rc || state.call_count != 1) {
+        fprintf(stderr, "Rank %d: Comm error handler callback not invoked "
+                "correctly for an error without a handle (rc = %d, "
+                "call_count = %d, expected 1)\n", rank, rc, state.call_count);
+        errors++;
+    }
+
+    /* Clean up */
+    MPI_Comm_set_errhandler(MPI_COMM_WORLD, world_eh);
+    MPI_Comm_set_errhandler(MPI_COMM_SELF, self_eh);
+    MPI_Errhandler_free(&world_eh);
+    MPI_Errhandler_free(&self_eh);
     MPI_Errhandler_free(&eh);
 
     /* Verify destructor was called exactly once */
@@ -355,6 +431,7 @@ int main(int argc, char **argv)
 
     /* Test each error handler type */
     errors += test_comm_errhandler_x(rank);
+    errors += test_comm_errhandler_x_nohandle(rank);
     errors += test_win_errhandler_x(rank);
     errors += test_file_errhandler_x(rank);
     errors += test_session_errhandler_x(rank);
