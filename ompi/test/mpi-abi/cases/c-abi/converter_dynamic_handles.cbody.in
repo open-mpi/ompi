@@ -12,6 +12,9 @@
  * Test intent:
  *   Create representative dynamic MPI objects and verify each dynamic
  *   handle round-trips through the standard ABI converter helpers.
+ *   Neither the handle nor its integer may fall in the range that
+ *   MPI-5.0 sections 20.3.3 and 20.4.5 reserve for predefined handles:
+ *   zero or 1 to 4095.
  */
 #define ABI_CHECK_DYNAMIC_HANDLE(kind, type, value, code) do {              \
     int abi_value = MPI_ ## kind ## _toint(value);                      \
@@ -24,6 +27,13 @@
     }                                                                   \
     if (value != PMPI_ ## kind ## _fromint(abi_value)) {                \
         return (code) + 2;                                              \
+    }                                                                   \
+    if ((uintptr_t) (value) <= 4095 ||                                  \
+        (abi_value >= 0 && abi_value <= 4095)) {                        \
+        fprintf(stderr, "ABI_FAIL:reserved_handle:%s:%llu:%d\n",        \
+                #kind, (unsigned long long) (uintptr_t) (value),        \
+                abi_value);                                             \
+        return (code) + 3;                                              \
     }                                                                   \
 } while (0)
 

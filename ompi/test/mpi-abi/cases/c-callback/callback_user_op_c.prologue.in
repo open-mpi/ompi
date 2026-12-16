@@ -1,0 +1,57 @@
+/*
+ * Copyright (c) 2026      Jeffrey M. Squyres.  All rights reserved.
+ * $COPYRIGHT$
+ *
+ * Additional copyrights may follow
+ *
+ * $HEADER$
+ * SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+ */
+
+/*
+ * Test intent:
+ *   Define a large-count user reduction callback (MPI_User_function_c)
+ *   that checks the MPI_Count length and the standard ABI datatype
+ *   handle it receives through the ABI wrapper created by
+ *   MPI_Op_create_c, and records each call.
+ */
+static int user_op_c_calls = 0;
+static MPI_Count user_op_c_total_length = 0;
+static int user_op_c_failure = 0;
+static MPI_Datatype user_op_c_expected_datatype = MPI_DATATYPE_NULL;
+
+static void user_op_c_callback(void *invec, void *inoutvec, MPI_Count *len,
+                               MPI_Datatype *datatype)
+{
+    if (NULL == invec || NULL == inoutvec) {
+        user_op_c_failure = 101;
+        return;
+    }
+    if (NULL == len || *len < 1) {
+        user_op_c_failure = 102;
+        return;
+    }
+    if (NULL == datatype || user_op_c_expected_datatype != *datatype) {
+        user_op_c_failure = 103;
+        return;
+    }
+    if (MPI_INT == *datatype) {
+        const int *in = (const int *) invec;
+        int *inout = (int *) inoutvec;
+        for (MPI_Count i = 0; i < *len; ++i) {
+            /* Not commutative: inout = 2 * in + inout. */
+            inout[i] = 2 * in[i] + inout[i];
+        }
+    }
+    ++user_op_c_calls;
+    user_op_c_total_length += *len;
+}
+
+#define LC_CHECK(cond, code)                                    \
+    do {                                                        \
+        if (!(cond)) {                                          \
+            fprintf(stderr, "ABI_FAIL:line %d: %s\n",           \
+                    __LINE__, #cond);                           \
+            return (code);                                      \
+        }                                                       \
+    } while (0)

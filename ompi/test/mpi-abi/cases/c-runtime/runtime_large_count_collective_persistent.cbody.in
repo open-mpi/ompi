@@ -1,0 +1,309 @@
+/*
+ * Copyright (c) 2026      Jeffrey M. Squyres.  All rights reserved.
+ * $COPYRIGHT$
+ *
+ * Additional copyrights may follow
+ *
+ * $HEADER$
+ * SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+ */
+
+/*
+ * Test intent:
+ *   Validate the large-count ("_c") persistent collectives on two
+ *   ranks with the same data and checks as the blocking probe:
+ *   initialize, start, wait, and free each request.
+ */
+int ret = MPI_Init(&argc, &argv);
+LC_CHECK(MPI_SUCCESS == ret, 1);
+int size = 0;
+int rank = -1;
+ret = MPI_Comm_size(MPI_COMM_WORLD, &size);
+LC_CHECK(MPI_SUCCESS == ret, 2);
+ret = MPI_Comm_rank(MPI_COMM_WORLD, &rank);
+LC_CHECK(MPI_SUCCESS == ret, 3);
+LC_CHECK(size == @EXPECTED_RANKS@ && rank >= 0 && rank < size, 4);
+MPI_Request request = MPI_REQUEST_NULL;
+
+/* MPI_Bcast_init_c */
+{
+    int buf = (0 == rank) ? 7 : -1;
+    ret = MPI_Bcast_init_c(&buf, 1, MPI_INT, 0, MPI_COMM_WORLD, MPI_INFO_NULL,
+                           &request);
+    LC_CHECK(MPI_SUCCESS == ret && MPI_REQUEST_NULL != request, 5);
+    ret = MPI_Start(&request);
+    LC_CHECK(MPI_SUCCESS == ret, 6);
+    ret = MPI_Wait(&request, MPI_STATUS_IGNORE);
+    LC_CHECK(MPI_SUCCESS == ret, 7);
+    ret = MPI_Request_free(&request);
+    LC_CHECK(MPI_SUCCESS == ret && MPI_REQUEST_NULL == request, 8);
+    LC_CHECK(7 == buf, 9);
+}
+
+/* MPI_Gather_init_c */
+{
+    int send = 10 + rank;
+    int recv[2] = {-1, -1};
+    ret = MPI_Gather_init_c(&send, 1, MPI_INT, recv, 1, MPI_INT, 0,
+                            MPI_COMM_WORLD, MPI_INFO_NULL, &request);
+    LC_CHECK(MPI_SUCCESS == ret && MPI_REQUEST_NULL != request, 10);
+    ret = MPI_Start(&request);
+    LC_CHECK(MPI_SUCCESS == ret, 11);
+    ret = MPI_Wait(&request, MPI_STATUS_IGNORE);
+    LC_CHECK(MPI_SUCCESS == ret, 12);
+    ret = MPI_Request_free(&request);
+    LC_CHECK(MPI_SUCCESS == ret && MPI_REQUEST_NULL == request, 13);
+    LC_CHECK(0 != rank || (10 == recv[0] && 11 == recv[1]), 14);
+}
+
+/* MPI_Gatherv_init_c */
+{
+    int send[2] = {20 + rank, 20 + rank};
+    int recv[3] = {-1, -1, -1};
+    const MPI_Count recvcounts[2] = {1, 2};
+    const MPI_Aint displs[2] = {0, 1};
+    ret = MPI_Gatherv_init_c(send, rank + 1, MPI_INT, recv, recvcounts, displs,
+                             MPI_INT, 0, MPI_COMM_WORLD, MPI_INFO_NULL,
+                             &request);
+    LC_CHECK(MPI_SUCCESS == ret && MPI_REQUEST_NULL != request, 15);
+    ret = MPI_Start(&request);
+    LC_CHECK(MPI_SUCCESS == ret, 16);
+    ret = MPI_Wait(&request, MPI_STATUS_IGNORE);
+    LC_CHECK(MPI_SUCCESS == ret, 17);
+    ret = MPI_Request_free(&request);
+    LC_CHECK(MPI_SUCCESS == ret && MPI_REQUEST_NULL == request, 18);
+    LC_CHECK(0 != rank || (20 == recv[0] && 21 == recv[1]), 19);
+    LC_CHECK(0 != rank || 21 == recv[2], 20);
+}
+
+/* MPI_Scatter_init_c */
+{
+    const int send[2] = {30, 31};
+    int recv = -1;
+    ret = MPI_Scatter_init_c(send, 1, MPI_INT, &recv, 1, MPI_INT, 0,
+                             MPI_COMM_WORLD, MPI_INFO_NULL, &request);
+    LC_CHECK(MPI_SUCCESS == ret && MPI_REQUEST_NULL != request, 21);
+    ret = MPI_Start(&request);
+    LC_CHECK(MPI_SUCCESS == ret, 22);
+    ret = MPI_Wait(&request, MPI_STATUS_IGNORE);
+    LC_CHECK(MPI_SUCCESS == ret, 23);
+    ret = MPI_Request_free(&request);
+    LC_CHECK(MPI_SUCCESS == ret && MPI_REQUEST_NULL == request, 24);
+    LC_CHECK(30 + rank == recv, 25);
+}
+
+/* MPI_Scatterv_init_c */
+{
+    const int send[3] = {40, 41, 42};
+    const MPI_Count sendcounts[2] = {1, 2};
+    const MPI_Aint displs[2] = {0, 1};
+    int recv[2] = {-1, -1};
+    ret = MPI_Scatterv_init_c(send, sendcounts, displs, MPI_INT, recv,
+                              rank + 1, MPI_INT, 0, MPI_COMM_WORLD,
+                              MPI_INFO_NULL, &request);
+    LC_CHECK(MPI_SUCCESS == ret && MPI_REQUEST_NULL != request, 26);
+    ret = MPI_Start(&request);
+    LC_CHECK(MPI_SUCCESS == ret, 27);
+    ret = MPI_Wait(&request, MPI_STATUS_IGNORE);
+    LC_CHECK(MPI_SUCCESS == ret, 28);
+    ret = MPI_Request_free(&request);
+    LC_CHECK(MPI_SUCCESS == ret && MPI_REQUEST_NULL == request, 29);
+    LC_CHECK(0 != rank || 40 == recv[0], 30);
+    LC_CHECK(1 != rank || (41 == recv[0] && 42 == recv[1]), 31);
+}
+
+/* MPI_Allgather_init_c */
+{
+    int send = 50 + rank;
+    int recv[2] = {-1, -1};
+    ret = MPI_Allgather_init_c(&send, 1, MPI_INT, recv, 1, MPI_INT,
+                               MPI_COMM_WORLD, MPI_INFO_NULL, &request);
+    LC_CHECK(MPI_SUCCESS == ret && MPI_REQUEST_NULL != request, 32);
+    ret = MPI_Start(&request);
+    LC_CHECK(MPI_SUCCESS == ret, 33);
+    ret = MPI_Wait(&request, MPI_STATUS_IGNORE);
+    LC_CHECK(MPI_SUCCESS == ret, 34);
+    ret = MPI_Request_free(&request);
+    LC_CHECK(MPI_SUCCESS == ret && MPI_REQUEST_NULL == request, 35);
+    LC_CHECK(50 == recv[0] && 51 == recv[1], 36);
+}
+
+/* MPI_Allgatherv_init_c */
+{
+    int send[2] = {60 + rank, 60 + rank};
+    int recv[3] = {-1, -1, -1};
+    const MPI_Count recvcounts[2] = {1, 2};
+    const MPI_Aint displs[2] = {0, 1};
+    ret = MPI_Allgatherv_init_c(send, rank + 1, MPI_INT, recv, recvcounts,
+                                displs, MPI_INT, MPI_COMM_WORLD, MPI_INFO_NULL,
+                                &request);
+    LC_CHECK(MPI_SUCCESS == ret && MPI_REQUEST_NULL != request, 37);
+    ret = MPI_Start(&request);
+    LC_CHECK(MPI_SUCCESS == ret, 38);
+    ret = MPI_Wait(&request, MPI_STATUS_IGNORE);
+    LC_CHECK(MPI_SUCCESS == ret, 39);
+    ret = MPI_Request_free(&request);
+    LC_CHECK(MPI_SUCCESS == ret && MPI_REQUEST_NULL == request, 40);
+    LC_CHECK(60 == recv[0] && 61 == recv[1] && 61 == recv[2], 41);
+}
+
+/* MPI_Alltoall_init_c */
+{
+    const int send[2] = {100 * rank, 100 * rank + 1};
+    int recv[2] = {-1, -1};
+    ret = MPI_Alltoall_init_c(send, 1, MPI_INT, recv, 1, MPI_INT,
+                              MPI_COMM_WORLD, MPI_INFO_NULL, &request);
+    LC_CHECK(MPI_SUCCESS == ret && MPI_REQUEST_NULL != request, 42);
+    ret = MPI_Start(&request);
+    LC_CHECK(MPI_SUCCESS == ret, 43);
+    ret = MPI_Wait(&request, MPI_STATUS_IGNORE);
+    LC_CHECK(MPI_SUCCESS == ret, 44);
+    ret = MPI_Request_free(&request);
+    LC_CHECK(MPI_SUCCESS == ret && MPI_REQUEST_NULL == request, 45);
+    LC_CHECK(rank == recv[0] && 100 + rank == recv[1], 46);
+}
+
+/* MPI_Alltoallv_init_c */
+{
+    const int send[2] = {100 * rank, 100 * rank + 1};
+    int recv[2] = {-1, -1};
+    const MPI_Count counts[2] = {1, 1};
+    const MPI_Aint sdispls[2] = {0, 1};
+    /* Store the two received values in reverse order. */
+    const MPI_Aint rdispls[2] = {1, 0};
+    ret = MPI_Alltoallv_init_c(send, counts, sdispls, MPI_INT, recv, counts,
+                               rdispls, MPI_INT, MPI_COMM_WORLD, MPI_INFO_NULL,
+                               &request);
+    LC_CHECK(MPI_SUCCESS == ret && MPI_REQUEST_NULL != request, 47);
+    ret = MPI_Start(&request);
+    LC_CHECK(MPI_SUCCESS == ret, 48);
+    ret = MPI_Wait(&request, MPI_STATUS_IGNORE);
+    LC_CHECK(MPI_SUCCESS == ret, 49);
+    ret = MPI_Request_free(&request);
+    LC_CHECK(MPI_SUCCESS == ret && MPI_REQUEST_NULL == request, 50);
+    LC_CHECK(100 + rank == recv[0] && rank == recv[1], 51);
+}
+
+/* MPI_Alltoallw_init_c */
+{
+    const int send[2] = {100 * rank, 100 * rank + 1};
+    int recv[2] = {-1, -1};
+    const MPI_Count counts[2] = {1, 1};
+    const MPI_Aint displs[2] = {0, (MPI_Aint) sizeof(int)};
+    const MPI_Datatype types[2] = {MPI_INT, MPI_INT};
+    ret = MPI_Alltoallw_init_c(send, counts, displs, types, recv, counts,
+                               displs, types, MPI_COMM_WORLD, MPI_INFO_NULL,
+                               &request);
+    LC_CHECK(MPI_SUCCESS == ret && MPI_REQUEST_NULL != request, 52);
+    ret = MPI_Start(&request);
+    LC_CHECK(MPI_SUCCESS == ret, 53);
+    ret = MPI_Wait(&request, MPI_STATUS_IGNORE);
+    LC_CHECK(MPI_SUCCESS == ret, 54);
+    ret = MPI_Request_free(&request);
+    LC_CHECK(MPI_SUCCESS == ret && MPI_REQUEST_NULL == request, 55);
+    LC_CHECK(rank == recv[0] && 100 + rank == recv[1], 56);
+}
+
+/* MPI_Reduce_init_c */
+{
+    const int send[2] = {rank + 1, 10 * (rank + 1)};
+    int recv[2] = {-1, -1};
+    ret = MPI_Reduce_init_c(send, recv, 2, MPI_INT, MPI_SUM, 0, MPI_COMM_WORLD,
+                            MPI_INFO_NULL, &request);
+    LC_CHECK(MPI_SUCCESS == ret && MPI_REQUEST_NULL != request, 57);
+    ret = MPI_Start(&request);
+    LC_CHECK(MPI_SUCCESS == ret, 58);
+    ret = MPI_Wait(&request, MPI_STATUS_IGNORE);
+    LC_CHECK(MPI_SUCCESS == ret, 59);
+    ret = MPI_Request_free(&request);
+    LC_CHECK(MPI_SUCCESS == ret && MPI_REQUEST_NULL == request, 60);
+    LC_CHECK(0 != rank || (3 == recv[0] && 30 == recv[1]), 61);
+}
+
+/* MPI_Allreduce_init_c */
+{
+    const int send[2] = {rank + 1, 10 * (rank + 1)};
+    int recv[2] = {-1, -1};
+    ret = MPI_Allreduce_init_c(send, recv, 2, MPI_INT, MPI_SUM, MPI_COMM_WORLD,
+                               MPI_INFO_NULL, &request);
+    LC_CHECK(MPI_SUCCESS == ret && MPI_REQUEST_NULL != request, 62);
+    ret = MPI_Start(&request);
+    LC_CHECK(MPI_SUCCESS == ret, 63);
+    ret = MPI_Wait(&request, MPI_STATUS_IGNORE);
+    LC_CHECK(MPI_SUCCESS == ret, 64);
+    ret = MPI_Request_free(&request);
+    LC_CHECK(MPI_SUCCESS == ret && MPI_REQUEST_NULL == request, 65);
+    LC_CHECK(3 == recv[0] && 30 == recv[1], 66);
+}
+
+/* MPI_Reduce_scatter_block_init_c */
+{
+    const int send[2] = {rank + 1, 10 * (rank + 1)};
+    int recv = -1;
+    ret = MPI_Reduce_scatter_block_init_c(send, &recv, 1, MPI_INT, MPI_SUM,
+                                          MPI_COMM_WORLD, MPI_INFO_NULL,
+                                          &request);
+    LC_CHECK(MPI_SUCCESS == ret && MPI_REQUEST_NULL != request, 67);
+    ret = MPI_Start(&request);
+    LC_CHECK(MPI_SUCCESS == ret, 68);
+    ret = MPI_Wait(&request, MPI_STATUS_IGNORE);
+    LC_CHECK(MPI_SUCCESS == ret, 69);
+    ret = MPI_Request_free(&request);
+    LC_CHECK(MPI_SUCCESS == ret && MPI_REQUEST_NULL == request, 70);
+    LC_CHECK((0 == rank ? 3 : 30) == recv, 71);
+}
+
+/* MPI_Reduce_scatter_init_c */
+{
+    const int send[3] = {rank + 1, 10 * (rank + 1), 100 * (rank + 1)};
+    int recv[2] = {-1, -1};
+    const MPI_Count recvcounts[2] = {1, 2};
+    ret = MPI_Reduce_scatter_init_c(send, recv, recvcounts, MPI_INT, MPI_SUM,
+                                    MPI_COMM_WORLD, MPI_INFO_NULL, &request);
+    LC_CHECK(MPI_SUCCESS == ret && MPI_REQUEST_NULL != request, 72);
+    ret = MPI_Start(&request);
+    LC_CHECK(MPI_SUCCESS == ret, 73);
+    ret = MPI_Wait(&request, MPI_STATUS_IGNORE);
+    LC_CHECK(MPI_SUCCESS == ret, 74);
+    ret = MPI_Request_free(&request);
+    LC_CHECK(MPI_SUCCESS == ret && MPI_REQUEST_NULL == request, 75);
+    LC_CHECK(0 != rank || 3 == recv[0], 76);
+    /* 250 because 77 means skip */
+    LC_CHECK(1 != rank || (30 == recv[0] && 300 == recv[1]), 250);
+}
+
+/* MPI_Scan_init_c */
+{
+    const int send = rank + 1;
+    int recv = -1;
+    ret = MPI_Scan_init_c(&send, &recv, 1, MPI_INT, MPI_SUM, MPI_COMM_WORLD,
+                          MPI_INFO_NULL, &request);
+    LC_CHECK(MPI_SUCCESS == ret && MPI_REQUEST_NULL != request, 78);
+    ret = MPI_Start(&request);
+    LC_CHECK(MPI_SUCCESS == ret, 79);
+    ret = MPI_Wait(&request, MPI_STATUS_IGNORE);
+    LC_CHECK(MPI_SUCCESS == ret, 80);
+    ret = MPI_Request_free(&request);
+    LC_CHECK(MPI_SUCCESS == ret && MPI_REQUEST_NULL == request, 81);
+    LC_CHECK((0 == rank ? 1 : 3) == recv, 82);
+}
+
+/* MPI_Exscan_init_c */
+{
+    const int send = rank + 1;
+    int recv = -1;
+    ret = MPI_Exscan_init_c(&send, &recv, 1, MPI_INT, MPI_SUM, MPI_COMM_WORLD,
+                            MPI_INFO_NULL, &request);
+    LC_CHECK(MPI_SUCCESS == ret && MPI_REQUEST_NULL != request, 83);
+    ret = MPI_Start(&request);
+    LC_CHECK(MPI_SUCCESS == ret, 84);
+    ret = MPI_Wait(&request, MPI_STATUS_IGNORE);
+    LC_CHECK(MPI_SUCCESS == ret, 85);
+    ret = MPI_Request_free(&request);
+    LC_CHECK(MPI_SUCCESS == ret && MPI_REQUEST_NULL == request, 86);
+    /* The result on rank 0 is undefined. */
+    LC_CHECK(0 == rank || 1 == recv, 87);
+}
+
+ret = MPI_Finalize();
+LC_CHECK(MPI_SUCCESS == ret, 88);

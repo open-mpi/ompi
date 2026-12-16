@@ -1,0 +1,120 @@
+/*
+ * Copyright (c) 2026      Jeffrey M. Squyres.  All rights reserved.
+ * $COPYRIGHT$
+ *
+ * Additional copyrights may follow
+ *
+ * $HEADER$
+ * SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+ */
+
+/*
+ * Test intent:
+ *   Validate that MPI_Type_get_envelope returns the standard ABI
+ *   combiner value for each datatype constructor that no other probe
+ *   decodes, and that the order and distribution constants passed to
+ *   MPI_Type_create_subarray and MPI_Type_create_darray come back from
+ *   MPI_Type_get_contents as the same standard ABI values.
+ */
+int ret = MPI_Init(&argc, &argv);
+LC_CHECK(MPI_SUCCESS == ret, 1);
+
+LC_CHECK(envelope_is(MPI_INT, MPI_COMBINER_NAMED, 0, 0, 0), 2);
+
+MPI_Datatype type = MPI_DATATYPE_NULL;
+ret = MPI_Type_dup(MPI_INT, &type);
+LC_CHECK(MPI_SUCCESS == ret, 3);
+LC_CHECK(envelope_is(type, MPI_COMBINER_DUP, 0, 0, 1), 4);
+ret = MPI_Type_free(&type);
+LC_CHECK(MPI_SUCCESS == ret, 5);
+
+ret = MPI_Type_create_hvector(2, 1, 16, MPI_INT, &type);
+LC_CHECK(MPI_SUCCESS == ret, 6);
+LC_CHECK(envelope_is(type, MPI_COMBINER_HVECTOR, 2, 1, 1), 7);
+ret = MPI_Type_free(&type);
+LC_CHECK(MPI_SUCCESS == ret, 8);
+
+const int blocklengths[2] = {1, 2};
+const int displacements[2] = {0, 3};
+ret = MPI_Type_indexed(2, blocklengths, displacements, MPI_INT, &type);
+LC_CHECK(MPI_SUCCESS == ret, 9);
+LC_CHECK(envelope_is(type, MPI_COMBINER_INDEXED, 5, 0, 1), 10);
+ret = MPI_Type_free(&type);
+LC_CHECK(MPI_SUCCESS == ret, 11);
+
+const MPI_Aint byte_displacements[2] = {0, 12};
+ret = MPI_Type_create_hindexed(2, blocklengths, byte_displacements,
+                               MPI_INT, &type);
+LC_CHECK(MPI_SUCCESS == ret, 12);
+LC_CHECK(envelope_is(type, MPI_COMBINER_HINDEXED, 3, 2, 1), 13);
+ret = MPI_Type_free(&type);
+LC_CHECK(MPI_SUCCESS == ret, 14);
+
+ret = MPI_Type_create_indexed_block(2, 1, displacements, MPI_INT, &type);
+LC_CHECK(MPI_SUCCESS == ret, 15);
+LC_CHECK(envelope_is(type, MPI_COMBINER_INDEXED_BLOCK, 4, 0, 1), 16);
+ret = MPI_Type_free(&type);
+LC_CHECK(MPI_SUCCESS == ret, 17);
+
+ret = MPI_Type_create_hindexed_block(2, 1, byte_displacements, MPI_INT,
+                                     &type);
+LC_CHECK(MPI_SUCCESS == ret, 18);
+LC_CHECK(envelope_is(type, MPI_COMBINER_HINDEXED_BLOCK, 2, 2, 1), 19);
+ret = MPI_Type_free(&type);
+LC_CHECK(MPI_SUCCESS == ret, 20);
+
+/* Contents of a subarray: ndims, sizes, subsizes, starts, order. */
+const int sizes[2] = {4, 6};
+const int subsizes[2] = {2, 3};
+const int starts[2] = {1, 2};
+ret = MPI_Type_create_subarray(2, sizes, subsizes, starts,
+                               MPI_ORDER_FORTRAN, MPI_INT, &type);
+LC_CHECK(MPI_SUCCESS == ret, 21);
+LC_CHECK(envelope_is(type, MPI_COMBINER_SUBARRAY, 8, 0, 1), 22);
+int integers[16];
+MPI_Aint addresses[2];
+MPI_Datatype types[2];
+ret = MPI_Type_get_contents(type, 8, 0, 1, integers, addresses, types);
+LC_CHECK(MPI_SUCCESS == ret, 23);
+LC_CHECK(2 == integers[0] && 4 == integers[1] && 6 == integers[2], 24);
+LC_CHECK(MPI_ORDER_FORTRAN == integers[7], 25);
+LC_CHECK(MPI_INT == types[0], 26);
+ret = MPI_Type_free(&type);
+LC_CHECK(MPI_SUCCESS == ret, 27);
+
+/* Contents of a darray: size, rank, ndims, gsizes, distribs, dargs,
+   psizes, order. */
+const int gsizes[2] = {4, 6};
+const int distribs[2] = {MPI_DISTRIBUTE_CYCLIC, MPI_DISTRIBUTE_NONE};
+const int dargs[2] = {2, MPI_DISTRIBUTE_DFLT_DARG};
+const int psizes[2] = {1, 1};
+ret = MPI_Type_create_darray(1, 0, 2, gsizes, distribs, dargs, psizes,
+                             MPI_ORDER_C, MPI_INT, &type);
+LC_CHECK(MPI_SUCCESS == ret, 28);
+LC_CHECK(envelope_is(type, MPI_COMBINER_DARRAY, 12, 0, 1), 29);
+ret = MPI_Type_get_contents(type, 12, 0, 1, integers, addresses, types);
+LC_CHECK(MPI_SUCCESS == ret, 30);
+LC_CHECK(1 == integers[0] && 0 == integers[1] && 2 == integers[2], 31);
+LC_CHECK(MPI_DISTRIBUTE_CYCLIC == integers[5] &&
+         MPI_DISTRIBUTE_NONE == integers[6], 32);
+LC_CHECK(2 == integers[7] &&
+         MPI_DISTRIBUTE_DFLT_DARG == integers[8], 33);
+LC_CHECK(MPI_ORDER_C == integers[11], 34);
+/* The large-count query returns the same int layout for a datatype
+   that was not created with large counts. */
+MPI_Count large_counts[1];
+for (int k = 0; k < 16; ++k) {
+    integers[k] = 0;
+}
+ret = MPI_Type_get_contents_c(type, 12, 0, 0, 1, integers, addresses,
+                              large_counts, types);
+LC_CHECK(MPI_SUCCESS == ret, 37);
+LC_CHECK(MPI_DISTRIBUTE_CYCLIC == integers[5] &&
+         MPI_DISTRIBUTE_NONE == integers[6] && 2 == integers[7] &&
+         MPI_DISTRIBUTE_DFLT_DARG == integers[8] &&
+         MPI_ORDER_C == integers[11], 38);
+ret = MPI_Type_free(&type);
+LC_CHECK(MPI_SUCCESS == ret, 35);
+
+ret = MPI_Finalize();
+LC_CHECK(MPI_SUCCESS == ret, 36);

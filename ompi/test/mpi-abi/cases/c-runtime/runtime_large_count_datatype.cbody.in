@@ -1,0 +1,300 @@
+/*
+ * Copyright (c) 2026      Jeffrey M. Squyres.  All rights reserved.
+ * $COPYRIGHT$
+ *
+ * Additional copyrights may follow
+ *
+ * $HEADER$
+ * SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+ */
+
+/*
+ * Test intent:
+ *   Validate the large-count ("_c") datatype, status, and pack
+ *   bindings.  A contiguous type of more than INT_MAX bytes, and status
+ *   element counts of more than INT_MAX, check that MPI_Count values
+ *   that do not fit in an int cross the ABI layer intact in both
+ *   directions without allocating that much memory.  Small derived
+ *   types check sizes, extents, envelopes, and contents.
+ */
+int ret = MPI_Init(&argc, &argv);
+LC_CHECK(MPI_SUCCESS == ret, 1);
+
+const MPI_Count big_count = (MPI_Count) 3 << 30;
+MPI_Count size = -1;
+MPI_Count lb = -1;
+MPI_Count extent = -1;
+MPI_Datatype type = MPI_DATATYPE_NULL;
+
+/* A contiguous type larger than INT_MAX bytes. */
+MPI_Datatype big = MPI_DATATYPE_NULL;
+ret = MPI_Type_contiguous_c(big_count, MPI_BYTE, &big);
+LC_CHECK(MPI_SUCCESS == ret && MPI_DATATYPE_NULL != big, 2);
+ret = MPI_Type_size_c(big, &size);
+LC_CHECK(MPI_SUCCESS == ret && big_count == size, 3);
+ret = MPI_Type_get_extent_c(big, &lb, &extent);
+LC_CHECK(MPI_SUCCESS == ret && 0 == lb && big_count == extent, 4);
+lb = extent = -1;
+ret = MPI_Type_get_true_extent_c(big, &lb, &extent);
+LC_CHECK(MPI_SUCCESS == ret && 0 == lb && big_count == extent, 5);
+
+MPI_Count num_integers = -1;
+MPI_Count num_addresses = -1;
+MPI_Count num_large_counts = -1;
+MPI_Count num_datatypes = -1;
+int combiner = -1;
+ret = MPI_Type_get_envelope_c(big, &num_integers, &num_addresses,
+                              &num_large_counts, &num_datatypes,
+                              &combiner);
+LC_CHECK(MPI_SUCCESS == ret, 6);
+LC_CHECK(MPI_COMBINER_CONTIGUOUS == combiner, 7);
+LC_CHECK(0 == num_integers && 0 == num_addresses &&
+         1 == num_large_counts && 1 == num_datatypes, 8);
+int integers[4];
+MPI_Aint addresses[4];
+MPI_Count large_counts[4] = {-1, -1, -1, -1};
+MPI_Datatype datatypes[2] = {MPI_DATATYPE_NULL, MPI_DATATYPE_NULL};
+ret = MPI_Type_get_contents_c(big, 4, 4, 4, 2, integers, addresses,
+                              large_counts, datatypes);
+LC_CHECK(MPI_SUCCESS == ret, 9);
+LC_CHECK(big_count == large_counts[0] && MPI_BYTE == datatypes[0], 10);
+
+/* Status element counts larger than INT_MAX. */
+MPI_Status status;
+memset(&status, 0, sizeof(status));
+MPI_Count count = -1;
+const MPI_Count big_elements = big_count + 5;
+ret = MPI_Status_set_elements_c(&status, MPI_BYTE, big_elements);
+LC_CHECK(MPI_SUCCESS == ret, 11);
+ret = MPI_Get_elements_c(&status, MPI_BYTE, &count);
+LC_CHECK(MPI_SUCCESS == ret && big_elements == count, 12);
+count = -1;
+ret = MPI_Get_count_c(&status, MPI_BYTE, &count);
+LC_CHECK(MPI_SUCCESS == ret && big_elements == count, 13);
+/* The count of a status is in basic elements: here, bytes. */
+ret = MPI_Type_commit(&big);
+LC_CHECK(MPI_SUCCESS == ret, 14);
+ret = MPI_Status_set_elements_c(&status, big, 2 * big_count);
+LC_CHECK(MPI_SUCCESS == ret, 15);
+count = -1;
+ret = MPI_Get_count_c(&status, big, &count);
+LC_CHECK(MPI_SUCCESS == ret && 2 == count, 16);
+count = -1;
+ret = MPI_Get_elements_c(&status, big, &count);
+LC_CHECK(MPI_SUCCESS == ret && 2 * big_count == count, 78);
+ret = MPI_Type_free(&big);
+LC_CHECK(MPI_SUCCESS == ret && MPI_DATATYPE_NULL == big, 17);
+
+/* Vector: 3 blocks of 2 ints, stride 4 ints. */
+ret = MPI_Type_vector_c(3, 2, 4, MPI_INT, &type);
+LC_CHECK(MPI_SUCCESS == ret, 18);
+ret = MPI_Type_size_c(type, &size);
+LC_CHECK(MPI_SUCCESS == ret && 6 * (MPI_Count) sizeof(int) == size, 19);
+ret = MPI_Type_get_extent_c(type, &lb, &extent);
+LC_CHECK(MPI_SUCCESS == ret && 0 == lb &&
+         10 * (MPI_Count) sizeof(int) == extent, 20);
+ret = MPI_Type_get_envelope_c(type, &num_integers, &num_addresses,
+                              &num_large_counts, &num_datatypes,
+                              &combiner);
+LC_CHECK(MPI_SUCCESS == ret && MPI_COMBINER_VECTOR == combiner, 21);
+LC_CHECK(0 == num_integers && 0 == num_addresses &&
+         3 == num_large_counts && 1 == num_datatypes, 22);
+datatypes[0] = MPI_DATATYPE_NULL;
+ret = MPI_Type_get_contents_c(type, 4, 4, 4, 2, integers, addresses,
+                              large_counts, datatypes);
+LC_CHECK(MPI_SUCCESS == ret, 23);
+LC_CHECK(3 == large_counts[0] && 2 == large_counts[1] &&
+         4 == large_counts[2] && MPI_INT == datatypes[0], 24);
+ret = MPI_Type_free(&type);
+LC_CHECK(MPI_SUCCESS == ret, 25);
+
+/* Hvector: 2 blocks of 1 int, stride 8 bytes. */
+ret = MPI_Type_create_hvector_c(2, 1, 8, MPI_INT, &type);
+LC_CHECK(MPI_SUCCESS == ret, 26);
+ret = MPI_Type_size_c(type, &size);
+LC_CHECK(MPI_SUCCESS == ret && 2 * (MPI_Count) sizeof(int) == size, 27);
+ret = MPI_Type_get_extent_c(type, &lb, &extent);
+LC_CHECK(MPI_SUCCESS == ret && 0 == lb &&
+         8 + (MPI_Count) sizeof(int) == extent, 28);
+ret = MPI_Type_free(&type);
+LC_CHECK(MPI_SUCCESS == ret, 29);
+
+/* Indexed: blocks of 1 and 2 ints at 0 and 3 ints. */
+const MPI_Count blocklengths[2] = {1, 2};
+const MPI_Count int_displacements[2] = {0, 3};
+ret = MPI_Type_indexed_c(2, blocklengths, int_displacements, MPI_INT,
+                         &type);
+LC_CHECK(MPI_SUCCESS == ret, 30);
+ret = MPI_Type_size_c(type, &size);
+LC_CHECK(MPI_SUCCESS == ret && 3 * (MPI_Count) sizeof(int) == size, 31);
+ret = MPI_Type_get_extent_c(type, &lb, &extent);
+LC_CHECK(MPI_SUCCESS == ret && 0 == lb &&
+         5 * (MPI_Count) sizeof(int) == extent, 32);
+ret = MPI_Type_free(&type);
+LC_CHECK(MPI_SUCCESS == ret, 33);
+
+/* Hindexed: the same layout, displacements in bytes. */
+const MPI_Count byte_displacements[2] = {0, 3 * (MPI_Count) sizeof(int)};
+ret = MPI_Type_create_hindexed_c(2, blocklengths, byte_displacements,
+                                 MPI_INT, &type);
+LC_CHECK(MPI_SUCCESS == ret, 34);
+ret = MPI_Type_size_c(type, &size);
+LC_CHECK(MPI_SUCCESS == ret && 3 * (MPI_Count) sizeof(int) == size, 35);
+ret = MPI_Type_get_extent_c(type, &lb, &extent);
+LC_CHECK(MPI_SUCCESS == ret && 0 == lb &&
+         5 * (MPI_Count) sizeof(int) == extent, 36);
+ret = MPI_Type_free(&type);
+LC_CHECK(MPI_SUCCESS == ret, 37);
+
+/* Indexed block: 2 blocks of 2 ints at 0 and 4 ints. */
+const MPI_Count block_displacements[2] = {0, 4};
+ret = MPI_Type_create_indexed_block_c(2, 2, block_displacements, MPI_INT,
+                                      &type);
+LC_CHECK(MPI_SUCCESS == ret, 38);
+ret = MPI_Type_size_c(type, &size);
+LC_CHECK(MPI_SUCCESS == ret && 4 * (MPI_Count) sizeof(int) == size, 39);
+ret = MPI_Type_get_extent_c(type, &lb, &extent);
+LC_CHECK(MPI_SUCCESS == ret && 0 == lb &&
+         6 * (MPI_Count) sizeof(int) == extent, 40);
+ret = MPI_Type_free(&type);
+LC_CHECK(MPI_SUCCESS == ret, 41);
+
+/* Hindexed block: 2 blocks of 1 int at 0 and 16 bytes. */
+const MPI_Count hblock_displacements[2] = {0, 16};
+ret = MPI_Type_create_hindexed_block_c(2, 1, hblock_displacements,
+                                       MPI_INT, &type);
+LC_CHECK(MPI_SUCCESS == ret, 42);
+ret = MPI_Type_size_c(type, &size);
+LC_CHECK(MPI_SUCCESS == ret && 2 * (MPI_Count) sizeof(int) == size, 43);
+ret = MPI_Type_get_extent_c(type, &lb, &extent);
+LC_CHECK(MPI_SUCCESS == ret && 0 == lb &&
+         16 + (MPI_Count) sizeof(int) == extent, 44);
+ret = MPI_Type_free(&type);
+LC_CHECK(MPI_SUCCESS == ret, 45);
+
+/* Struct: an int at 0 and a double at 8 bytes. */
+const MPI_Count struct_blocklengths[2] = {1, 1};
+const MPI_Count struct_displacements[2] = {0, 8};
+const MPI_Datatype struct_types[2] = {MPI_INT, MPI_DOUBLE};
+ret = MPI_Type_create_struct_c(2, struct_blocklengths,
+                               struct_displacements, struct_types, &type);
+LC_CHECK(MPI_SUCCESS == ret, 46);
+ret = MPI_Type_size_c(type, &size);
+LC_CHECK(MPI_SUCCESS == ret &&
+         (MPI_Count) (sizeof(int) + sizeof(double)) == size, 47);
+ret = MPI_Type_get_true_extent_c(type, &lb, &extent);
+LC_CHECK(MPI_SUCCESS == ret && 0 == lb &&
+         8 + (MPI_Count) sizeof(double) == extent, 48);
+ret = MPI_Type_free(&type);
+LC_CHECK(MPI_SUCCESS == ret, 49);
+
+/* Resized: an int with lower bound -4 and extent 16. */
+ret = MPI_Type_create_resized_c(MPI_INT, -4, 16, &type);
+LC_CHECK(MPI_SUCCESS == ret, 50);
+ret = MPI_Type_get_extent_c(type, &lb, &extent);
+LC_CHECK(MPI_SUCCESS == ret && -4 == lb && 16 == extent, 51);
+ret = MPI_Type_get_true_extent_c(type, &lb, &extent);
+LC_CHECK(MPI_SUCCESS == ret && 0 == lb &&
+         (MPI_Count) sizeof(int) == extent, 52);
+ret = MPI_Type_get_envelope_c(type, &num_integers, &num_addresses,
+                              &num_large_counts, &num_datatypes,
+                              &combiner);
+LC_CHECK(MPI_SUCCESS == ret && MPI_COMBINER_RESIZED == combiner, 53);
+LC_CHECK(0 == num_integers && 0 == num_addresses &&
+         2 == num_large_counts && 1 == num_datatypes, 54);
+ret = MPI_Type_get_contents_c(type, 4, 4, 4, 2, integers, addresses,
+                              large_counts, datatypes);
+LC_CHECK(MPI_SUCCESS == ret, 55);
+LC_CHECK(-4 == large_counts[0] && 16 == large_counts[1] &&
+         MPI_INT == datatypes[0], 56);
+ret = MPI_Type_free(&type);
+LC_CHECK(MPI_SUCCESS == ret, 57);
+
+/* Subarray: a 2x3 block of a 4x6 int array. */
+const MPI_Count sizes[2] = {4, 6};
+const MPI_Count subsizes[2] = {2, 3};
+const MPI_Count starts[2] = {1, 2};
+ret = MPI_Type_create_subarray_c(2, sizes, subsizes, starts, MPI_ORDER_C,
+                                 MPI_INT, &type);
+LC_CHECK(MPI_SUCCESS == ret, 58);
+/* Large-count contents: the integers are ndims and order. */
+int contents_integers[7];
+MPI_Aint contents_addresses[1];
+MPI_Count contents_large_counts[6];
+MPI_Datatype contents_datatypes[1];
+ret = MPI_Type_get_contents_c(type, 2, 0, 6, 1, contents_integers,
+                              contents_addresses, contents_large_counts,
+                              contents_datatypes);
+LC_CHECK(MPI_SUCCESS == ret && 2 == contents_integers[0] &&
+         MPI_ORDER_C == contents_integers[1] &&
+         6 == contents_large_counts[1], 79);
+ret = MPI_Type_size_c(type, &size);
+LC_CHECK(MPI_SUCCESS == ret && 6 * (MPI_Count) sizeof(int) == size, 59);
+ret = MPI_Type_get_extent_c(type, &lb, &extent);
+LC_CHECK(MPI_SUCCESS == ret && 0 == lb &&
+         24 * (MPI_Count) sizeof(int) == extent, 60);
+ret = MPI_Type_free(&type);
+LC_CHECK(MPI_SUCCESS == ret, 61);
+
+/* Darray: all 8 ints of a block distribution over one process. */
+const MPI_Count gsizes[1] = {8};
+const int distribs[1] = {MPI_DISTRIBUTE_BLOCK};
+const int dargs[1] = {MPI_DISTRIBUTE_DFLT_DARG};
+const int psizes[1] = {1};
+ret = MPI_Type_create_darray_c(1, 0, 1, gsizes, distribs, dargs, psizes,
+                               MPI_ORDER_C, MPI_INT, &type);
+LC_CHECK(MPI_SUCCESS == ret, 62);
+/* Large-count contents: the integers are size, rank, ndims, distribs,
+   dargs, psizes, and order; the gsizes are large counts. */
+ret = MPI_Type_get_contents_c(type, 7, 0, 1, 1, contents_integers,
+                              contents_addresses, contents_large_counts,
+                              contents_datatypes);
+LC_CHECK(MPI_SUCCESS == ret && 8 == contents_large_counts[0], 80);
+LC_CHECK(MPI_DISTRIBUTE_BLOCK == contents_integers[3] &&
+         MPI_DISTRIBUTE_DFLT_DARG == contents_integers[4] &&
+         MPI_ORDER_C == contents_integers[6], 81);
+ret = MPI_Type_size_c(type, &size);
+LC_CHECK(MPI_SUCCESS == ret && 8 * (MPI_Count) sizeof(int) == size, 63);
+ret = MPI_Type_get_extent_c(type, &lb, &extent);
+LC_CHECK(MPI_SUCCESS == ret && 0 == lb &&
+         8 * (MPI_Count) sizeof(int) == extent, 64);
+ret = MPI_Type_free(&type);
+LC_CHECK(MPI_SUCCESS == ret, 65);
+
+/* Pack and unpack with the native representation. */
+const int pack_in[4] = {0x01020304, -2, 3, 4};
+int pack_out[4] = {0, 0, 0, 0};
+char packed[256];
+MPI_Count position = 0;
+ret = MPI_Pack_size_c(4, MPI_INT, MPI_COMM_WORLD, &size);
+LC_CHECK(MPI_SUCCESS == ret, 66);
+LC_CHECK(size >= 4 * (MPI_Count) sizeof(int) &&
+         size <= (MPI_Count) sizeof(packed), 67);
+ret = MPI_Pack_c(pack_in, 4, MPI_INT, packed, (MPI_Count) sizeof(packed),
+                 &position, MPI_COMM_WORLD);
+LC_CHECK(MPI_SUCCESS == ret && position > 0 && position <= size, 68);
+const MPI_Count packed_size = position;
+position = 0;
+ret = MPI_Unpack_c(packed, packed_size, &position, pack_out, 4, MPI_INT,
+                   MPI_COMM_WORLD);
+LC_CHECK(MPI_SUCCESS == ret && packed_size == position, 69);
+LC_CHECK(0 == memcmp(pack_in, pack_out, sizeof(pack_in)), 70);
+
+/* Pack and unpack with external32, which is big-endian. */
+ret = MPI_Pack_external_size_c("external32", 4, MPI_INT, &size);
+LC_CHECK(MPI_SUCCESS == ret && 16 == size, 71);
+position = 0;
+ret = MPI_Pack_external_c("external32", pack_in, 4, MPI_INT, packed,
+                          (MPI_Count) sizeof(packed), &position);
+LC_CHECK(MPI_SUCCESS == ret && 16 == position, 72);
+LC_CHECK(1 == packed[0] && 2 == packed[1] &&
+         3 == packed[2] && 4 == packed[3], 73);
+memset(pack_out, 0, sizeof(pack_out));
+position = 0;
+ret = MPI_Unpack_external_c("external32", packed, 16, &position,
+                            pack_out, 4, MPI_INT);
+LC_CHECK(MPI_SUCCESS == ret && 16 == position, 74);
+LC_CHECK(0 == memcmp(pack_in, pack_out, sizeof(pack_in)), 75);
+
+ret = MPI_Finalize();
+LC_CHECK(MPI_SUCCESS == ret, 76);

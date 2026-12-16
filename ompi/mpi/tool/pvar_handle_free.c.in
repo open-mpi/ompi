@@ -9,6 +9,7 @@
  *                         reserved.
  * Copyright (c) 2021      Amazon.com, Inc. or its affiliates.  All Rights
  *                         reserved.
+ * Copyright (c) 2026      Jeffrey M. Squyres.  All rights reserved.
  * $COPYRIGHT$
  *
  * Additional copyrights may follow
@@ -29,6 +30,10 @@ PROTOTYPE ERROR_CLASS pvar_handle_free(PVAR_SESSION session, PVAR_HANDLE_INOUT h
         return MPI_T_ERR_NOT_INITIALIZED;
     }
 
+    if (MPI_T_PVAR_SESSION_NULL == session) {
+        return MPI_T_ERR_INVALID_SESSION;
+    }
+
     ompi_mpit_lock ();
 
     do {
@@ -37,6 +42,12 @@ PROTOTYPE ERROR_CLASS pvar_handle_free(PVAR_SESSION session, PVAR_HANDLE_INOUT h
             MPI_T_PVAR_ALL_HANDLES == *handle) {
             /* As of MPI 3.0 MPI_T_PVAR_ALL_HANDLES is not a valid handle for
                MPI_T_pvar_handle_free */
+            ret = MPI_T_ERR_INVALID_HANDLE;
+            break;
+        }
+
+        /* Check that the handle belongs to this session */
+        if (session != (*handle)->session) {
             ret = MPI_T_ERR_INVALID_HANDLE;
             break;
         }

@@ -32,9 +32,12 @@ from _abi_common import (
     _check_counts, _count_by, _env_positive_int, _language_counts)
 from _abi_cross import _cross_direction_selection, _cross_direction_summary
 from _abi_discovery import _env_bool
+from _abi_fast import _probe_case_files_check
 from _abi_manifest import (
-    _api_family, _detect_optional_features, _feature_requirement,
-    _is_collective_op, _rank_requirement)
+    _api_family, _detect_optional_features, _extra_abi_sources,
+    _feature_requirement,
+    _has_large_count_variant, _is_collective_op, _large_count_entry,
+    _rank_requirement)
 from _abi_probes import (
     _callback_api_coverage_audit, _eval_integer_expression_node,
     _extract_integer_constant, _normalize_c_signature_text,
@@ -47,8 +50,11 @@ from _abi_installed import (
     _defined_nm_symbols,
     _linux_library_line,
     _linux_resolved_library,
+    _non_mpi_exports,
+    _open_mpi_library_stem,
     _parse_c_header_typedef_names,
     _parse_c_signature,
+    _parse_direct_dependencies,
 )
 from _abi_report import _result_totals, _summary_text
 from _abi_tables import (
@@ -56,6 +62,16 @@ from _abi_tables import (
     INSTALLED_FORTRAN_RUNTIME_PROBES,
     LEGACY_ATTRIBUTE_API_NAMES,
 )
+
+
+# Shared library file name suffixes in the styles that installations
+# use.  Nothing may depend on a particular library version, so the tests
+# of library names run over all of them.
+ELF_LIBRARY_SUFFIXES = (".so", ".so.1", ".so.1.0.0", ".so.40", ".so.0.0.0",
+                        ".so.custom")
+DARWIN_LIBRARY_SUFFIXES = (".dylib", ".1.dylib", ".1.0.0.dylib",
+                           ".40.dylib", ".custom.dylib")
+LIBRARY_SUFFIXES = ELF_LIBRARY_SUFFIXES + DARWIN_LIBRARY_SUFFIXES
 
 
 @contextlib.contextmanager
@@ -507,6 +523,108 @@ class CrossDirectionSummaryTests(unittest.TestCase):
 
 
 
+class LargeCountManifestTests(unittest.TestCase):
+    """Which APIs get a "_c" manifest entry, and what it holds."""
+
+    @staticmethod
+    def _api(kinds=(), return_kind="ERROR_CODE", **attributes):
+        attrs = {"c_expressible": True}
+        attrs.update(attributes)
+        return {"attributes": attrs, "return_kind": return_kind,
+                "parameters": [{"kind": kind} for kind in kinds]}
+
+    def test_has_large_count_variant(self):
+        for api, expected in (
+                (self._api(("BUFFER", "POLYXFER_NUM_ELEM")), True),
+                (self._api((), return_kind="POLYFUNCTION"), True),
+                (self._api(("BUFFER", "RANK")), False),
+                (self._api(("POLYXFER_NUM_ELEM",), c_expressible=False),
+                 False),
+                (self._api(("POLYXFER_NUM_ELEM",), callback=True), False),
+                (self._api(("POLYXFER_NUM_ELEM",),
+                           predefined_function=True), False)):
+            self.assertEqual(_has_large_count_variant(api), expected, api)
+
+    def test_large_count_entry(self):
+        base = {"key": "mpi_send", "name": "MPI_Send", "stem": "send",
+                "large_count_base": None, "classification": "implemented",
+                "languages": {"c": True, "mpif.h": True, "use mpi": True,
+                              "use mpi_f08": True}}
+        entry = _large_count_entry(base)
+        self.assertEqual((entry["key"], entry["name"], entry["stem"]),
+                         ("mpi_send_c", "MPI_Send_c", "send_c"))
+        self.assertEqual(entry["large_count_base"], "MPI_Send")
+        self.assertEqual(entry["classification"], "implemented")
+        self.assertEqual([lang for lang, used in entry["languages"].items()
+                          if used], ["c"])
+        self.assertTrue(base["languages"]["mpif.h"])
+
+
+class ExtraAbiSourcesTests(unittest.TestCase):
+    """Parsing of extra_abi_fns in Makefile_abi.include."""
+
+    def _sources(self, text):
+        with tempfile.TemporaryDirectory() as tmp:
+            if text is not None:
+                with open(os.path.join(tmp, "Makefile_abi.include"),
+                          "w") as makefile:
+                    makefile.write(text)
+            return _extra_abi_sources(Path(tmp))
+
+    def test_multiple_lines(self):
+        self.assertEqual(
+            self._sources("other = no.c\nextra_abi_fns = \\\n"
+                          "\tpcontrol.c \\\n\tabi_foo.c\n\nmore = no2.c\n"),
+            {"pcontrol.c", "abi_foo.c"})
+
+    def test_missing_is_error(self):
+        for text in (None, "other = no.c\n"):
+            with self.assertRaises(RuntimeError):
+                self._sources(text)
+
+
+class ProbeCaseFilesTests(unittest.TestCase):
+    """Each way in which tables, case files, and Makefile.am disagree."""
+
+    def _check(self, on_disk, listed, referenced):
+        with tempfile.TemporaryDirectory() as tmp:
+            test_dir = Path(tmp) / "ompi" / "test" / "mpi-abi"
+            (test_dir / "cases" / "c-abi").mkdir(parents=True)
+            for name in on_disk:
+                (test_dir / name).write_text("")
+            (test_dir / "Makefile.am").write_text(
+                "CASES = \\\n" + " \\\n".join(
+                    "\t" + name for name in listed) + "\n")
+            table = [{"name": name, "body_file": name}
+                     for name in referenced]
+            return _probe_case_files_check(tmp, tables=(table,))
+
+    def test_agreement_ignores_stray_files(self):
+        case = "cases/c-abi/a.cbody.in"
+        result = self._check([case, case + "~", "cases/.DS_Store"],
+                             [case], [case])
+        self.assertEqual(result["result"], "PASS", result)
+
+    def test_disagreements(self):
+        case, other = "cases/c-abi/a.cbody.in", "cases/c-abi/b.cbody.in"
+        both = [case, other]
+        for on_disk, listed, referenced, problems in (
+                ([case], [case], both,
+                 {"referenced_but_missing",
+                  "referenced_but_not_in_makefile"}),
+                (both, [case], both,
+                 {"referenced_but_not_in_makefile",
+                  "on_disk_but_not_in_makefile"}),
+                ([case], both, [case], {"in_makefile_but_missing"}),
+                (both, both, [case], {"on_disk_but_unused"})):
+            result = self._check(on_disk, listed, referenced)
+            self.assertEqual(result["result"], "FAIL", result)
+            self.assertEqual(
+                {key for key in result["details"]
+                 if key.startswith(("referenced_", "on_disk_",
+                                    "in_makefile_"))}, problems, result)
+
+
 class InstalledParserTests(unittest.TestCase):
     """Canned-fixture checks for the pure parsers in _abi_installed."""
 
@@ -526,31 +644,112 @@ class InstalledParserTests(unittest.TestCase):
         self.assertNotIn("MPI_Recv", symbols)
         self.assertNotIn("weak_undefined", symbols)
 
+    def test_defined_nm_symbols_other_lines(self):
+        output = "\n".join([
+            "libmpi_abi.dylib (for architecture arm64):",
+            "nm: warning: lib.so: unsupported GNU_PROPERTY_TYPE (5) "
+            "type: 0xc0010002",
+            "0000000000001000 T _init",
+            "0000000000002000 T MPI_Send",
+        ])
+        self.assertEqual(_defined_nm_symbols(output), {"init", "MPI_Send"})
+        self.assertEqual(_defined_nm_symbols(output, strip_underscore=False),
+                         {"_init", "MPI_Send"})
+
     def test_darwin_otool_install_name(self):
-        line = ("\t/opt/open mpi/lib/libmpi_abi.0.dylib "
-                "(compatibility version 1.0.0, current version 1.0.0)")
-        self.assertEqual(_darwin_otool_install_name(line),
-                         "/opt/open mpi/lib/libmpi_abi.0.dylib")
+        for suffix in DARWIN_LIBRARY_SUFFIXES:
+            library = "/opt/open mpi/lib/libmpi_abi" + suffix
+            line = ("\t" + library + " (compatibility version 1.0.0, "
+                    "current version 1.0.0)")
+            self.assertEqual(_darwin_otool_install_name(line), library)
         self.assertEqual(_darwin_otool_install_name("  /plain/path.dylib  "),
                          "/plain/path.dylib")
 
-    def test_linux_library_line_and_resolution(self):
-        output = "\n".join([
-            "\tlinux-vdso.so.1 (0x0000ffff8dfcd000)",
-            "\tlibmpi_abi.so.0 => /opt/ompi/lib/libmpi_abi.so.0 "
-            "(0x0000ffff8dc00000)",
-            "\tlibmissing.so => not found",
-        ])
+    def test_parse_direct_dependencies(self):
+        for suffix in DARWIN_LIBRARY_SUFFIXES:
+            library = "/run/My MPI/lib/libmpi_abi" + suffix
+            otool = "\n".join([
+                "/run/My MPI/probe:",
+                "\t" + library + " (compatibility version 1.0.0, "
+                "current version 1.0.0)",
+                "\t/usr/lib/libSystem.B.dylib (compatibility version 1.0.0, "
+                "current version 1351.0.0)",
+                "",
+            ])
+            self.assertEqual(_parse_direct_dependencies(otool, True),
+                             [library, "/usr/lib/libSystem.B.dylib"])
+        for suffix in ELF_LIBRARY_SUFFIXES:
+            library = "libmpi_abi" + suffix
+            readelf = "\n".join([
+                " 0x0000000000000001 (NEEDED)             "
+                "Shared library: [" + library + "]",
+                " 0x0000000000000001 (NEEDED)             "
+                "Shared library: [libc.so.6]",
+                " 0x000000000000000c (INIT)               0x1000",
+            ])
+            self.assertEqual(_parse_direct_dependencies(readelf, False),
+                             [library, "libc.so.6"])
+            # The elftoolchain readelf of FreeBSD has no parentheses.
+            elftoolchain = readelf.replace("(", "").replace(")", "")
+            self.assertEqual(_parse_direct_dependencies(elftoolchain, False),
+                             [library, "libc.so.6"])
+
+    def test_open_mpi_library_stem(self):
+        for suffix in LIBRARY_SUFFIXES:
+            for directory in ("", "/run/My MPI/lib/", "@rpath/"):
+                for stem in ("mpi_abi", "mpi", "open_mpi", "open-pal",
+                             "pmix", "ompi-prrte", "event_extra",
+                             "mca_common_ompio"):
+                    name = directory + "lib" + stem + suffix
+                    self.assertEqual(_open_mpi_library_stem(name), stem,
+                                     name)
+                # A version in the name itself, as libevent has.
+                name = directory + "libevent_core-2.1" + suffix
+                self.assertEqual(_open_mpi_library_stem(name), "event_core",
+                                 name)
+                # System and other libraries, wherever they are, are not
+                # Open MPI's.
+                for other in ("libc", "libm", "libSystem.B", "libmpich",
+                              "libmpi_abi_extra", "libgfortran"):
+                    name = directory + other + suffix
+                    self.assertIsNone(_open_mpi_library_stem(name), name)
+        for name in ("ld-linux-x86-64.so.2", "libmpi_abi.a",
+                     "libmpi_abi.txt", "mpi_abi.so"):
+            self.assertIsNone(_open_mpi_library_stem(name), name)
+
+    def test_non_mpi_exports(self):
+        symbols = {"MPI_Send", "PMPI_Send", "MPIX_Query_cuda_support",
+                   "PMPIX_Query_cuda_support", "_init", "_fini",
+                   "__bss_start", "_edata", "_end", "_DYNAMIC",
+                   "_GLOBAL_OFFSET_TABLE_", "init", "end",
+                   "ompi_convert_abi_obj_handle_intern_obj_handle",
+                   "mpi_send_", "opal_output"}
         self.assertEqual(
-            _linux_resolved_library(output, "libmpi_abi.so"),
-            "/opt/ompi/lib/libmpi_abi.so.0")
-        self.assertIsNone(_linux_resolved_library(output, "libmissing.so"))
-        self.assertIsNone(_linux_resolved_library(output, "libabsent.so"))
-        self.assertIsNotNone(_linux_library_line(output, "libmissing.so"))
+            _non_mpi_exports(symbols),
+            ["end", "init", "mpi_send_",
+             "ompi_convert_abi_obj_handle_intern_obj_handle",
+             "opal_output"])
+
+    def test_linux_library_line_and_resolution(self):
+        for suffix in ELF_LIBRARY_SUFFIXES:
+            library = "libmpi_abi" + suffix
+            output = "\n".join([
+                "\tlinux-vdso.so.1 (0x0000ffff8dfcd000)",
+                "\t" + library + " => /opt/ompi/lib/" + library +
+                " (0x0000ffff8dc00000)",
+                "\tlibmissing.so => not found",
+            ])
+            self.assertEqual(
+                _linux_resolved_library(output, "libmpi_abi.so"),
+                "/opt/ompi/lib/" + library)
+            self.assertIsNone(
+                _linux_resolved_library(output, "libmissing.so"))
+            self.assertIsNone(_linux_resolved_library(output, "libabsent.so"))
+            self.assertIsNotNone(_linux_library_line(output, "libmissing.so"))
 
     def test_abi_library_basename_matches(self):
-        for basename in ("libmpi_abi.so", "libmpi_abi.so.0",
-                         "libmpi_abi.dylib", "libmpi_abi.0.dylib"):
+        for basename in ("libmpi_abi" + suffix
+                         for suffix in LIBRARY_SUFFIXES):
             self.assertTrue(
                 _abi_library_basename_matches(basename, "mpi_abi"),
                 basename)
@@ -565,13 +764,14 @@ class InstalledParserTests(unittest.TestCase):
                 basename)
 
     def test_abi_library_preference_key_orders_dynamic_first(self):
-        ordered = sorted(
-            [Path("libmpi_abi.a"), Path("libmpi_abi.so"),
-             Path("libmpi_abi.0.dylib")],
-            key=_abi_library_preference_key)
-        self.assertEqual([p.name for p in ordered],
-                         ["libmpi_abi.0.dylib", "libmpi_abi.so",
-                          "libmpi_abi.a"])
+        for darwin in DARWIN_LIBRARY_SUFFIXES:
+            for elf in ELF_LIBRARY_SUFFIXES:
+                names = ["libmpi_abi.a", "libmpi_abi" + elf,
+                         "libmpi_abi" + darwin]
+                ordered = sorted((Path(name) for name in names),
+                                 key=_abi_library_preference_key)
+                self.assertEqual([p.name for p in ordered],
+                                 [names[2], names[1], names[0]])
 
     def test_parse_c_signature(self):
         parsed = _parse_c_signature(

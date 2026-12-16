@@ -1,0 +1,154 @@
+/*
+ * Copyright (c) 2026      Jeffrey M. Squyres.  All rights reserved.
+ * $COPYRIGHT$
+ *
+ * Additional copyrights may follow
+ *
+ * $HEADER$
+ * SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+ */
+
+/*
+ * Test intent:
+ *   Validate the MPI_Abi_* query and Fortran-property functions.
+ *   MPI_Abi_get_info must report the sizes of MPI_Aint, MPI_Count, and
+ *   MPI_Offset that the standard ABI header declares.  For the Fortran
+ *   info and the Fortran booleans, only the first set call may change
+ *   the library's state: it must succeed if the library did not know
+ *   the values, and every later set call must fail with MPI_ERR_ABI.
+ *   Afterwards, the library must report the values as known.
+ */
+int ret = MPI_Init(&argc, &argv);
+LC_CHECK(MPI_SUCCESS == ret, 1);
+/* Errors raised outside any object go to MPI_COMM_SELF's handler. */
+ret = MPI_Comm_set_errhandler(MPI_COMM_SELF, MPI_ERRORS_RETURN);
+LC_CHECK(MPI_SUCCESS == ret, 2);
+ret = MPI_Comm_set_errhandler(MPI_COMM_WORLD, MPI_ERRORS_RETURN);
+LC_CHECK(MPI_SUCCESS == ret, 3);
+
+char value[64];
+int buflen = 0;
+int flag = 0;
+
+/* MPI_Abi_get_info */
+MPI_Info info = MPI_INFO_NULL;
+ret = MPI_Abi_get_info(&info);
+LC_CHECK(MPI_SUCCESS == ret && MPI_INFO_NULL != info, 4);
+static const char *const size_keys[] = {
+    "mpi_aint_size", "mpi_count_size", "mpi_offset_size",
+};
+const int sizes[] = {
+    (int) sizeof(MPI_Aint), (int) sizeof(MPI_Count),
+    (int) sizeof(MPI_Offset),
+};
+for (int i = 0; i < 3; ++i) {
+    buflen = (int) sizeof(value);
+    ret = MPI_Info_get_string(info, size_keys[i], &buflen, value, &flag);
+    LC_CHECK(MPI_SUCCESS == ret && flag, 5);
+    if (atoi(value) != sizes[i]) {
+        fprintf(stderr, "ABI_FAIL:%s is \"%s\", header says %d\n",
+                size_keys[i], value, sizes[i]);
+        return 6;
+    }
+}
+ret = MPI_Info_free(&info);
+LC_CHECK(MPI_SUCCESS == ret, 7);
+
+/* MPI_Abi_get_fortran_info / MPI_Abi_set_fortran_info */
+int error_class = -1;
+info = MPI_INFO_NULL;
+ret = MPI_Abi_get_fortran_info(&info);
+LC_CHECK(MPI_SUCCESS == ret, 8);
+const int fortran_info_known = (MPI_INFO_NULL != info);
+MPI_Info fortran_info = info;
+if (!fortran_info_known) {
+    ret = MPI_Info_create(&fortran_info);
+    LC_CHECK(MPI_SUCCESS == ret, 9);
+    ret = MPI_Info_set(fortran_info, "mpi_logical_size", "4");
+    LC_CHECK(MPI_SUCCESS == ret, 10);
+    ret = MPI_Info_set(fortran_info, "mpi_integer_size", "4");
+    LC_CHECK(MPI_SUCCESS == ret, 11);
+    ret = MPI_Info_set(fortran_info, "mpi_real_size", "4");
+    LC_CHECK(MPI_SUCCESS == ret, 12);
+    ret = MPI_Info_set(fortran_info, "mpi_double_precision_size", "8");
+    LC_CHECK(MPI_SUCCESS == ret, 13);
+}
+ret = MPI_Abi_set_fortran_info(fortran_info);
+if (fortran_info_known) {
+    if (MPI_SUCCESS != ret) {
+        LC_CHECK(MPI_SUCCESS == MPI_Error_class(ret, &error_class), 14);
+        LC_CHECK(MPI_ERR_ABI == error_class, 15);
+    }
+} else {
+    LC_CHECK(MPI_SUCCESS == ret, 16);
+}
+ret = MPI_Abi_set_fortran_info(fortran_info);
+LC_CHECK(MPI_SUCCESS != ret, 17);
+LC_CHECK(MPI_SUCCESS == MPI_Error_class(ret, &error_class), 18);
+LC_CHECK(MPI_ERR_ABI == error_class, 19);
+ret = MPI_Info_free(&fortran_info);
+LC_CHECK(MPI_SUCCESS == ret, 20);
+
+info = MPI_INFO_NULL;
+ret = MPI_Abi_get_fortran_info(&info);
+LC_CHECK(MPI_SUCCESS == ret && MPI_INFO_NULL != info, 21);
+if (!fortran_info_known) {
+    buflen = (int) sizeof(value);
+    ret = MPI_Info_get_string(info, "mpi_integer_size", &buflen, value,
+                              &flag);
+    LC_CHECK(MPI_SUCCESS == ret && flag && 4 == atoi(value), 22);
+}
+ret = MPI_Info_free(&info);
+LC_CHECK(MPI_SUCCESS == ret, 23);
+
+/* MPI_Abi_get_fortran_booleans / MPI_Abi_set_fortran_booleans */
+int logical_true = -1;
+int logical_false = -1;
+int is_set = -1;
+ret = MPI_Abi_get_fortran_booleans((int) sizeof(int), &logical_true,
+                                   &logical_false, &is_set);
+LC_CHECK(MPI_SUCCESS == ret && (0 == is_set || 1 == is_set), 24);
+if (is_set) {
+    LC_CHECK(logical_true != logical_false, 25);
+}
+const int booleans_known = is_set;
+const int known_true = logical_true;
+const int known_false = logical_false;
+int known_values_kept = 0;
+
+int set_true = 1;
+int set_false = 0;
+ret = MPI_Abi_set_fortran_booleans((int) sizeof(int), &set_true,
+                                   &set_false);
+if (booleans_known) {
+    if (MPI_SUCCESS != ret) {
+        LC_CHECK(MPI_SUCCESS == MPI_Error_class(ret, &error_class), 26);
+        LC_CHECK(MPI_ERR_ABI == error_class, 27);
+        known_values_kept = 1;
+    }
+} else {
+    LC_CHECK(MPI_SUCCESS == ret, 28);
+}
+ret = MPI_Abi_set_fortran_booleans((int) sizeof(int), &set_true,
+                                   &set_false);
+LC_CHECK(MPI_SUCCESS != ret, 29);
+LC_CHECK(MPI_SUCCESS == MPI_Error_class(ret, &error_class), 30);
+LC_CHECK(MPI_ERR_ABI == error_class, 31);
+
+logical_true = -1;
+logical_false = -1;
+is_set = -1;
+ret = MPI_Abi_get_fortran_booleans((int) sizeof(int), &logical_true,
+                                   &logical_false, &is_set);
+LC_CHECK(MPI_SUCCESS == ret && 1 == is_set, 32);
+LC_CHECK(logical_true != logical_false, 33);
+if (!booleans_known) {
+    LC_CHECK(1 == logical_true && 0 == logical_false, 34);
+}
+if (known_values_kept) {
+    /* The set calls failed, so they must not have changed the values. */
+    LC_CHECK(known_true == logical_true && known_false == logical_false, 36);
+}
+
+ret = MPI_Finalize();
+LC_CHECK(MPI_SUCCESS == ret, 35);

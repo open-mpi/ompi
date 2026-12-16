@@ -1,0 +1,282 @@
+/*
+ * Copyright (c) 2026      Jeffrey M. Squyres.  All rights reserved.
+ * $COPYRIGHT$
+ *
+ * Additional copyrights may follow
+ *
+ * $HEADER$
+ * SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+ */
+
+/*
+ * Test intent:
+ *   Drive the communicator_created event and check the event instance
+ *   and registration info functions under the MPI Standard ABI.  Skips
+ *   stably (77) when the event APIs are unavailable or the event is not
+ *   registered.
+ */
+int ret = MPI_Init(&argc, &argv);
+if (MPI_SUCCESS != ret) {
+    return 1;
+}
+
+int provided = 0;
+ret = MPI_T_init_thread(MPI_THREAD_SINGLE, &provided);
+if (MPI_T_ERR_NOT_SUPPORTED == ret) {
+    (void) MPI_Finalize();
+    return 77;
+}
+if (MPI_SUCCESS != ret) {
+    (void) MPI_Finalize();
+    return 2;
+}
+
+int num_events = 0;
+ret = MPI_T_event_get_num(&num_events);
+if (MPI_SUCCESS != ret) {
+    fprintf(stderr, "ABI_FAIL:mpit:event_get_num:%d\n", ret);
+    (void) MPI_T_finalize();
+    (void) MPI_Finalize();
+    return 31;
+}
+if (num_events < 1) {
+    (void) MPI_T_finalize();
+    (void) MPI_Finalize();
+    return 77;
+}
+
+int created_index = -1;
+for (int event_index = 0; event_index < num_events; ++event_index) {
+    char name[MPI_MAX_OBJECT_NAME];
+    int name_len = (int) sizeof(name);
+    int verbosity = 0;
+    MPI_Datatype datatypes[4];
+    MPI_Aint displacements[4];
+    int num_elements = 4;
+    MPI_T_enum enumtype = MPI_T_ENUM_NULL;
+    MPI_Info info = MPI_INFO_NULL;
+    char desc[MPI_MAX_INFO_VAL];
+    int desc_len = (int) sizeof(desc);
+    int bind = MPI_T_BIND_NO_OBJECT;
+
+    ret = MPI_T_event_get_info(event_index, name, &name_len, &verbosity,
+                               datatypes, displacements, &num_elements,
+                               &enumtype, &info, desc, &desc_len, &bind);
+    if (MPI_T_ERR_INVALID_INDEX == ret) {
+        /* The event's component was closed. */
+        continue;
+    }
+    if (MPI_SUCCESS != ret) {
+        fprintf(stderr, "ABI_FAIL:mpit:event_get_info:%d:%d\n", event_index,
+                ret);
+        (void) MPI_T_finalize();
+        (void) MPI_Finalize();
+        return 32;
+    }
+    if (MPI_INFO_NULL != info) {
+        (void) MPI_Info_free(&info);
+    }
+    if (NULL != strstr(name, "communicator_created")) {
+        /* Element 1 of the payload is the MPI_Comm handle.  The callback
+           copies the whole payload, so every element must fit. */
+        int fits = (num_elements >= 2 && num_elements <= 4);
+        for (int i = 0; fits && i < num_elements; ++i) {
+            int element_size = -1;
+            fits = (MPI_SUCCESS == MPI_Type_size(datatypes[i],
+                                                 &element_size) &&
+                    displacements[i] >= 0 &&
+                    displacements[i] + element_size <= INSTANCE_PAYLOAD_MAX);
+        }
+        if (!fits || MPI_UINT64_T != datatypes[1]) {
+            fprintf(stderr, "ABI_FAIL:mpit:created_layout:%d\n",
+                    num_elements);
+            (void) MPI_T_finalize();
+            (void) MPI_Finalize();
+            return 3;
+        }
+        mpit_instance_state.handle_displacement = displacements[1];
+        created_index = event_index;
+        break;
+    }
+}
+if (created_index < 0) {
+    (void) MPI_T_finalize();
+    (void) MPI_Finalize();
+    return 77;
+}
+
+int num_sources = 0;
+ret = MPI_T_source_get_num(&num_sources);
+if (MPI_SUCCESS != ret) {
+    (void) MPI_T_finalize();
+    (void) MPI_Finalize();
+    return 4;
+}
+
+mpit_instance_state.registration = (MPI_T_event_registration) 0;
+mpit_instance_state.calls = 0;
+mpit_instance_state.failure_code = 0;
+mpit_instance_state.source_index = -1;
+/* Not a plausible timestamp, to detect one that is not stored. */
+mpit_instance_state.timestamp = -7777;
+mpit_instance_state.read_handle = 0;
+memset(mpit_instance_state.payload, 0, INSTANCE_PAYLOAD_MAX);
+
+ret = MPI_T_event_handle_alloc(created_index, NULL, MPI_INFO_NULL,
+                               &mpit_instance_state.registration);
+if (MPI_SUCCESS != ret ||
+    (MPI_T_event_registration) 0 == mpit_instance_state.registration) {
+    /* The event exists, so this is a failure and not a reason to skip. */
+    fprintf(stderr, "ABI_FAIL:mpit:instance_handle_alloc:%d\n", ret);
+    (void) MPI_T_finalize();
+    (void) MPI_Finalize();
+    return 30;
+}
+
+int local_failure = 0;
+
+/* The registration info functions take and return MPI_Info handles. */
+MPI_Info hints = MPI_INFO_NULL;
+MPI_Info used = MPI_INFO_NULL;
+int nkeys = -1;
+ret = MPI_Info_create(&hints);
+if (MPI_SUCCESS != ret) {
+    local_failure = 5;
+} else if (MPI_SUCCESS != MPI_Info_set(hints, "abi_probe_hint", "1")) {
+    local_failure = 6;
+} else if (MPI_SUCCESS !=
+           MPI_T_event_handle_set_info(mpit_instance_state.registration,
+                                       hints)) {
+    local_failure = 7;
+} else if (MPI_SUCCESS !=
+           MPI_T_event_handle_get_info(mpit_instance_state.registration,
+                                       &used) ||
+           MPI_INFO_NULL == used) {
+    local_failure = 8;
+} else if (MPI_SUCCESS != MPI_Info_get_nkeys(used, &nkeys) || nkeys < 0) {
+    local_failure = 9;
+}
+if (MPI_INFO_NULL != used && MPI_SUCCESS != MPI_Info_free(&used) &&
+    0 == local_failure) {
+    local_failure = 10;
+}
+if (MPI_INFO_NULL != hints && MPI_SUCCESS != MPI_Info_free(&hints) &&
+    0 == local_failure) {
+    local_failure = 11;
+}
+
+if (0 == local_failure) {
+    ret = MPI_T_event_register_callback(mpit_instance_state.registration,
+                                        MPI_T_CB_REQUIRE_NONE,
+                                        MPI_INFO_NULL, &mpit_instance_state,
+                                        mpit_instance_callback);
+    if (MPI_SUCCESS != ret) {
+        local_failure = 12;
+    }
+}
+
+MPI_Comm dup = MPI_COMM_NULL;
+if (0 == local_failure) {
+    ret = MPI_Comm_dup(MPI_COMM_SELF, &dup);
+    if (MPI_SUCCESS != ret || MPI_COMM_NULL == dup) {
+        local_failure = 13;
+    }
+}
+
+if (0 == local_failure) {
+    uint64_t copied_handle = 0;
+    memcpy(&copied_handle,
+           mpit_instance_state.payload +
+           mpit_instance_state.handle_displacement,
+           sizeof(copied_handle));
+    if (0 != mpit_instance_state.failure_code) {
+        local_failure = mpit_instance_state.failure_code;
+    } else if (mpit_instance_state.calls < 1) {
+        local_failure = 14;
+    } else if (mpit_instance_state.read_handle !=
+               (uint64_t) (uintptr_t) dup ||
+               copied_handle != (uint64_t) (uintptr_t) dup) {
+        fprintf(stderr, "ABI_FAIL:mpit:instance_handle:%llu:%llu:%llu\n",
+                (unsigned long long) mpit_instance_state.read_handle,
+                (unsigned long long) copied_handle,
+                (unsigned long long) (uintptr_t) dup);
+        local_failure = 15;
+    } else if (mpit_instance_state.source_index < 0 ||
+               mpit_instance_state.source_index >= num_sources) {
+        fprintf(stderr, "ABI_FAIL:mpit:instance_source:%d:%d\n",
+                mpit_instance_state.source_index, num_sources);
+        local_failure = 16;
+    } else if (-7777 == mpit_instance_state.timestamp) {
+        local_failure = 33;
+    }
+}
+
+if (MPI_COMM_NULL != dup && MPI_SUCCESS != MPI_Comm_free(&dup) &&
+    0 == local_failure) {
+    local_failure = 17;
+}
+
+/* Each safety level above MPI_T_CB_REQUIRE_NONE must name its own
+   callback slot: registering a callback at one level must not fill
+   the slot of any other, and removing it must empty the slot again. */
+const MPI_T_cb_safety levels[] = {
+    MPI_T_CB_REQUIRE_MPI_RESTRICTED,
+    MPI_T_CB_REQUIRE_THREAD_SAFE,
+    MPI_T_CB_REQUIRE_ASYNC_SIGNAL_SAFE,
+};
+const int num_levels = (int) (sizeof(levels) / sizeof(levels[0]));
+if (0 == local_failure &&
+    1 != mpit_level_has_callback(mpit_instance_state.registration,
+                                 MPI_T_CB_REQUIRE_NONE)) {
+    local_failure = 21;
+}
+for (int i = 0; 0 == local_failure && i < num_levels; ++i) {
+    for (int j = i; 0 == local_failure && j < num_levels; ++j) {
+        if (0 != mpit_level_has_callback(mpit_instance_state.registration,
+                                         levels[j])) {
+            local_failure = 22;
+        }
+    }
+    if (0 == local_failure &&
+        MPI_SUCCESS !=
+        MPI_T_event_register_callback(mpit_instance_state.registration,
+                                      levels[i], MPI_INFO_NULL, NULL,
+                                      mpit_noop_callback)) {
+        local_failure = 23;
+    }
+    for (int j = 0; 0 == local_failure && j <= i; ++j) {
+        if (1 != mpit_level_has_callback(mpit_instance_state.registration,
+                                         levels[j])) {
+            local_failure = 24;
+        }
+    }
+}
+for (int i = 0; 0 == local_failure && i < num_levels; ++i) {
+    if (MPI_SUCCESS !=
+        MPI_T_event_register_callback(mpit_instance_state.registration,
+                                      levels[i], MPI_INFO_NULL, NULL,
+                                      NULL)) {
+        local_failure = 25;
+    } else if (0 !=
+               mpit_level_has_callback(mpit_instance_state.registration,
+                                       levels[i])) {
+        local_failure = 26;
+    }
+}
+
+ret = MPI_T_event_handle_free(mpit_instance_state.registration, NULL, NULL);
+if (MPI_SUCCESS != ret && 0 == local_failure) {
+    local_failure = 27;
+}
+ret = MPI_T_finalize();
+if (MPI_SUCCESS != ret && 0 == local_failure) {
+    local_failure = 28;
+}
+ret = MPI_Finalize();
+if (MPI_SUCCESS != ret && 0 == local_failure) {
+    local_failure = 29;
+}
+
+if (0 != local_failure) {
+    return local_failure;
+}

@@ -238,8 +238,8 @@ def _detect_mpit_event_support():
     The MPI_T event APIs may be present in the ABI header even when the
     implementation has no registered event sources that can drive a
     callback.  The C probe performs the definitive runtime check and
-    returns a stable skip code when no event registration can be
-    allocated.  This override lets sites that know MPI_T events are not
+    returns a stable skip code when the events that it needs are not
+    available.  This override lets sites that know MPI_T events are not
     usable avoid the compile/run step entirely.
     """
     override = _env_bool("OMPI_ABI_TEST_MPIT_EVENTS")
@@ -314,9 +314,44 @@ def _abi_metadata_version(abi):
     return "{0}.{1}".format(version, subversion)
 
 
+_EXTRA_ABI_SOURCES_CACHE = {}
+
+
+def _extra_abi_sources(c_dir):
+    """Return the hand-written sources listed in extra_abi_fns.
+
+    Makefile_abi.include builds these files into libmpi_abi as they are,
+    rather than generating them from a template.  A plain "<stem>.c" in
+    ompi/mpi/c is evidence of a standard ABI binding only when it is
+    listed here: the deprecated functions that are not in the standard
+    ABI (MPI_Keyval_create, for example) have plain .c files too.
+
+    Raise RuntimeError if the list cannot be found: without it, the
+    functions in it would silently count as not implemented.
+    """
+    key = str(c_dir)
+    if key not in _EXTRA_ABI_SOURCES_CACHE:
+        path = c_dir / "Makefile_abi.include"
+        try:
+            with open(str(path)) as makefile:
+                text = makefile.read()
+        except OSError as exc:
+            raise RuntimeError("cannot read {0}: {1}".format(path, exc))
+        match = re.search(r"^extra_abi_fns\s*=((?:[^\n]*\\\n)*[^\n]*)",
+                          text, re.M)
+        if match is None:
+            raise RuntimeError(
+                "{0} does not define extra_abi_fns".format(path))
+        _EXTRA_ABI_SOURCES_CACHE[key] = set(
+            re.findall(r"[A-Za-z0-9_]+\.c\b", match.group(1)))
+    return _EXTRA_ABI_SOURCES_CACHE[key]
+
+
 def _source_exists(srcdir, stem):
     """Return whether an Open MPI C binding implementation exists."""
     c_dir = srcdir / "ompi" / "mpi" / "c"
+    if stem + ".c" in _extra_abi_sources(c_dir):
+        return True
     tool_dir = srcdir / "ompi" / "mpi" / "tool"
     candidates = (
         c_dir / (stem + "_abi_generated.c"),
@@ -396,6 +431,7 @@ def _classify_api(srcdir, api_key, api):
         "feature": _feature_requirement(family),
         "callback": callback,
         "requires_callback_test": callback,
+        "large_count_base": None,
         "languages": {
             "c": c_expressible,
             "mpif.h": (
@@ -405,6 +441,51 @@ def _classify_api(srcdir, api_key, api):
             "use mpi_f08": f08_expressible,
         },
     }
+
+
+def _has_large_count_variant(api):
+    """Return whether an API metadata entry has a C "_c" binding.
+
+    This is the rule pympistandard uses to emit the large-count
+    ("embiggened") binding: any parameter or return value of a POLY*
+    kind.  Callback typedefs and predefined callback functions have
+    embiggened typedefs, not separate "_c" functions, so they are
+    excluded.
+    """
+    attrs = api.get("attributes", {})
+    if not attrs.get("c_expressible"):
+        return False
+    if attrs.get("callback") or attrs.get("predefined_function"):
+        return False
+    return (
+        any(param.get("kind", "").startswith("POLY")
+            for param in api.get("parameters", [])) or
+        api.get("return_kind", "").startswith("POLY")
+    )
+
+
+def _large_count_entry(base):
+    """Derive the manifest entry of a C "_c" large-count binding.
+
+    The API metadata has one entry per MPI procedure, so the C "_c"
+    variant shares the base entry's classification.  Most variants are
+    generated from the same Open MPI binding template as the base
+    function; those with a template of their own, such as
+    MPI_Type_get_contents_c, are implemented along with it.  The variant
+    exists only in C.
+    """
+    entry = dict(base)
+    entry["key"] = base["key"] + "_c"
+    entry["name"] = base["name"] + "_c"
+    entry["stem"] = base["stem"] + "_c"
+    entry["large_count_base"] = base["name"]
+    entry["languages"] = {
+        "c": True,
+        "mpif.h": False,
+        "use mpi": False,
+        "use mpi_f08": False,
+    }
+    return entry
 
 
 def _classify_constant(key, constant):
@@ -480,10 +561,12 @@ def build_manifest(srcdir, builddir):
     fortran = _detect_fortran_support(builddir)
     optional_features = _detect_optional_features(builddir)
 
-    api_entries = [
-        _classify_api(srcdir, key, api)
-        for key, api in sorted(metadata["apis"].items())
-    ]
+    api_entries = []
+    for key, api in sorted(metadata["apis"].items()):
+        entry = _classify_api(srcdir, key, api)
+        api_entries.append(entry)
+        if _has_large_count_variant(api):
+            api_entries.append(_large_count_entry(entry))
     constant_entries = [
         _classify_constant(key, constant)
         for key, constant in sorted(metadata["constants"].items())

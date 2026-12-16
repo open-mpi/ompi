@@ -1,0 +1,145 @@
+/*
+ * Copyright (c) 2026      Jeffrey M. Squyres.  All rights reserved.
+ * $COPYRIGHT$
+ *
+ * Additional copyrights may follow
+ *
+ * $HEADER$
+ * SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+ */
+
+/*
+ * Test intent:
+ *   Validate the large-count ("_c") window-creation and RMA bindings on
+ *   one rank that targets itself under an exclusive lock: MPI_Aint
+ *   window sizes and displacement units must reach the implementation
+ *   intact and come back intact from MPI_Win_shared_query_c, and
+ *   MPI_Count transfer counts must move and combine the right data.
+ *   The counts are small, so this does not check that one larger than
+ *   INT_MAX survives; runtime_large_count_datatype does that for the
+ *   datatype and status functions.
+ */
+int ret = MPI_Init(&argc, &argv);
+LC_CHECK(MPI_SUCCESS == ret, 1);
+int size = -1;
+ret = MPI_Comm_size(MPI_COMM_WORLD, &size);
+LC_CHECK(MPI_SUCCESS == ret && 1 == size, 2);
+
+MPI_Request request = MPI_REQUEST_NULL;
+const MPI_Aint int_size = (MPI_Aint) sizeof(int);
+
+/* RMA operations on a window over user memory. */
+int memory[8] = {0, 0, 0, 0, 0, 0, 0, 0};
+MPI_Win win = MPI_WIN_NULL;
+ret = MPI_Win_create_c(memory, 8 * int_size, int_size, MPI_INFO_NULL,
+                       MPI_COMM_WORLD, &win);
+LC_CHECK(MPI_SUCCESS == ret && MPI_WIN_NULL != win, 3);
+ret = MPI_Win_lock(MPI_LOCK_EXCLUSIVE, 0, 0, win);
+LC_CHECK(MPI_SUCCESS == ret, 4);
+
+const int put_values[2] = {1, 2};
+ret = MPI_Put_c(put_values, 2, MPI_INT, 0, 1, 2, MPI_INT, win);
+LC_CHECK(MPI_SUCCESS == ret, 5);
+ret = MPI_Win_flush(0, win);
+LC_CHECK(MPI_SUCCESS == ret, 6);
+int got[2] = {-1, -1};
+ret = MPI_Get_c(got, 2, MPI_INT, 0, 1, 2, MPI_INT, win);
+LC_CHECK(MPI_SUCCESS == ret, 7);
+ret = MPI_Win_flush(0, win);
+LC_CHECK(MPI_SUCCESS == ret, 8);
+LC_CHECK(1 == got[0] && 2 == got[1], 9);
+
+const int add_values[2] = {10, 20};
+ret = MPI_Accumulate_c(add_values, 2, MPI_INT, 0, 1, 2, MPI_INT, MPI_SUM,
+                       win);
+LC_CHECK(MPI_SUCCESS == ret, 10);
+ret = MPI_Win_flush(0, win);
+LC_CHECK(MPI_SUCCESS == ret, 11);
+const int more_values[2] = {100, 200};
+got[0] = got[1] = -1;
+ret = MPI_Get_accumulate_c(more_values, 2, MPI_INT, got, 2, MPI_INT, 0, 1,
+                           2, MPI_INT, MPI_SUM, win);
+LC_CHECK(MPI_SUCCESS == ret, 12);
+ret = MPI_Win_flush(0, win);
+LC_CHECK(MPI_SUCCESS == ret, 13);
+LC_CHECK(11 == got[0] && 22 == got[1], 14);
+
+/* Request-based operations on displacements 4 and 5. */
+const int rput_values[2] = {3, 4};
+ret = MPI_Rput_c(rput_values, 2, MPI_INT, 0, 4, 2, MPI_INT, win,
+                 &request);
+LC_CHECK(MPI_SUCCESS == ret, 15);
+ret = MPI_Wait(&request, MPI_STATUS_IGNORE);
+LC_CHECK(MPI_SUCCESS == ret && MPI_REQUEST_NULL == request, 16);
+ret = MPI_Win_flush(0, win);
+LC_CHECK(MPI_SUCCESS == ret, 17);
+got[0] = got[1] = -1;
+ret = MPI_Rget_c(got, 2, MPI_INT, 0, 4, 2, MPI_INT, win, &request);
+LC_CHECK(MPI_SUCCESS == ret, 18);
+ret = MPI_Wait(&request, MPI_STATUS_IGNORE);
+LC_CHECK(MPI_SUCCESS == ret && 3 == got[0] && 4 == got[1], 19);
+ret = MPI_Raccumulate_c(add_values, 2, MPI_INT, 0, 4, 2, MPI_INT, MPI_SUM,
+                        win, &request);
+LC_CHECK(MPI_SUCCESS == ret, 20);
+ret = MPI_Wait(&request, MPI_STATUS_IGNORE);
+LC_CHECK(MPI_SUCCESS == ret, 21);
+ret = MPI_Win_flush(0, win);
+LC_CHECK(MPI_SUCCESS == ret, 22);
+got[0] = got[1] = -1;
+ret = MPI_Rget_accumulate_c(more_values, 2, MPI_INT, got, 2, MPI_INT, 0, 4,
+                            2, MPI_INT, MPI_SUM, win, &request);
+LC_CHECK(MPI_SUCCESS == ret, 23);
+ret = MPI_Wait(&request, MPI_STATUS_IGNORE);
+LC_CHECK(MPI_SUCCESS == ret && 13 == got[0] && 24 == got[1], 24);
+
+ret = MPI_Win_unlock(0, win);
+LC_CHECK(MPI_SUCCESS == ret, 25);
+/* In the separate memory model, the window memory holds the updates only
+   after the owner synchronizes it, so lock the window to load from it. */
+ret = MPI_Win_lock(MPI_LOCK_EXCLUSIVE, 0, 0, win);
+LC_CHECK(MPI_SUCCESS == ret, 40);
+LC_CHECK(0 == memory[0] && 111 == memory[1] && 222 == memory[2] &&
+         0 == memory[3], 26);
+LC_CHECK(113 == memory[4] && 224 == memory[5] && 0 == memory[6], 27);
+ret = MPI_Win_unlock(0, win);
+LC_CHECK(MPI_SUCCESS == ret, 41);
+ret = MPI_Win_free(&win);
+LC_CHECK(MPI_SUCCESS == ret && MPI_WIN_NULL == win, 28);
+
+/* A window over memory that MPI allocates. */
+int *allocated = NULL;
+ret = MPI_Win_allocate_c(4 * int_size, int_size, MPI_INFO_NULL,
+                         MPI_COMM_WORLD, &allocated, &win);
+LC_CHECK(MPI_SUCCESS == ret && MPI_WIN_NULL != win && NULL != allocated,
+         29);
+ret = MPI_Win_lock(MPI_LOCK_EXCLUSIVE, 0, 0, win);
+LC_CHECK(MPI_SUCCESS == ret, 30);
+ret = MPI_Put_c(put_values, 2, MPI_INT, 0, 2, 2, MPI_INT, win);
+LC_CHECK(MPI_SUCCESS == ret, 31);
+ret = MPI_Win_unlock(0, win);
+LC_CHECK(MPI_SUCCESS == ret, 32);
+ret = MPI_Win_lock(MPI_LOCK_EXCLUSIVE, 0, 0, win);
+LC_CHECK(MPI_SUCCESS == ret, 42);
+LC_CHECK(1 == allocated[2] && 2 == allocated[3], 33);
+ret = MPI_Win_unlock(0, win);
+LC_CHECK(MPI_SUCCESS == ret, 43);
+ret = MPI_Win_free(&win);
+LC_CHECK(MPI_SUCCESS == ret && MPI_WIN_NULL == win, 34);
+
+/* A shared-memory window, and the query of its segment. */
+int *shared = NULL;
+ret = MPI_Win_allocate_shared_c(4 * int_size, int_size, MPI_INFO_NULL,
+                                MPI_COMM_WORLD, &shared, &win);
+LC_CHECK(MPI_SUCCESS == ret && MPI_WIN_NULL != win && NULL != shared, 35);
+MPI_Aint segment_size = -1;
+MPI_Aint disp_unit = -1;
+int *queried = NULL;
+ret = MPI_Win_shared_query_c(win, 0, &segment_size, &disp_unit, &queried);
+LC_CHECK(MPI_SUCCESS == ret, 36);
+LC_CHECK(4 * int_size == segment_size && int_size == disp_unit &&
+         shared == queried, 37);
+ret = MPI_Win_free(&win);
+LC_CHECK(MPI_SUCCESS == ret && MPI_WIN_NULL == win, 38);
+
+ret = MPI_Finalize();
+LC_CHECK(MPI_SUCCESS == ret, 39);

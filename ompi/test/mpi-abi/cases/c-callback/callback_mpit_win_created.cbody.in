@@ -1,6 +1,7 @@
 /*
  * Copyright (c) 2026      Triad National Security, LLC. All rights
  *                         reserved.
+ * Copyright (c) 2026      Jeffrey M. Squyres.  All rights reserved.
  * $COPYRIGHT$
  *
  * Additional copyrights may follow
@@ -13,8 +14,8 @@
  *   Drive the ompi.mpi.win_created MPI_T event under the MPI Standard ABI
  *   and confirm its payload carries the Standard-ABI integer MPI_Win handle
  *   and the Standard-ABI window flavor value (open-mpi/ompi#13280).
- *   Skips stably (77) when the event APIs are unavailable, the event is not
- *   registered, or no registration can be allocated.
+ *   Skips stably (77) when the event APIs are unavailable or the event is
+ *   not registered.
  *
  *   Coverage note: there is no predefined window object other than
  *   MPI_WIN_NULL, so a
@@ -44,7 +45,13 @@ if (MPI_SUCCESS != ret) {
 /* Locate the win_created event by name. */
 int num_events = 0;
 ret = MPI_T_event_get_num(&num_events);
-if (MPI_SUCCESS != ret || num_events < 1) {
+if (MPI_SUCCESS != ret) {
+    fprintf(stderr, "ABI_FAIL:mpit:event_get_num:%d\n", ret);
+    (void) MPI_T_finalize();
+    (void) MPI_Finalize();
+    return 13;
+}
+if (num_events < 1) {
     (void) MPI_T_finalize();
     (void) MPI_Finalize();
     return 77;
@@ -67,8 +74,16 @@ for (int event_index = 0; event_index < num_events; ++event_index) {
     ret = MPI_T_event_get_info(event_index, name, &name_len, &verbosity,
                                datatypes, displacements, &num_elements,
                                &enumtype, &info, desc, &desc_len, &bind);
-    if (MPI_SUCCESS != ret) {
+    if (MPI_T_ERR_INVALID_INDEX == ret) {
+        /* The event's component was closed. */
         continue;
+    }
+    if (MPI_SUCCESS != ret) {
+        fprintf(stderr, "ABI_FAIL:mpit:event_get_info:%d:%d\n", event_index,
+                ret);
+        (void) MPI_T_finalize();
+        (void) MPI_Finalize();
+        return 14;
     }
     if (MPI_INFO_NULL != info) {
         (void) MPI_Info_free(&info);
@@ -96,9 +111,11 @@ ret = MPI_T_event_handle_alloc(win_created_index, NULL, MPI_INFO_NULL,
                                &mpit_win_created_state.registration);
 if (MPI_SUCCESS != ret ||
     (MPI_T_event_registration) 0 == mpit_win_created_state.registration) {
+    /* The event exists, so this is a failure and not a reason to skip. */
+    fprintf(stderr, "ABI_FAIL:mpit:win_created_alloc:%d\n", ret);
     (void) MPI_T_finalize();
     (void) MPI_Finalize();
-    return 77;
+    return 12;
 }
 
 ret = MPI_T_event_register_callback(mpit_win_created_state.registration,

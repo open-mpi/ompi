@@ -43,9 +43,11 @@ from _abi_probes import (
     _callback_api_coverage_audit, _compare_header_constants_to_metadata,
     _fortran_bindings_enabled, _normalize_c_signature_text,
     _optional_feature_info, _optional_feature_skip_reason,
+    _metadata_integer_value,
     _parse_c_header_prototypes, _parse_header_constant_names,
     _parse_header_constants, _prepare_installed_c_probe_body,
     _remove_c_comments, _runtime_api_coverage_audit,
+    _runtime_api_probe_body_calls,
     _runtime_api_probe_generation_check, _runtime_probe_constant_names,
     _runtime_probe_generation_check)
 
@@ -432,11 +434,15 @@ def _installed_helper_unit_checks():
         pass
     # A Linux shared object must be inspected with "nm -D" (.dynsym), but a
     # static archive (.a) and non-Linux platforms must use "nm -g".
-    nm_command_cases = (
-        ("libmpi_abi.so", "Linux", ["nm", "-D", "libmpi_abi.so"]),
-        ("libmpi_abi.so.40.30", "Linux", ["nm", "-D", "libmpi_abi.so.40.30"]),
+    # No particular library version may matter, so try several.
+    nm_command_cases = tuple(
+        ("libmpi_abi" + suffix, "Linux", ["nm", "-D", "libmpi_abi" + suffix])
+        for suffix in (".so", ".so.1", ".so.1.0.0", ".so.40", ".so.custom")
+    ) + tuple(
+        ("libmpi_abi" + suffix, "Darwin", ["nm", "-g", "libmpi_abi" + suffix])
+        for suffix in (".dylib", ".1.dylib", ".40.dylib", ".custom.dylib")
+    ) + (
         ("libmpi_abi.a", "Linux", ["nm", "-g", "libmpi_abi.a"]),
-        ("libmpi_abi.dylib", "Darwin", ["nm", "-g", "libmpi_abi.dylib"]),
         ("libmpi_abi.a", "Darwin", ["nm", "-g", "libmpi_abi.a"]),
     )
     for library, system, expected in nm_command_cases:
@@ -1715,6 +1721,133 @@ def _prototype_pair_check(prototypes, excluded_names):
                  pmpi_count=len(pmpi_names))
 
 
+def _direct_dependency_names(executable, dirs, env):
+    """Return the executable's direct shared-library dependencies.
+
+    Returns (names, result): names is a list of library paths (Darwin)
+    or sonames (ELF), or None if no inspection tool is available or the
+    inspection failed; result is the command result, or None.
+    """
+    if sys.platform == "darwin":
+        tool = shutil.which("otool")
+        command = None if tool is None else [tool, "-L", str(executable)]
+    else:
+        tool = shutil.which("readelf")
+        command = None if tool is None else [tool, "-d", str(executable)]
+    if command is None:
+        return None, None
+    result = _command_result(
+        "direct_dependencies",
+        command,
+        dirs["base"],
+        env,
+        dirs["logs"] / "direct_dependencies.json")
+    if result["returncode"] != 0:
+        return None, result
+    return (_parse_direct_dependencies(result["stdout"],
+                                       sys.platform == "darwin"),
+            result)
+
+
+def _parse_direct_dependencies(output, darwin):
+    """Parse "otool -L" (darwin) or "readelf -d" output into names."""
+    if darwin:
+        # The first line names the executable itself.  An install name
+        # may contain spaces, so do not split the line on whitespace.
+        return [_darwin_otool_install_name(line)
+                for line in output.splitlines()[1:] if line.strip()]
+    # GNU and LLVM readelf print "(NEEDED)"; the elftoolchain readelf of
+    # FreeBSD prints "NEEDED".
+    return re.findall(r"\(?NEEDED\)?\s+Shared library:\s+\[([^\]]+)\]",
+                      output)
+
+
+# The libraries that Open MPI builds or embeds, by name without the
+# "lib" prefix and the version and file name suffixes.  The mca_common_*
+# libraries are recognized by that prefix instead.
+OPEN_MPI_LIBRARY_STEMS = frozenset((
+    "mpi_abi", "mpi", "open_mpi", "open-pal", "open-rte", "mpi_mpifh",
+    "mpi_usempi", "mpi_usempi_ignore_tkr", "mpi_usempif08", "mpi_cxx",
+    "mpi_java", "oshmem", "pmix", "prrte", "ompi-prrte", "hwloc",
+    "event", "event_core", "event_extra", "event_pthreads"))
+
+
+def _open_mpi_library_stem(dependency):
+    """Return the name of an Open MPI library, or None for another one.
+
+    dependency is a soname or install name, such as libmpi_abi.so.<N> or
+    @rpath/libopen-pal.<N>.dylib; the result is then "mpi_abi" or
+    "open-pal".  Any version suffix is accepted, numeric or not, and so is
+    a version in the name itself, as in libevent_core-<N>.<M>.so.<K>.
+    """
+    basename = dependency.rsplit("/", 1)[-1]
+    match = re.match(
+        r"^lib([^.]+?)(?:-[0-9]+)?[.](?:.+[.])?(?:so|dylib)(?:[.].+)?$",
+        basename)
+    if match is None:
+        return None
+    stem = match.group(1)
+    if stem in OPEN_MPI_LIBRARY_STEMS or stem.startswith("mca_common_"):
+        return stem
+    return None
+
+
+def _direct_dependencies_check(executable, tools, dirs, env):
+    """Check that libmpi_abi is the sole direct Open MPI dependency.
+
+    MPI-5.0 section 20.2.1 says that an implementation of the standard
+    ABI "must not require more than mpi_abi or its versioned variant as
+    the sole direct dependency of the application binary."  An
+    executable built with mpicc_abi may also depend on system libraries,
+    so check only the libraries that Open MPI builds or embeds:
+    libmpi_abi must be the only one.  Recognize them by name, not by
+    directory, because Open MPI may be installed in a system library
+    directory such as /usr/lib64.
+    """
+    name = "installed_c_direct_dependencies"
+    library = _installed_libmpi_abi_path(tools, dirs, env)
+    if library is None:
+        return _skip(name, SKIP_LINKAGE_INSPECTION_UNAVAILABLE,
+                     message="installed libmpi_abi was not found")
+    if str(library).endswith(".a"):
+        # An executable linked with a static archive has no shared
+        # library dependency on it to check.
+        return _skip(name, SKIP_LINKAGE_INSPECTION_UNAVAILABLE,
+                     message="only a static libmpi_abi is installed",
+                     library=str(library))
+    libdir = Path(library).parent.resolve()
+    names, result = _direct_dependency_names(executable, dirs, env)
+    if names is None:
+        if result is None:
+            return _skip(name, SKIP_LINKAGE_INSPECTION_UNAVAILABLE)
+        return _fail(name, "executable dependency inspection failed",
+                     command=result["command"],
+                     returncode=result["returncode"],
+                     log=result["log"])
+    if not names:
+        # An executable linked with a shared library has dependencies, so
+        # this tool's output is in a format that the parser does not know.
+        return _skip(name, SKIP_LINKAGE_INSPECTION_UNAVAILABLE,
+                     message="no dependencies found in the tool's output",
+                     command=result["command"],
+                     log=result["log"])
+
+    stems = [_open_mpi_library_stem(dependency) for dependency in names]
+    others = [dependency for dependency, stem in zip(names, stems)
+              if stem is not None and stem != "mpi_abi"]
+    if others or "mpi_abi" not in stems:
+        return _fail(
+            name,
+            "libmpi_abi is not the sole direct Open MPI dependency",
+            executable=str(executable),
+            libdir=str(libdir),
+            dependencies=names,
+            unexpected=others,
+            log=result["log"])
+    return _pass(name, executable=str(executable), libdir=str(libdir),
+                 dependencies=names, log=result["log"])
+
+
 def _installed_libmpi_abi_path(tools, dirs, env):
     """Locate installed libmpi_abi using overrides and wrapper metadata."""
     library_override = tools["paths"]["library"]
@@ -1737,13 +1870,18 @@ def _installed_libmpi_abi_path(tools, dirs, env):
     return None
 
 
-def _defined_nm_symbols(output):
+def _defined_nm_symbols(output, strip_underscore=True):
     """Extract defined symbol names from nm output.
 
     Undefined symbols, including weak undefined symbols, are deliberately
     excluded.  Counting a referenced-but-not-defined MPI symbol as an
     export would make the libmpi_abi symbol check pass for a missing ABI
     entry point.
+
+    Mach-O adds an underscore to every C symbol.  strip_underscore removes
+    one from each name that starts with it; pass False for ELF to get the
+    names as they are.  Lines that do not have a symbol type, such as the
+    heading of each architecture in a universal library, are ignored.
     """
     symbols = set()
     for line in output.splitlines():
@@ -1752,9 +1890,11 @@ def _defined_nm_symbols(output):
             continue
         symbol = parts[-1]
         symbol_type = parts[-2] if len(parts) >= 3 else parts[0]
+        if not re.match(r"[A-Za-z]$", symbol_type):
+            continue
         if symbol_type in ("U", "w", "v"):
             continue
-        if symbol.startswith("_"):
+        if strip_underscore and symbol.startswith("_"):
             symbol = symbol[1:]
         symbols.add(symbol)
     return symbols
@@ -1778,8 +1918,35 @@ def _nm_symbol_table_command(nm, library, system):
     return [nm, "-g", library]
 
 
+# Symbols that ELF linkers define in a shared library.  GNU ld and lld
+# define the first five; the others are defined by other linkers, such as
+# the Solaris and illumos link-editor.
+LINKER_DEFINED_SYMBOLS = frozenset((
+    "_init", "_fini", "__bss_start", "_edata", "_end",
+    "_DYNAMIC", "_GLOBAL_OFFSET_TABLE_", "_PROCEDURE_LINKAGE_TABLE_",
+    "_etext"))
+
+
+def _non_mpi_exports(defined_symbols):
+    """Return the exported symbols that are not in the MPI namespace.
+
+    Implementation symbols such as ompi_* belong in libopen_mpi, or must
+    be hidden.  The MPIX_ extension namespace and the symbols that
+    linkers define are allowed.
+
+    This is deliberately strict: it also reports the symbols of a
+    compiler runtime library that was linked statically into libmpi_abi
+    with default visibility.  Such symbols are really exported, and can
+    interpose on those of an application built with another compiler.
+    """
+    return sorted(
+        name for name in defined_symbols
+        if not re.match(r"P?MPIX?_", name)
+        and name not in LINKER_DEFINED_SYMBOLS)
+
+
 def _symbol_table_check(prototypes, excluded_names, tools, dirs, env):
-    """Optionally verify libmpi_abi exports all expected ABI symbols."""
+    """Verify that libmpi_abi exports the ABI symbols, and only MPI names."""
     nm = shutil.which("nm")
     library = _installed_libmpi_abi_path(tools, dirs, env)
     if nm is None or library is None:
@@ -1805,8 +1972,10 @@ def _symbol_table_check(prototypes, excluded_names, tools, dirs, env):
             log=result["log"],
             library=str(library))
 
-    output = result["stdout"] + result["stderr"]
-    defined_symbols = _defined_nm_symbols(output)
+    # Not stderr: nm may print warnings there that look like symbols.
+    defined_symbols = _defined_nm_symbols(
+        result["stdout"],
+        strip_underscore="Darwin" == platform.system())
     expected = [
         name for name in sorted(prototypes)
         if (name.startswith("MPI_") or name.startswith("PMPI_"))
@@ -1824,6 +1993,28 @@ def _symbol_table_check(prototypes, excluded_names, tools, dirs, env):
             checked=len(expected),
             missing=missing[:20],
             missing_count=len(missing),
+            log=result["log"])
+
+    # A static archive has no export table, and "nm -g" lists the hidden
+    # symbols of its members as global, so check the namespace of
+    # shared libraries only.
+    if str(library).endswith(".a"):
+        return _pass(
+            "installed_libmpi_abi_symbols",
+            library=str(library),
+            checked=len(expected),
+            namespace_checked=False,
+            log=result["log"])
+
+    unexpected = _non_mpi_exports(defined_symbols)
+    if unexpected:
+        return _fail(
+            "installed_libmpi_abi_symbols",
+            "libmpi_abi exports symbols outside the MPI namespace",
+            library=str(library),
+            checked=len(expected),
+            unexpected=unexpected[:20],
+            unexpected_count=len(unexpected),
             log=result["log"])
 
     return _pass(
@@ -1889,6 +2080,15 @@ def _installed_c_header_symbol_checks(manifest, tools, dirs, progress=None):
     _append_check(
         checks, _non_abi_absence_check(prototypes, excluded_names), progress)
 
+    if progress is not None:
+        progress.start("installed_c_header_constant_values")
+    _append_check(checks, _header_constant_values_check(
+        manifest, header, tools, dirs, env), progress)
+    if progress is not None:
+        progress.start("installed_c_header_type_layout")
+    _append_check(checks, _header_type_layout_check(
+        header, tools, dirs, env), progress)
+
     source = dirs["src"] / "c_header_api_prototypes.c"
     executable = dirs["bin"] / "c_header_api_prototypes"
     _write_text(source, _header_probe_source(prototypes))
@@ -1948,12 +2148,172 @@ def _installed_c_header_symbol_checks(manifest, tools, dirs, progress=None):
             prototype_count=len(prototypes),
             compile_log=compile_result["log"],
             linkage_log=linkage_result["log"]), progress)
+        if progress is not None:
+            progress.start("installed_c_direct_dependencies")
+        _append_check(checks, _direct_dependencies_check(
+            executable, tools, dirs, env), progress)
 
     if progress is not None:
         progress.start("installed_libmpi_abi_symbols")
     _append_check(checks, _symbol_table_check(prototypes, excluded_names,
                                               tools, dirs, env), progress)
     return checks
+
+
+def _header_constant_values_check(manifest, header, tools, dirs, env):
+    """Have the compiler check the integer constants of the installed mpi.h.
+
+    The fast check compares the values that a text parser finds in the
+    build tree's header.  This check compiles static assertions with
+    mpicc_abi against the installed header, so it checks the values that
+    applications see, however the header spells them.  It covers the
+    constants of type int and of the enumerated types that the header
+    declares; pointer-typed handle constants cannot appear in an integer
+    constant expression, and the converter probes check them at run
+    time.
+    """
+    check_name = "installed_c_header_constant_values"
+    header_text = _remove_c_comments(_read_text(header))
+    enum_types = set(re.findall(
+        r"typedef\s+enum\s+\w*\s*\{[^}]*\}\s*(\w+)\s*;", header_text))
+    declared = _parse_header_constant_names(header)
+    expected = {}
+    for entry in manifest["constants"]:
+        value = _metadata_integer_value(entry["abi_value"])
+        if (value is None or entry["category"] == "DEPRECATED_FUNCS" or
+                entry["name"] not in declared):
+            continue
+        if entry["c_type"] == "int" or entry["c_type"] in enum_types:
+            expected[entry["name"]] = value
+    if not expected:
+        return _fail(check_name,
+                     "no integer constants were selected for checking",
+                     header=str(header))
+
+    source = dirs["src"] / "c_header_constant_values.c"
+    lines = [
+        "/* Generated by check-abi: one static assertion per constant. */",
+        "#include \"mpi.h\"",
+        "",
+    ]
+    for name in sorted(expected):
+        lines.append(
+            "_Static_assert(({0}) == ({1}), \"{0}\");".format(
+                name, expected[name]))
+    _write_text(source, "\n".join(lines) + "\n")
+
+    obj = dirs["bin"] / "c_header_constant_values.o"
+    compile_result = _command_result(
+        "compile_c_header_constant_values",
+        [tools["open_mpi"]["mpicc_abi"]] + _compile_overrides(tools) +
+        ["-c", str(source), "-o", str(obj)],
+        dirs["base"],
+        env,
+        dirs["logs"] / "compile_c_header_constant_values.json")
+    if compile_result["returncode"] != 0:
+        mismatched = set()
+        for line in compile_result["stderr"].splitlines():
+            if "static assert" in line or "static_assert" in line:
+                mismatched.update(
+                    name for name in re.findall(r"\bMPI_\w+", line)
+                    if name in expected)
+        return _fail(
+            check_name,
+            "installed standard ABI header constants differ from metadata",
+            header=str(header),
+            source=str(source),
+            mismatched=sorted(mismatched),
+            mismatched_count=len(mismatched),
+            returncode=compile_result["returncode"],
+            log=compile_result["log"])
+    return _pass(check_name, header=str(header), source=str(source),
+                 checked=len(expected), enum_types=sorted(enum_types),
+                 log=compile_result["log"])
+
+
+# MPI-5.0 section 20.3.2: the handle types of the standard ABI.
+STANDARD_ABI_HANDLE_TYPES = (
+    "Comm", "Datatype", "Errhandler", "File", "Group", "Info", "Message",
+    "Op", "Request", "Session", "Win",
+    "T_cvar_handle", "T_enum", "T_event_instance", "T_event_registration",
+    "T_pvar_handle", "T_pvar_session",
+)
+
+
+def _header_type_layout_check(header, tools, dirs, env):
+    """Have the compiler check the types that MPI-5.0 section 20.3 fixes.
+
+    The status object must be a struct of exactly eight ints: MPI_SOURCE,
+    MPI_TAG, MPI_ERROR, and MPI_internal[5], in that order (section
+    20.3.1).  Each handle type must be a pointer to the incomplete struct
+    MPI_ABI_<Type> (section 20.3.2).  MPI_Aint must have the size and
+    signedness of intptr_t, and MPI_Offset and MPI_Count those of int64_t
+    (section 20.3.5, which also allows an equivalent type, so the exact
+    type is not checked).
+    """
+    check_name = "installed_c_header_type_layout"
+    assertions = [
+        ("sizeof(MPI_Status) == 8 * sizeof(int)", "status_size"),
+        ("offsetof(MPI_Status, MPI_SOURCE) == 0", "status_source"),
+        ("offsetof(MPI_Status, MPI_TAG) == sizeof(int)", "status_tag"),
+        ("offsetof(MPI_Status, MPI_ERROR) == 2 * sizeof(int)",
+         "status_error"),
+        ("offsetof(MPI_Status, MPI_internal) == 3 * sizeof(int)",
+         "status_internal"),
+        ("sizeof(((MPI_Status *) 0)->MPI_internal) == 5 * sizeof(int)",
+         "status_internal_size"),
+        ("_Generic(((MPI_Status *) 0)->MPI_SOURCE, int: 1, default: 0)",
+         "status_source_type"),
+        ("sizeof(MPI_Aint) == sizeof(intptr_t) && (MPI_Aint) -1 < 0",
+         "aint"),
+        ("sizeof(MPI_Offset) == sizeof(int64_t) && (MPI_Offset) -1 < 0",
+         "offset"),
+        ("sizeof(MPI_Count) == sizeof(int64_t) && (MPI_Count) -1 < 0",
+         "count"),
+    ]
+    for handle_type in STANDARD_ABI_HANDLE_TYPES:
+        assertions.append((
+            "_Generic((MPI_{0}) 0, struct MPI_ABI_{0} *: 1, default: 0)"
+            .format(handle_type), "handle_" + handle_type.lower()))
+
+    source = dirs["src"] / "c_header_type_layout.c"
+    lines = [
+        "/* Generated by check-abi: MPI-5.0 section 20.3 type layout. */",
+        "#include <stddef.h>",
+        "#include <stdint.h>",
+        "#include \"mpi.h\"",
+        "",
+    ]
+    for expression, label in assertions:
+        lines.append("_Static_assert({0}, \"{1}\");".format(
+            expression, label))
+    _write_text(source, "\n".join(lines) + "\n")
+
+    obj = dirs["bin"] / "c_header_type_layout.o"
+    compile_result = _command_result(
+        "compile_c_header_type_layout",
+        [tools["open_mpi"]["mpicc_abi"]] + _compile_overrides(tools) +
+        ["-c", str(source), "-o", str(obj)],
+        dirs["base"],
+        env,
+        dirs["logs"] / "compile_c_header_type_layout.json")
+    if compile_result["returncode"] != 0:
+        labels = {label for _, label in assertions}
+        failed = set()
+        for line in compile_result["stderr"].splitlines():
+            failed.update(word for word in re.findall(r"\b\w+\b", line)
+                          if word in labels)
+        return _fail(
+            check_name,
+            "installed standard ABI header types differ from MPI-5.0 "
+            "section 20.3",
+            header=str(header),
+            source=str(source),
+            failed=sorted(failed),
+            returncode=compile_result["returncode"],
+            log=compile_result["log"])
+    return _pass(check_name, header=str(header), source=str(source),
+                 checked=len(assertions), log=compile_result["log"])
 
 
 def _installed_wrapper_checks(tools, dirs, progress=None):
@@ -2753,8 +3113,21 @@ def _installed_c_probe_checks(srcdir, manifest, tools, dirs, progress=None):
 
     if progress is not None:
         progress.start("installed_c_runtime_api_coverage_audit")
+    abi_probe_calls = set()
+    for case in INSTALLED_C_ABI_PROBES:
+        try:
+            abi_probe_calls |= _runtime_api_probe_body_calls(srcdir, case)
+        except RuntimeError:
+            # The run of this probe above already failed for the same
+            # reason; the audit reports the functions that only it calls.
+            continue
     _append_check(checks, _runtime_api_coverage_audit(
-        manifest, header, INSTALLED_C_RUNTIME_API_PROBES), progress)
+        manifest, header, INSTALLED_C_RUNTIME_API_PROBES,
+        callback_cases=INSTALLED_C_CALLBACK_PROBES,
+        abi_probe_calls=abi_probe_calls,
+        converters_probed=any(
+            "converter_predefined_handles" == case["name"]
+            for case in INSTALLED_C_ABI_PROBES)), progress)
 
     checks.extend(_run_installed_c_probe_cases(
         srcdir, manifest, tools, dirs, declared_names,

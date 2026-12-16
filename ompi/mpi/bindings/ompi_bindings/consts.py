@@ -417,6 +417,7 @@ RESERVED_CVAR_HANDLES = [
     
 RESERVED_PVAR_HANDLES = [
     'MPI_T_PVAR_HANDLE_NULL',
+    'MPI_T_PVAR_ALL_HANDLES',
 ]
 
 RESERVED_T_ENUMS = [
@@ -695,6 +696,8 @@ class ConvertOMPIToStandard:
     COMM_CMP = 'ompi_convert_comm_cmp_ompi_to_standard'
     SOURCE = 'ompi_convert_source_ompi_to_standard'
     SUBARRAY_ORDER = 'ompi_convert_subarray_order_ompi_to_standard'
+    SUBARRAY_DISTRIB_TYPES = 'ompi_convert_subarray_distrib_type_ompi_to_standard'
+    SUBARRAY_DARGS_TYPES = 'ompi_convert_subarray_dargs_type_ompi_to_standard'
     MODE_BITS = 'ompi_convert_mode_bits_to_standard'
     RMA_MODE_BITS = 'ompi_convert_rma_mode_bits_to_standard'
     COMBINER = 'ompi_convert_combiner_to_standard'

@@ -77,6 +77,20 @@ SKIP_MPICH_DIRECTIONS_INVALID = "mpich_directions_invalid"
 SKIP_CROSS_PROBES_NOT_PASSED = "cross_probes_not_passed"
 FAIL_CROSS_PROBES_NOT_EXECUTED = "cross_probes_not_executed"
 
+# MPICH's MPI_T_pvar_get_info() checks pvar_index against the number of
+# control variables rather than performance variables.  An index between
+# the two is accepted, and MPICH then dereferences a NULL table entry and
+# crashes with SIGSEGV (exit status 139 on Linux, 11 on macOS).  MPICH
+# fails the same way with its own mpicc_abi, so this is an expected
+# failure of the MPICH runtime.  That call is in a probe of its own, so
+# that the expected failure covers no other crash.
+#
+# MPICH fixed this on its main branch on 2026-12-12, in commit 6bf55daad2
+# (pmodels/mpich#8277).  The fix is likely to be in an MPICH release after
+# 5.0.2; until then, every MPICH release has the crash.  Only the crash
+# exit statuses are expected failures, so a fixed MPICH passes.
+XFAIL_MPICH_PVAR_GET_INFO_INDEX = "mpich_pvar_get_info_index_crash"
+
 EXPECTED_METADATA_VERSION = "5.0"
 EXPECTED_API_COUNT = 567
 EXPECTED_CONSTANT_COUNT = 373

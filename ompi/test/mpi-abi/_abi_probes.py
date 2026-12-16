@@ -553,19 +553,15 @@ def _runtime_api_probe_family_counts(cases):
 def _runtime_audit_work_package(entry):
     """Return the Phase 9/10 work package that owns an uncovered API.
 
-    This audit is deliberately advisory until the completion gate is
-    enabled.  It gives future implementation chunks a metadata-derived
-    missing list without pretending that every implemented C API needs a
-    runtime probe: ABI helpers and integer handle converters are covered
-    by earlier phases, callback APIs belong to Phase 10, and some APIs
-    need explicit skip/defer policy rather than local CI execution.
+    The package groups the missing list of the coverage audit by area.
+    Integer handle converters are covered by the converter probes,
+    callback APIs belong to the callback audit, and some APIs need an
+    explicit skip policy rather than local CI execution.
     """
     name = entry["name"]
     family = entry["family"]
     if entry["callback"]:
         return "phase10_callback"
-    if name.startswith("MPI_Abi_"):
-        return "phase8_abi_helper"
     if name.endswith("_toint") or name.endswith("_fromint"):
         return "phase8_converter"
     if name in (
@@ -646,19 +642,44 @@ def _runtime_explicit_skip_reason(name, package):
     return None
 
 
-def _runtime_api_coverage_audit(manifest, header, cases):
-    """Report implemented C APIs not yet covered by runtime probes.
+def _converter_api_is_probed(name, converters_probed):
+    """Return whether a *_toint/*_fromint API is called by the probes.
 
-    The check result is PASS during phased development.  The completion
-    gate is the place that eventually turns any remaining
-    test_not_written_yet coverage into a hard failure.  Keeping this as
-    an installed check means it audits against the same standard ABI
-    header that runtime probes compile against.
+    The converter probes build these calls with token pasting
+    (MPI_ ## kind ## _toint), so a scan for direct calls cannot see them.
+    They call both converters for every kind in
+    ABI_CONVERTER_KIND_BY_C_TYPE.
+    """
+    if not converters_probed:
+        return False
+    match = re.match(r"^MPI_([A-Za-z]+)_(?:toint|fromint)$", name)
+    return (match is not None and
+            match.group(1) in ABI_CONVERTER_KIND_BY_C_TYPE.values())
+
+
+def _runtime_api_coverage_audit(manifest, header, cases,
+                                callback_cases=(),
+                                abi_probe_calls=frozenset(),
+                                converters_probed=False):
+    """Fail if an implemented C API is called by no installed C probe.
+
+    An API is covered when a runtime or callback probe names it in
+    api_names or support_api_names (which the probe generation checks tie
+    to the calls in the probe source), when an ABI probe calls it
+    directly (abi_probe_calls), or, for the integer handle converters,
+    when the converter probes run (converters_probed).  APIs that cannot
+    run in local CI have explicit skip reasons, and callback APIs that no
+    probe covers are left to the callback coverage audit.  Auditing
+    against the installed header checks the same declarations that the
+    probes compile against.
     """
     prototypes = _parse_c_header_prototypes(header)
     declared_names = set(prototypes)
     runtime_names = _runtime_api_probe_api_names(
         cases, include_support=True)
+    runtime_names |= _runtime_api_probe_api_names(
+        callback_cases, include_support=True)
+    runtime_names |= set(abi_probe_calls)
     missing_by_package = {}
     explicit_skips_by_package = {}
     covered = 0
@@ -675,7 +696,8 @@ def _runtime_api_coverage_audit(manifest, header, cases):
             skipped_not_declared += 1
             continue
         package = _runtime_audit_work_package(entry)
-        if package in ("phase8_abi_helper", "phase8_converter"):
+        if (package == "phase8_converter" and
+                _converter_api_is_probed(name, converters_probed)):
             covered += 1
             continue
         if name in runtime_names:
@@ -707,16 +729,22 @@ def _runtime_api_coverage_audit(manifest, header, cases):
         package: items[:20]
         for package, items in sorted(explicit_skips_by_package.items())
     }
-    return _pass(
-        "installed_c_runtime_api_coverage_audit",
-        covered=covered,
-        explicitly_skipped=explicitly_skipped,
-        explicit_skips_by_package=summarized_skips,
-        explicit_skips_by_package_counts=skip_counts,
-        missing_count=sum(counts.values()),
-        missing_by_package=summarized,
-        missing_by_package_counts=counts,
-        skipped_not_declared=skipped_not_declared)
+    details = {
+        "covered": covered,
+        "explicitly_skipped": explicitly_skipped,
+        "explicit_skips_by_package": summarized_skips,
+        "explicit_skips_by_package_counts": skip_counts,
+        "missing_count": sum(counts.values()),
+        "missing_by_package": summarized,
+        "missing_by_package_counts": counts,
+        "skipped_not_declared": skipped_not_declared,
+    }
+    if missing_by_package:
+        return _fail(
+            "installed_c_runtime_api_coverage_audit",
+            "implemented C APIs are not called by any installed C probe",
+            **details)
+    return _pass("installed_c_runtime_api_coverage_audit", **details)
 
 
 def _runtime_api_probe_body_calls(srcdir, case):

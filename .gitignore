@@ -245,6 +245,8 @@ ompi/test/t/mpi_t_lock_order
 ompi/test/t/mpi_t_outlives_mpi
 ompi/test/t/mpi_t_pvar_after_finalize
 ompi/test/t/mpi_t_pvar_monitoring
+ompi/test/t/mpi_t_pvar_null_args
+ompi/test/t/mpi_t_pvar_readonly
 ompi/test/t/mpi_t_read_vs_init
 ompi/test/t/mpi_t_repeated_sessions
 ompi/test/t/mpi_t_session_free_race
@@ -303,6 +305,7 @@ ompi/test/general/hw_resource_info
 ompi/test/general/info_mpi
 ompi/test/general/info_t
 ompi/test/general/instance
+ompi/test/general/keyval_free_ref
 ompi/test/general/message
 ompi/test/general/mpi_init
 ompi/test/general/op
@@ -415,6 +418,8 @@ ompi/test/mpirun/spawn_first_touch
 ompi/test/mpirun/tcp_stranger_connect
 ompi/test/mpirun/thread_sendrecv
 ompi/test/mpirun/wireup_stress
+
+test/rcache/rcache_grdma_reuse
 
 test/simple/abort
 test/simple/accept

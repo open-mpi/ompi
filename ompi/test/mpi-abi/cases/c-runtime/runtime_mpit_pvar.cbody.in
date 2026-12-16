@@ -1,0 +1,167 @@
+/*
+ * Copyright (c) 2026      Jeffrey M. Squyres.  All rights reserved.
+ * $COPYRIGHT$
+ *
+ * Additional copyrights may follow
+ *
+ * $HEADER$
+ * SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+ */
+
+/*
+ * Test intent:
+ *   Validate the MPI_T performance-variable bindings.  Every
+ *   performance variable must report standard ABI verbosity, class,
+ *   binding, and datatype values, and its name and class must map back
+ *   to its index.  For up to one continuous and one non-continuous
+ *   variable not bound to an object, start, stop, read, write, reset,
+ *   and readreset must succeed, or fail with the error class that the
+ *   variable's flags call for: MPI_T_ERR_PVAR_NO_STARTSTOP,
+ *   MPI_T_ERR_PVAR_NO_WRITE, or MPI_T_ERR_PVAR_NO_ATOMIC.  Variables
+ *   are found at run time, so the probe does not depend on any
+ *   implementation's variable names.
+ */
+int ret = MPI_Init(&argc, &argv);
+LC_CHECK(MPI_SUCCESS == ret, 1);
+int provided = -1;
+ret = MPI_T_init_thread(MPI_THREAD_SINGLE, &provided);
+LC_CHECK(MPI_SUCCESS == ret, 2);
+
+int num_pvars = -1;
+ret = MPI_T_pvar_get_num(&num_pvars);
+LC_CHECK(MPI_SUCCESS == ret && num_pvars >= 0, 3);
+
+char name[1024];
+char desc[1024];
+int name_len = (int) sizeof(name);
+int desc_len = (int) sizeof(desc);
+int verbosity = -1;
+int var_class = -1;
+int bind = -1;
+int readonly = -1;
+int continuous = -1;
+int atomic = -1;
+MPI_Datatype datatype = MPI_DATATYPE_NULL;
+MPI_T_enum enumtype = MPI_T_ENUM_NULL;
+int index = -1;
+
+ret = MPI_T_pvar_get_index("abi-probe-no-such-performance-variable",
+                           MPI_T_PVAR_CLASS_COUNTER, &index);
+LC_CHECK(MPI_T_ERR_INVALID_NAME == ret, 5);
+
+MPI_T_pvar_session session = MPI_T_PVAR_SESSION_NULL;
+ret = MPI_T_pvar_session_create(&session);
+LC_CHECK(MPI_SUCCESS == ret && MPI_T_PVAR_SESSION_NULL != session, 6);
+/* MPI_T_PVAR_ALL_HANDLES applies to every handle of the session; with
+   none allocated yet, each of these does nothing. */
+ret = MPI_T_pvar_start(session, MPI_T_PVAR_ALL_HANDLES);
+LC_CHECK(MPI_SUCCESS == ret, 31);
+ret = MPI_T_pvar_stop(session, MPI_T_PVAR_ALL_HANDLES);
+LC_CHECK(MPI_SUCCESS == ret, 32);
+ret = MPI_T_pvar_reset(session, MPI_T_PVAR_ALL_HANDLES);
+LC_CHECK(MPI_SUCCESS == ret, 33);
+
+int valid = 0;
+int tested_continuous = 0;
+int tested_startable = 0;
+for (int i = 0; i < num_pvars; ++i) {
+    name_len = (int) sizeof(name);
+    desc_len = (int) sizeof(desc);
+    ret = MPI_T_pvar_get_info(i, name, &name_len, &verbosity, &var_class,
+                              &datatype, &enumtype, desc, &desc_len, &bind,
+                              &readonly, &continuous, &atomic);
+    if (MPI_T_ERR_INVALID_INDEX == ret) {
+        /* Open MPI deletes the variables of the components that
+           MPI_Init closes, although MPI-5.0 section 15.3.7 does not
+           allow it (open-mpi/ompi#14973). */
+        continue;
+    }
+    LC_CHECK(MPI_SUCCESS == ret, 7);
+    ++valid;
+    if (!MPIT_IS_VERBOSITY(verbosity) || !MPIT_IS_PVAR_CLASS(var_class) ||
+        !MPIT_IS_BIND(bind) || !MPIT_IS_VAR_DATATYPE(datatype)) {
+        fprintf(stderr, "ABI_FAIL:pvar %d (%s): verbosity %d, class %d, "
+                "bind %d\n", i, name, verbosity, var_class, bind);
+        return 8;
+    }
+    index = -1;
+    ret = MPI_T_pvar_get_index(name, var_class, &index);
+    LC_CHECK(MPI_SUCCESS == ret && i == index, 9);
+
+    if (MPI_T_BIND_NO_OBJECT != bind ||
+        (continuous && tested_continuous) ||
+        (!continuous && tested_startable)) {
+        continue;
+    }
+
+    MPI_T_pvar_handle handle = MPI_T_PVAR_HANDLE_NULL;
+    int count = -1;
+    ret = MPI_T_pvar_handle_alloc(session, i, NULL, &handle, &count);
+    LC_CHECK(MPI_SUCCESS == ret && MPI_T_PVAR_HANDLE_NULL != handle, 10);
+    LC_CHECK(count > 0, 30);
+    /* Large enough for count elements of any allowed datatype. */
+    unsigned long long *value = calloc((size_t) count + 1,
+                                       sizeof(unsigned long long));
+    LC_CHECK(NULL != value, 12);
+
+    ret = MPI_T_pvar_start(session, handle);
+    if (continuous) {
+        LC_CHECK(MPI_T_ERR_PVAR_NO_STARTSTOP == ret, 13);
+    } else {
+        LC_CHECK(MPI_SUCCESS == ret, 14);
+    }
+    ret = MPI_T_pvar_read(session, handle, value);
+    LC_CHECK(MPI_SUCCESS == ret, 15);
+    ret = MPI_T_pvar_write(session, handle, value);
+    if (readonly) {
+        LC_CHECK(MPI_T_ERR_PVAR_NO_WRITE == ret, 16);
+    } else {
+        LC_CHECK(MPI_SUCCESS == ret, 17);
+    }
+    ret = MPI_T_pvar_reset(session, handle);
+    if (readonly) {
+        LC_CHECK(MPI_T_ERR_PVAR_NO_WRITE == ret, 18);
+    } else {
+        LC_CHECK(MPI_SUCCESS == ret, 19);
+    }
+    ret = MPI_T_pvar_readreset(session, handle, value);
+    if (!atomic && readonly) {
+        /* Both errors apply; MPI does not say which takes precedence. */
+        LC_CHECK(MPI_T_ERR_PVAR_NO_ATOMIC == ret ||
+                 MPI_T_ERR_PVAR_NO_WRITE == ret, 20);
+    } else if (!atomic) {
+        LC_CHECK(MPI_T_ERR_PVAR_NO_ATOMIC == ret, 21);
+    } else if (readonly) {
+        LC_CHECK(MPI_T_ERR_PVAR_NO_WRITE == ret, 22);
+    } else {
+        LC_CHECK(MPI_SUCCESS == ret, 23);
+    }
+    ret = MPI_T_pvar_stop(session, handle);
+    if (continuous) {
+        LC_CHECK(MPI_T_ERR_PVAR_NO_STARTSTOP == ret, 24);
+    } else {
+        LC_CHECK(MPI_SUCCESS == ret, 25);
+    }
+
+    free(value);
+    ret = MPI_T_pvar_handle_free(session, &handle);
+    LC_CHECK(MPI_SUCCESS == ret && MPI_T_PVAR_HANDLE_NULL == handle, 26);
+    if (continuous) {
+        ++tested_continuous;
+    } else {
+        ++tested_startable;
+    }
+}
+fprintf(stderr, "pvars: %d valid, continuous tested %d, "
+        "non-continuous tested %d\n", valid, tested_continuous,
+        tested_startable);
+
+ret = MPI_T_pvar_session_free(&session);
+LC_CHECK(MPI_SUCCESS == ret && MPI_T_PVAR_SESSION_NULL == session, 27);
+
+/* The first index past the last variable is checked by the
+   runtime_mpit_pvar_index_range probe. */
+ret = MPI_T_finalize();
+LC_CHECK(MPI_SUCCESS == ret, 28);
+ret = MPI_Finalize();
+LC_CHECK(MPI_SUCCESS == ret, 29);

@@ -12,6 +12,7 @@ C_ABI_CASES = \
         cases/c-abi/abi_version.cbody.in \
         cases/c-abi/barrier_two_rank.cbody.in \
         cases/c-abi/converter_dynamic_handles.cbody.in \
+        cases/c-abi/converter_edge_cases.cbody.in \
         cases/c-abi/converter_error_keyvals.cbody.in \
         cases/c-abi/converter_fortran_datatypes.cbody.in \
         cases/c-abi/converter_predefined_handles.cbody.in \
@@ -22,6 +23,8 @@ C_ABI_CASES = \
         cases/c-abi/sendrecv_two_rank.cbody.in
 
 C_RUNTIME_CASES = \
+        cases/c-runtime/runtime_abi_info.cbody.in \
+        cases/c-runtime/runtime_check_macro.prologue.in \
         cases/c-runtime/runtime_collective_basic.cbody.in \
         cases/c-runtime/runtime_collective_blocking.cbody.in \
         cases/c-runtime/runtime_collective_nonblocking.cbody.in \
@@ -31,22 +34,42 @@ C_RUNTIME_CASES = \
         cases/c-runtime/runtime_comm_buffer.cbody.in \
         cases/c-runtime/runtime_comm_create_split.cbody.in \
         cases/c-runtime/runtime_comm_errhandler_basic.cbody.in \
+        cases/c-runtime/runtime_datatype_combiners.cbody.in \
         cases/c-runtime/runtime_datatype_constructors.cbody.in \
         cases/c-runtime/runtime_datatype_contents.cbody.in \
+        cases/c-runtime/runtime_datatype_envelope.prologue.in \
+        cases/c-runtime/runtime_datatype_f90_combiners.cbody.in \
         cases/c-runtime/runtime_datatype_fortran_kinds.cbody.in \
         cases/c-runtime/runtime_dynamic_connect.cbody.in \
         cases/c-runtime/runtime_dynamic_name_service.cbody.in \
         cases/c-runtime/runtime_dynamic_spawn.cbody.in \
+        cases/c-runtime/runtime_environment_constants.cbody.in \
         cases/c-runtime/runtime_error_info_misc.cbody.in \
+        cases/c-runtime/runtime_file_constants.cbody.in \
         cases/c-runtime/runtime_file_io.cbody.in \
         cases/c-runtime/runtime_file_lifecycle.cbody.in \
         cases/c-runtime/runtime_group_setops.cbody.in \
         cases/c-runtime/runtime_init_state.cbody.in \
         cases/c-runtime/runtime_init_thread.cbody.in \
         cases/c-runtime/runtime_intercomm_group.cbody.in \
+        cases/c-runtime/runtime_large_count_collective_blocking.cbody.in \
+        cases/c-runtime/runtime_large_count_collective_nonblocking.cbody.in \
+        cases/c-runtime/runtime_large_count_collective_persistent.cbody.in \
+        cases/c-runtime/runtime_large_count_datatype.cbody.in \
+        cases/c-runtime/runtime_large_count_file_io.cbody.in \
+        cases/c-runtime/runtime_large_count_neighbor.cbody.in \
+        cases/c-runtime/runtime_large_count_point_to_point.cbody.in \
+        cases/c-runtime/runtime_large_count_rma.cbody.in \
+        cases/c-runtime/runtime_large_count_session_buffer.cbody.in \
+        cases/c-runtime/runtime_mpit_category_source.cbody.in \
+        cases/c-runtime/runtime_mpit_cvar.cbody.in \
+        cases/c-runtime/runtime_mpit_pvar.cbody.in \
+        cases/c-runtime/runtime_mpit_pvar_index_range.cbody.in \
+        cases/c-runtime/runtime_mpit_values.prologue.in \
         cases/c-runtime/runtime_object_name_abi_length.cbody.in \
         cases/c-runtime/runtime_op_predefined.cbody.in \
         cases/c-runtime/runtime_pack_status.cbody.in \
+        cases/c-runtime/runtime_pcontrol.cbody.in \
         cases/c-runtime/runtime_point_to_point_basic.cbody.in \
         cases/c-runtime/runtime_point_to_point_isendrecv.cbody.in \
         cases/c-runtime/runtime_point_to_point_matched_message.cbody.in \
@@ -55,6 +78,7 @@ C_RUNTIME_CASES = \
         cases/c-runtime/runtime_point_to_point_probe.cbody.in \
         cases/c-runtime/runtime_point_to_point_send_modes.cbody.in \
         cases/c-runtime/runtime_request_lifecycle.cbody.in \
+        cases/c-runtime/runtime_rma_constants.cbody.in \
         cases/c-runtime/runtime_rma_operations.cbody.in \
         cases/c-runtime/runtime_session_buffer.cbody.in \
         cases/c-runtime/runtime_session_core.cbody.in \
@@ -71,6 +95,8 @@ C_CALLBACK_CASES = \
         cases/c-callback/callback_comm_attr.prologue.in \
         cases/c-callback/callback_datarep.cbody.in \
         cases/c-callback/callback_datarep.prologue.in \
+        cases/c-callback/callback_datarep_c.cbody.in \
+        cases/c-callback/callback_datarep_c.prologue.in \
         cases/c-callback/callback_file_errhandler.cbody.in \
         cases/c-callback/callback_file_errhandler.prologue.in \
         cases/c-callback/callback_grequest.cbody.in \
@@ -87,6 +113,8 @@ C_CALLBACK_CASES = \
         cases/c-callback/callback_mpit_event_handle_init_thread.prologue.in \
         cases/c-callback/callback_mpit_event_handle_session.cbody.in \
         cases/c-callback/callback_mpit_event_handle_session.prologue.in \
+        cases/c-callback/callback_mpit_event_instance.cbody.in \
+        cases/c-callback/callback_mpit_event_instance.prologue.in \
         cases/c-callback/callback_mpit_events.cbody.in \
         cases/c-callback/callback_mpit_events.prologue.in \
         cases/c-callback/callback_mpit_win_created.cbody.in \
@@ -97,6 +125,8 @@ C_CALLBACK_CASES = \
         cases/c-callback/callback_type_attr.prologue.in \
         cases/c-callback/callback_user_op.cbody.in \
         cases/c-callback/callback_user_op.prologue.in \
+        cases/c-callback/callback_user_op_c.cbody.in \
+        cases/c-callback/callback_user_op_c.prologue.in \
         cases/c-callback/callback_win_attr.cbody.in \
         cases/c-callback/callback_win_attr.prologue.in \
         cases/c-callback/callback_win_errhandler.cbody.in \

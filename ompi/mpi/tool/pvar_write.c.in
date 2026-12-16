@@ -6,6 +6,7 @@
  * Copyright (c) 2017      IBM Corporation. All rights reserved.
  * Copyright (c) 2021      Amazon.com, Inc. or its affiliates.  All Rights
  *                         reserved.
+ * Copyright (c) 2026      Jeffrey M. Squyres.  All rights reserved.
  * $COPYRIGHT$
  *
  * Additional copyrights may follow
@@ -27,6 +28,9 @@ PROTOTYPE ERROR_CLASS pvar_write(PVAR_SESSION session, PVAR_HANDLE handle,
         return MPI_T_ERR_NOT_INITIALIZED;
     }
 
+    if (MPI_T_PVAR_SESSION_NULL == session) {
+        return MPI_T_ERR_INVALID_SESSION;
+    }
     if (MPI_T_PVAR_ALL_HANDLES == handle || NULL == handle || session != handle->session) {
         return MPI_T_ERR_INVALID_HANDLE;
     }
@@ -36,6 +40,11 @@ PROTOTYPE ERROR_CLASS pvar_write(PVAR_SESSION session, PVAR_HANDLE handle,
     ret = mca_base_pvar_handle_write_value (handle, buf);
 
     ompi_mpit_unlock ();
+
+    if (OPAL_ERR_PERM == ret) {
+        /* The variable is read-only */
+        return MPI_T_ERR_PVAR_NO_WRITE;
+    }
 
     return ompit_opal_to_mpit_error (ret);
 }

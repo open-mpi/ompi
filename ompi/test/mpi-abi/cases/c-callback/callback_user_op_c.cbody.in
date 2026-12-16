@@ -1,0 +1,69 @@
+/*
+ * Copyright (c) 2026      Jeffrey M. Squyres.  All rights reserved.
+ * $COPYRIGHT$
+ *
+ * Additional copyrights may follow
+ *
+ * $HEADER$
+ * SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+ */
+
+/*
+ * Test intent:
+ *   Exercise MPI_Op_create_c with a non-commutative large-count
+ *   callback.  The commute flag must survive the ABI layer, the
+ *   callback must see MPI_Count lengths and standard ABI datatype
+ *   handles, and a two-rank reduction must apply the operands in rank
+ *   order.  The operation is also used with a non-"_c" reduction, which
+ *   MPI allows.
+ */
+int ret = MPI_Init(&argc, &argv);
+LC_CHECK(MPI_SUCCESS == ret, 1);
+int rank = -1;
+int size = 0;
+ret = MPI_Comm_rank(MPI_COMM_WORLD, &rank);
+LC_CHECK(MPI_SUCCESS == ret, 2);
+ret = MPI_Comm_size(MPI_COMM_WORLD, &size);
+LC_CHECK(MPI_SUCCESS == ret && @EXPECTED_RANKS@ == size, 3);
+
+MPI_Op op = MPI_OP_NULL;
+ret = MPI_Op_create_c(user_op_c_callback, 0, &op);
+LC_CHECK(MPI_SUCCESS == ret && MPI_OP_NULL != op, 4);
+int commute = -1;
+ret = MPI_Op_commutative(op, &commute);
+LC_CHECK(MPI_SUCCESS == ret && 0 == commute, 5);
+
+user_op_c_expected_datatype = MPI_INT;
+const int local_in[2] = {3, 5};
+int local_inout[2] = {7, 11};
+ret = MPI_Reduce_local_c(local_in, local_inout, 2, MPI_INT, op);
+LC_CHECK(MPI_SUCCESS == ret && 0 == user_op_c_failure, 6);
+LC_CHECK(13 == local_inout[0] && 21 == local_inout[1], 7);
+LC_CHECK(user_op_c_calls >= 1 && user_op_c_total_length >= 2, 8);
+
+/* Rank order: rank 0's operand is invec, so 2 * 1 + 2 == 4. */
+const int send = rank + 1;
+int recv = -1;
+ret = MPI_Allreduce_c(&send, &recv, 1, MPI_INT, op, MPI_COMM_WORLD);
+LC_CHECK(MPI_SUCCESS == ret && 0 == user_op_c_failure, 9);
+LC_CHECK(4 == recv, 10);
+
+recv = -1;
+ret = MPI_Allreduce(&send, &recv, 1, MPI_INT, op, MPI_COMM_WORLD);
+LC_CHECK(MPI_SUCCESS == ret && 0 == user_op_c_failure, 11);
+LC_CHECK(4 == recv, 12);
+
+/* A second datatype, to check the datatype handle conversion. */
+user_op_c_expected_datatype = MPI_DOUBLE;
+const double double_in = 1.0;
+double double_inout = 2.0;
+const int calls_before = user_op_c_calls;
+ret = MPI_Reduce_local_c(&double_in, &double_inout, 1, MPI_DOUBLE, op);
+LC_CHECK(MPI_SUCCESS == ret && 0 == user_op_c_failure, 13);
+LC_CHECK(calls_before + 1 == user_op_c_calls, 14);
+
+ret = MPI_Op_free(&op);
+LC_CHECK(MPI_SUCCESS == ret && MPI_OP_NULL == op, 15);
+
+ret = MPI_Finalize();
+LC_CHECK(MPI_SUCCESS == ret, 16);

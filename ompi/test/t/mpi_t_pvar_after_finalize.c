@@ -29,7 +29,8 @@
  * either service such a call or report the variable as no longer valid;
  * Open MPI does the latter, because the data behind the variable is gone.
  * This test checks that: writing, stopping, and starting the variable
- * must each return MPI_T_ERR_INVALID_HANDLE.
+ * must each return MPI_T_ERR_INVALID_HANDLE.  So must resetting a
+ * read-only monitoring counter, rather than MPI_T_ERR_PVAR_NO_WRITE.
  *
  * Finally, a second MPI_T epoch registers the monitoring variables again
  * (as new, valid variables under the same names); using them then must
@@ -55,7 +56,9 @@ int main(int argc, char **argv)
 {
     int provided, index, count, rc, failures = 0;
     MPI_T_pvar_session session;
-    MPI_T_pvar_handle handle, stopped_handle;
+    MPI_T_pvar_handle handle, stopped_handle, readonly_handle;
+    MPI_Comm world = MPI_COMM_WORLD;
+    unsigned long long *values;
     char filename[1024];
     const char *tmpdir = getenv("TMPDIR");
 
@@ -85,6 +88,12 @@ int main(int argc, char **argv)
     /* A second handle, left stopped, to try starting it afterwards */
     STEP(MPI_T_pvar_handle_alloc(session, index, NULL, &stopped_handle, &count),
          "pvar_handle_alloc (stopped)");
+    /* A handle of a read-only counter, to try resetting it afterwards */
+    STEP(MPI_T_pvar_get_index("pml_monitoring_messages_count", MPI_T_PVAR_CLASS_SIZE, &index),
+         "pvar_get_index (read-only)");
+    STEP(MPI_T_pvar_handle_alloc(session, index, &world, &readonly_handle, &count),
+         "pvar_handle_alloc (read-only)");
+    values = calloc((size_t) count + 1, sizeof(*values));
 
     STEP(MPI_Finalize(), "MPI_Finalize");
 
@@ -129,6 +138,20 @@ int main(int argc, char **argv)
         ++failures;
     }
 
+    printf("step: pvar_reset and pvar_readreset after MPI_Finalize\n");
+    fflush(stdout);
+    rc = MPI_T_pvar_reset(session, readonly_handle);
+    if (MPI_T_ERR_INVALID_HANDLE != rc) {
+        printf("FAIL: pvar_reset returned %d, expected MPI_T_ERR_INVALID_HANDLE\n", rc);
+        ++failures;
+    }
+    rc = MPI_T_pvar_readreset(session, readonly_handle, values);
+    if (MPI_T_ERR_INVALID_HANDLE != rc) {
+        printf("FAIL: pvar_readreset returned %d, expected MPI_T_ERR_INVALID_HANDLE\n", rc);
+        ++failures;
+    }
+    free(values);
+
     /* Remove the dump file, in case the stop above wrote one. */
     {
         char dumpfile[1100];
@@ -138,6 +161,7 @@ int main(int argc, char **argv)
 
     STEP(MPI_T_pvar_handle_free(session, &handle), "pvar_handle_free");
     STEP(MPI_T_pvar_handle_free(session, &stopped_handle), "pvar_handle_free (stopped)");
+    STEP(MPI_T_pvar_handle_free(session, &readonly_handle), "pvar_handle_free (read-only)");
     STEP(MPI_T_pvar_session_free(&session), "pvar_session_free");
     STEP(MPI_T_finalize(), "T_finalize");
 

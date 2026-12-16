@@ -5,6 +5,7 @@
  * Copyright (c) 2014 Cisco Systems, Inc.  All rights reserved.
  * Copyright (c) 2021      Amazon.com, Inc. or its affiliates.  All Rights
  *                         reserved.
+ * Copyright (c) 2026      Jeffrey M. Squyres.  All rights reserved.
  * $COPYRIGHT$
  *
  * Additional copyrights may follow
@@ -26,6 +27,9 @@ PROTOTYPE ERROR_CLASS pvar_readreset(PVAR_SESSION session, PVAR_HANDLE handle,
         return MPI_T_ERR_NOT_INITIALIZED;
     }
 
+    if (MPI_T_PVAR_SESSION_NULL == session) {
+        return MPI_T_ERR_INVALID_SESSION;
+    }
     // MPI_T_PVAR_ALL_HANDLES is explicitly disallowed for readreset
     // (no single buffer to fill).
     if (MPI_T_PVAR_ALL_HANDLES == handle || NULL == handle || session != handle->session) {
@@ -33,6 +37,12 @@ PROTOTYPE ERROR_CLASS pvar_readreset(PVAR_SESSION session, PVAR_HANDLE handle,
     }
 
     ompi_mpit_lock ();
+
+    // The flags of a variable that is no longer valid mean nothing
+    if (mca_base_pvar_is_invalid (handle->pvar)) {
+        ompi_mpit_unlock ();
+        return MPI_T_ERR_INVALID_HANDLE;
+    }
 
     if (!mca_base_pvar_is_atomic (handle->pvar)) {
         ompi_mpit_unlock ();

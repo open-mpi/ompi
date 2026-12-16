@@ -1,0 +1,273 @@
+/*
+ * Copyright (c) 2026      Jeffrey M. Squyres.  All rights reserved.
+ * $COPYRIGHT$
+ *
+ * Additional copyrights may follow
+ *
+ * $HEADER$
+ * SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+ */
+
+/*
+ * Test intent:
+ *   Validate the large-count ("_c") blocking, nonblocking, and
+ *   persistent neighborhood collectives on a two-rank distributed
+ *   graph: MPI_Count counts and count arrays, and MPI_Aint
+ *   displacement arrays, must reach the implementation intact.
+ *   The counts are small, so this does not check that one larger than
+ *   INT_MAX survives; runtime_large_count_datatype does that for the
+ *   datatype and status functions.
+ */
+int ret = MPI_Init(&argc, &argv);
+LC_CHECK(MPI_SUCCESS == ret, 1);
+int size = 0;
+int rank = -1;
+ret = MPI_Comm_size(MPI_COMM_WORLD, &size);
+LC_CHECK(MPI_SUCCESS == ret, 2);
+ret = MPI_Comm_rank(MPI_COMM_WORLD, &rank);
+LC_CHECK(MPI_SUCCESS == ret, 3);
+LC_CHECK(size == @EXPECTED_RANKS@ && rank >= 0 && rank < size, 4);
+MPI_Request request = MPI_REQUEST_NULL;
+
+/* Each rank's only neighbor, in and out, is the other rank. */
+const int peer = 1 - rank;
+MPI_Comm graph = MPI_COMM_NULL;
+ret = MPI_Dist_graph_create_adjacent(MPI_COMM_WORLD, 1, &peer,
+                                     MPI_UNWEIGHTED, 1, &peer,
+                                     MPI_UNWEIGHTED, MPI_INFO_NULL, 0,
+                                     &graph);
+LC_CHECK(MPI_SUCCESS == ret && MPI_COMM_NULL != graph, 5);
+
+/* MPI_Neighbor_allgather_c */
+{
+    int send = 10 + rank;
+    int recv = -1;
+    ret = MPI_Neighbor_allgather_c(&send, 1, MPI_INT, &recv, 1, MPI_INT,
+                                   graph);
+    LC_CHECK(MPI_SUCCESS == ret, 6);
+    LC_CHECK(10 + peer == recv, 7);
+}
+
+/* MPI_Neighbor_allgatherv_c */
+{
+    const int send[2] = {20 + rank, 30 + rank};
+    int recv[3] = {-1, -1, -1};
+    const MPI_Count recvcounts[1] = {2};
+    const MPI_Aint displs[1] = {1};
+    ret = MPI_Neighbor_allgatherv_c(send, 2, MPI_INT, recv, recvcounts, displs,
+                                    MPI_INT, graph);
+    LC_CHECK(MPI_SUCCESS == ret, 8);
+    LC_CHECK(-1 == recv[0], 9);
+    LC_CHECK(20 + peer == recv[1] && 30 + peer == recv[2], 10);
+}
+
+/* MPI_Neighbor_alltoall_c */
+{
+    const int send = 40 + rank;
+    int recv = -1;
+    ret = MPI_Neighbor_alltoall_c(&send, 1, MPI_INT, &recv, 1, MPI_INT, graph);
+    LC_CHECK(MPI_SUCCESS == ret, 11);
+    LC_CHECK(40 + peer == recv, 12);
+}
+
+/* MPI_Neighbor_alltoallv_c */
+{
+    const int send[2] = {50 + rank, 60 + rank};
+    int recv[3] = {-1, -1, -1};
+    const MPI_Count counts[1] = {2};
+    const MPI_Aint sdispls[1] = {0};
+    const MPI_Aint rdispls[1] = {1};
+    ret = MPI_Neighbor_alltoallv_c(send, counts, sdispls, MPI_INT, recv,
+                                   counts, rdispls, MPI_INT, graph);
+    LC_CHECK(MPI_SUCCESS == ret, 13);
+    LC_CHECK(-1 == recv[0], 14);
+    LC_CHECK(50 + peer == recv[1] && 60 + peer == recv[2], 15);
+}
+
+/* MPI_Neighbor_alltoallw_c */
+{
+    const int send[2] = {70 + rank, 80 + rank};
+    int recv[2] = {-1, -1};
+    const MPI_Count counts[1] = {1};
+    /* Send the second element; receive into the first. */
+    const MPI_Aint sdispls[1] = {(MPI_Aint) sizeof(int)};
+    const MPI_Aint rdispls[1] = {0};
+    const MPI_Datatype types[1] = {MPI_INT};
+    ret = MPI_Neighbor_alltoallw_c(send, counts, sdispls, types, recv, counts,
+                                   rdispls, types, graph);
+    LC_CHECK(MPI_SUCCESS == ret, 16);
+    LC_CHECK(80 + peer == recv[0] && -1 == recv[1], 17);
+}
+
+/* MPI_Ineighbor_allgather_c */
+{
+    int send = 10 + rank;
+    int recv = -1;
+    ret = MPI_Ineighbor_allgather_c(&send, 1, MPI_INT, &recv, 1, MPI_INT,
+                                    graph, &request);
+    LC_CHECK(MPI_SUCCESS == ret, 18);
+    ret = MPI_Wait(&request, MPI_STATUS_IGNORE);
+    LC_CHECK(MPI_SUCCESS == ret && MPI_REQUEST_NULL == request, 19);
+    LC_CHECK(10 + peer == recv, 20);
+}
+
+/* MPI_Ineighbor_allgatherv_c */
+{
+    const int send[2] = {20 + rank, 30 + rank};
+    int recv[3] = {-1, -1, -1};
+    const MPI_Count recvcounts[1] = {2};
+    const MPI_Aint displs[1] = {1};
+    ret = MPI_Ineighbor_allgatherv_c(send, 2, MPI_INT, recv, recvcounts,
+                                     displs, MPI_INT, graph, &request);
+    LC_CHECK(MPI_SUCCESS == ret, 21);
+    ret = MPI_Wait(&request, MPI_STATUS_IGNORE);
+    LC_CHECK(MPI_SUCCESS == ret && MPI_REQUEST_NULL == request, 22);
+    LC_CHECK(-1 == recv[0], 23);
+    LC_CHECK(20 + peer == recv[1] && 30 + peer == recv[2], 24);
+}
+
+/* MPI_Ineighbor_alltoall_c */
+{
+    const int send = 40 + rank;
+    int recv = -1;
+    ret = MPI_Ineighbor_alltoall_c(&send, 1, MPI_INT, &recv, 1, MPI_INT, graph,
+                                   &request);
+    LC_CHECK(MPI_SUCCESS == ret, 25);
+    ret = MPI_Wait(&request, MPI_STATUS_IGNORE);
+    LC_CHECK(MPI_SUCCESS == ret && MPI_REQUEST_NULL == request, 26);
+    LC_CHECK(40 + peer == recv, 27);
+}
+
+/* MPI_Ineighbor_alltoallv_c */
+{
+    const int send[2] = {50 + rank, 60 + rank};
+    int recv[3] = {-1, -1, -1};
+    const MPI_Count counts[1] = {2};
+    const MPI_Aint sdispls[1] = {0};
+    const MPI_Aint rdispls[1] = {1};
+    ret = MPI_Ineighbor_alltoallv_c(send, counts, sdispls, MPI_INT, recv,
+                                    counts, rdispls, MPI_INT, graph, &request);
+    LC_CHECK(MPI_SUCCESS == ret, 28);
+    ret = MPI_Wait(&request, MPI_STATUS_IGNORE);
+    LC_CHECK(MPI_SUCCESS == ret && MPI_REQUEST_NULL == request, 29);
+    LC_CHECK(-1 == recv[0], 30);
+    LC_CHECK(50 + peer == recv[1] && 60 + peer == recv[2], 31);
+}
+
+/* MPI_Ineighbor_alltoallw_c */
+{
+    const int send[2] = {70 + rank, 80 + rank};
+    int recv[2] = {-1, -1};
+    const MPI_Count counts[1] = {1};
+    /* Send the second element; receive into the first. */
+    const MPI_Aint sdispls[1] = {(MPI_Aint) sizeof(int)};
+    const MPI_Aint rdispls[1] = {0};
+    const MPI_Datatype types[1] = {MPI_INT};
+    ret = MPI_Ineighbor_alltoallw_c(send, counts, sdispls, types, recv, counts,
+                                    rdispls, types, graph, &request);
+    LC_CHECK(MPI_SUCCESS == ret, 32);
+    ret = MPI_Wait(&request, MPI_STATUS_IGNORE);
+    LC_CHECK(MPI_SUCCESS == ret && MPI_REQUEST_NULL == request, 33);
+    LC_CHECK(80 + peer == recv[0] && -1 == recv[1], 34);
+}
+
+/* MPI_Neighbor_allgather_init_c */
+{
+    int send = 10 + rank;
+    int recv = -1;
+    ret = MPI_Neighbor_allgather_init_c(&send, 1, MPI_INT, &recv, 1, MPI_INT,
+                                        graph, MPI_INFO_NULL, &request);
+    LC_CHECK(MPI_SUCCESS == ret && MPI_REQUEST_NULL != request, 35);
+    ret = MPI_Start(&request);
+    LC_CHECK(MPI_SUCCESS == ret, 36);
+    ret = MPI_Wait(&request, MPI_STATUS_IGNORE);
+    LC_CHECK(MPI_SUCCESS == ret, 37);
+    ret = MPI_Request_free(&request);
+    LC_CHECK(MPI_SUCCESS == ret && MPI_REQUEST_NULL == request, 38);
+    LC_CHECK(10 + peer == recv, 39);
+}
+
+/* MPI_Neighbor_allgatherv_init_c */
+{
+    const int send[2] = {20 + rank, 30 + rank};
+    int recv[3] = {-1, -1, -1};
+    const MPI_Count recvcounts[1] = {2};
+    const MPI_Aint displs[1] = {1};
+    ret = MPI_Neighbor_allgatherv_init_c(send, 2, MPI_INT, recv, recvcounts,
+                                         displs, MPI_INT, graph, MPI_INFO_NULL,
+                                         &request);
+    LC_CHECK(MPI_SUCCESS == ret && MPI_REQUEST_NULL != request, 40);
+    ret = MPI_Start(&request);
+    LC_CHECK(MPI_SUCCESS == ret, 41);
+    ret = MPI_Wait(&request, MPI_STATUS_IGNORE);
+    LC_CHECK(MPI_SUCCESS == ret, 42);
+    ret = MPI_Request_free(&request);
+    LC_CHECK(MPI_SUCCESS == ret && MPI_REQUEST_NULL == request, 43);
+    LC_CHECK(-1 == recv[0], 44);
+    LC_CHECK(20 + peer == recv[1] && 30 + peer == recv[2], 45);
+}
+
+/* MPI_Neighbor_alltoall_init_c */
+{
+    const int send = 40 + rank;
+    int recv = -1;
+    ret = MPI_Neighbor_alltoall_init_c(&send, 1, MPI_INT, &recv, 1, MPI_INT,
+                                       graph, MPI_INFO_NULL, &request);
+    LC_CHECK(MPI_SUCCESS == ret && MPI_REQUEST_NULL != request, 46);
+    ret = MPI_Start(&request);
+    LC_CHECK(MPI_SUCCESS == ret, 47);
+    ret = MPI_Wait(&request, MPI_STATUS_IGNORE);
+    LC_CHECK(MPI_SUCCESS == ret, 48);
+    ret = MPI_Request_free(&request);
+    LC_CHECK(MPI_SUCCESS == ret && MPI_REQUEST_NULL == request, 49);
+    LC_CHECK(40 + peer == recv, 50);
+}
+
+/* MPI_Neighbor_alltoallv_init_c */
+{
+    const int send[2] = {50 + rank, 60 + rank};
+    int recv[3] = {-1, -1, -1};
+    const MPI_Count counts[1] = {2};
+    const MPI_Aint sdispls[1] = {0};
+    const MPI_Aint rdispls[1] = {1};
+    ret = MPI_Neighbor_alltoallv_init_c(send, counts, sdispls, MPI_INT, recv,
+                                        counts, rdispls, MPI_INT, graph,
+                                        MPI_INFO_NULL, &request);
+    LC_CHECK(MPI_SUCCESS == ret && MPI_REQUEST_NULL != request, 51);
+    ret = MPI_Start(&request);
+    LC_CHECK(MPI_SUCCESS == ret, 52);
+    ret = MPI_Wait(&request, MPI_STATUS_IGNORE);
+    LC_CHECK(MPI_SUCCESS == ret, 53);
+    ret = MPI_Request_free(&request);
+    LC_CHECK(MPI_SUCCESS == ret && MPI_REQUEST_NULL == request, 54);
+    LC_CHECK(-1 == recv[0], 55);
+    LC_CHECK(50 + peer == recv[1] && 60 + peer == recv[2], 56);
+}
+
+/* MPI_Neighbor_alltoallw_init_c */
+{
+    const int send[2] = {70 + rank, 80 + rank};
+    int recv[2] = {-1, -1};
+    const MPI_Count counts[1] = {1};
+    /* Send the second element; receive into the first. */
+    const MPI_Aint sdispls[1] = {(MPI_Aint) sizeof(int)};
+    const MPI_Aint rdispls[1] = {0};
+    const MPI_Datatype types[1] = {MPI_INT};
+    ret = MPI_Neighbor_alltoallw_init_c(send, counts, sdispls, types, recv,
+                                        counts, rdispls, types, graph,
+                                        MPI_INFO_NULL, &request);
+    LC_CHECK(MPI_SUCCESS == ret && MPI_REQUEST_NULL != request, 57);
+    ret = MPI_Start(&request);
+    LC_CHECK(MPI_SUCCESS == ret, 58);
+    ret = MPI_Wait(&request, MPI_STATUS_IGNORE);
+    LC_CHECK(MPI_SUCCESS == ret, 59);
+    ret = MPI_Request_free(&request);
+    LC_CHECK(MPI_SUCCESS == ret && MPI_REQUEST_NULL == request, 60);
+    LC_CHECK(80 + peer == recv[0] && -1 == recv[1], 61);
+}
+
+ret = MPI_Comm_free(&graph);
+LC_CHECK(MPI_SUCCESS == ret && MPI_COMM_NULL == graph, 62);
+
+ret = MPI_Finalize();
+LC_CHECK(MPI_SUCCESS == ret, 63);

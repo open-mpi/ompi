@@ -1,0 +1,103 @@
+/*
+ * Copyright (c) 2026      Jeffrey M. Squyres.  All rights reserved.
+ * $COPYRIGHT$
+ *
+ * Additional copyrights may follow
+ *
+ * $HEADER$
+ * SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+ */
+
+/*
+ * Test intent:
+ *   Validate the MPI-IO constants that the standard ABI numbers
+ *   differently than Open MPI does internally.  Each combination of
+ *   MPI_MODE_* access mode bits passed to MPI_File_open must come back
+ *   unchanged from MPI_File_get_amode, and must take effect (exclusive
+ *   creation fails with MPI_ERR_FILE_EXISTS, appending starts at the end
+ *   of the file).  MPI_SEEK_* must move the individual file pointer as
+ *   specified, and MPI_DISPLACEMENT_CURRENT must be accepted for a
+ *   file opened with MPI_MODE_SEQUENTIAL.
+ */
+int ret = MPI_Init(&argc, &argv);
+LC_CHECK(MPI_SUCCESS == ret, 1);
+const char *path = "abi-runtime-file-constants.dat";
+const char *sequential_path = "abi-runtime-file-constants-seq.dat";
+(void) MPI_File_delete(path, MPI_INFO_NULL);
+(void) MPI_File_delete(sequential_path, MPI_INFO_NULL);
+
+MPI_File fh = MPI_FILE_NULL;
+int amode = -1;
+int mode = MPI_MODE_CREATE | MPI_MODE_WRONLY | MPI_MODE_EXCL |
+    MPI_MODE_UNIQUE_OPEN;
+ret = MPI_File_open(MPI_COMM_SELF, path, mode, MPI_INFO_NULL, &fh);
+LC_CHECK(MPI_SUCCESS == ret, 2);
+ret = MPI_File_get_amode(fh, &amode);
+LC_CHECK(MPI_SUCCESS == ret && mode == amode, 3);
+const int data[4] = {11, 22, 33, 44};
+MPI_Status status;
+ret = MPI_File_write(fh, data, 4, MPI_INT, &status);
+LC_CHECK(MPI_SUCCESS == ret, 4);
+ret = MPI_File_close(&fh);
+LC_CHECK(MPI_SUCCESS == ret, 5);
+
+/* Exclusive creation of an existing file must fail. */
+int error_class = -1;
+ret = MPI_File_open(MPI_COMM_SELF, path,
+                    MPI_MODE_CREATE | MPI_MODE_WRONLY | MPI_MODE_EXCL,
+                    MPI_INFO_NULL, &fh);
+LC_CHECK(MPI_SUCCESS != ret, 6);
+ret = MPI_Error_class(ret, &error_class);
+LC_CHECK(MPI_SUCCESS == ret && MPI_ERR_FILE_EXISTS == error_class, 7);
+
+/* Appending starts with the file pointer at the end of the file. */
+MPI_Offset offset = -1;
+mode = MPI_MODE_WRONLY | MPI_MODE_APPEND;
+ret = MPI_File_open(MPI_COMM_SELF, path, mode, MPI_INFO_NULL, &fh);
+LC_CHECK(MPI_SUCCESS == ret, 8);
+ret = MPI_File_get_amode(fh, &amode);
+LC_CHECK(MPI_SUCCESS == ret && mode == amode, 9);
+ret = MPI_File_get_position(fh, &offset);
+LC_CHECK(MPI_SUCCESS == ret && (MPI_Offset) sizeof(data) == offset, 10);
+ret = MPI_File_close(&fh);
+LC_CHECK(MPI_SUCCESS == ret, 11);
+
+/* MPI_SEEK_* move the individual file pointer, in bytes here. */
+int value = -1;
+ret = MPI_File_open(MPI_COMM_SELF, path, MPI_MODE_RDONLY, MPI_INFO_NULL,
+                    &fh);
+LC_CHECK(MPI_SUCCESS == ret, 12);
+ret = MPI_File_get_amode(fh, &amode);
+LC_CHECK(MPI_SUCCESS == ret && MPI_MODE_RDONLY == amode, 13);
+ret = MPI_File_seek(fh, (MPI_Offset) sizeof(int), MPI_SEEK_SET);
+LC_CHECK(MPI_SUCCESS == ret, 14);
+ret = MPI_File_seek(fh, (MPI_Offset) sizeof(int), MPI_SEEK_CUR);
+LC_CHECK(MPI_SUCCESS == ret, 15);
+ret = MPI_File_read(fh, &value, 1, MPI_INT, &status);
+LC_CHECK(MPI_SUCCESS == ret && 33 == value, 16);
+ret = MPI_File_seek(fh, -(MPI_Offset) sizeof(int), MPI_SEEK_END);
+LC_CHECK(MPI_SUCCESS == ret, 17);
+ret = MPI_File_read(fh, &value, 1, MPI_INT, &status);
+LC_CHECK(MPI_SUCCESS == ret && 44 == value, 18);
+ret = MPI_File_close(&fh);
+LC_CHECK(MPI_SUCCESS == ret, 19);
+ret = MPI_File_delete(path, MPI_INFO_NULL);
+LC_CHECK(MPI_SUCCESS == ret, 20);
+
+/* MPI_DISPLACEMENT_CURRENT is valid only for sequential access. */
+mode = MPI_MODE_CREATE | MPI_MODE_WRONLY | MPI_MODE_SEQUENTIAL;
+ret = MPI_File_open(MPI_COMM_SELF, sequential_path, mode, MPI_INFO_NULL,
+                    &fh);
+LC_CHECK(MPI_SUCCESS == ret, 21);
+ret = MPI_File_get_amode(fh, &amode);
+LC_CHECK(MPI_SUCCESS == ret && mode == amode, 22);
+ret = MPI_File_set_view(fh, MPI_DISPLACEMENT_CURRENT, MPI_INT, MPI_INT,
+                        "native", MPI_INFO_NULL);
+LC_CHECK(MPI_SUCCESS == ret, 23);
+ret = MPI_File_close(&fh);
+LC_CHECK(MPI_SUCCESS == ret, 24);
+ret = MPI_File_delete(sequential_path, MPI_INFO_NULL);
+LC_CHECK(MPI_SUCCESS == ret, 25);
+
+ret = MPI_Finalize();
+LC_CHECK(MPI_SUCCESS == ret, 26);

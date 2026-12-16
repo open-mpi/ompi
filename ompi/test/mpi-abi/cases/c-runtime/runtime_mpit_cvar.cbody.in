@@ -1,0 +1,165 @@
+/*
+ * Copyright (c) 2026      Jeffrey M. Squyres.  All rights reserved.
+ * $COPYRIGHT$
+ *
+ * Additional copyrights may follow
+ *
+ * $HEADER$
+ * SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+ */
+
+/*
+ * Test intent:
+ *   Validate the MPI_T control-variable and enumeration bindings.
+ *   Before MPI_T_init_thread, MPI_T calls must fail with
+ *   MPI_T_ERR_NOT_INITIALIZED.
+ *   Every control variable must report standard ABI verbosity, binding,
+ *   scope, and datatype values, and its name must map back to its
+ *   index.  Every variable not bound to an object must be readable,
+ *   unless it has become invalid.
+ *   Writing a constant or read-only variable must fail with
+ *   MPI_T_ERR_CVAR_SET_NEVER; writing its current value back to a
+ *   local variable must succeed or fail with MPI_T_ERR_CVAR_SET_NOT_NOW,
+ *   and leave the value unchanged.  MPI_T error classes must be standard
+ *   ABI values.  Variables are found at run time, so the probe does not
+ *   depend on any implementation's variable names.
+ */
+/* MPI_T may be used before MPI_Init, but not before MPI_T_init_thread. */
+int num_cvars = -1;
+int ret = MPI_T_cvar_get_num(&num_cvars);
+LC_CHECK(MPI_T_ERR_NOT_INITIALIZED == ret, 2);
+
+ret = MPI_Init(&argc, &argv);
+LC_CHECK(MPI_SUCCESS == ret, 1);
+
+int provided = -1;
+ret = MPI_T_init_thread(MPI_THREAD_SINGLE, &provided);
+LC_CHECK(MPI_SUCCESS == ret, 3);
+ret = MPI_T_cvar_get_num(&num_cvars);
+LC_CHECK(MPI_SUCCESS == ret && num_cvars > 0, 4);
+
+char name[1024];
+char desc[1024];
+int name_len = (int) sizeof(name);
+int desc_len = (int) sizeof(desc);
+int verbosity = -1;
+int bind = -1;
+int scope = -1;
+MPI_Datatype datatype = MPI_DATATYPE_NULL;
+MPI_T_enum enumtype = MPI_T_ENUM_NULL;
+int index = -1;
+
+ret = MPI_T_cvar_get_info(num_cvars, name, &name_len, &verbosity,
+                          &datatype, &enumtype, desc, &desc_len, &bind,
+                          &scope);
+LC_CHECK(MPI_T_ERR_INVALID_INDEX == ret, 5);
+ret = MPI_T_cvar_get_index("abi-probe-no-such-control-variable", &index);
+LC_CHECK(MPI_T_ERR_INVALID_NAME == ret, 6);
+
+int valid = 0;
+int read_count = 0;
+int set_never_checked = 0;
+int local_write_checked = 0;
+int enums_checked = 0;
+for (int i = 0; i < num_cvars; ++i) {
+    name_len = (int) sizeof(name);
+    desc_len = (int) sizeof(desc);
+    ret = MPI_T_cvar_get_info(i, name, &name_len, &verbosity, &datatype,
+                              &enumtype, desc, &desc_len, &bind, &scope);
+    if (MPI_T_ERR_INVALID_INDEX == ret) {
+        /* Open MPI deletes the variables of the components that
+           MPI_Init closes, although MPI-5.0 section 15.3.6 does not
+           allow it (open-mpi/ompi#14973). */
+        continue;
+    }
+    LC_CHECK(MPI_SUCCESS == ret, 7);
+    ++valid;
+    if (!MPIT_IS_VERBOSITY(verbosity) || !MPIT_IS_BIND(bind) ||
+        !MPIT_IS_SCOPE(scope) || !MPIT_IS_VAR_DATATYPE(datatype)) {
+        fprintf(stderr, "ABI_FAIL:cvar %d (%s): verbosity %d, bind %d, "
+                "scope %d\n", i, name, verbosity, bind, scope);
+        return 8;
+    }
+    index = -1;
+    ret = MPI_T_cvar_get_index(name, &index);
+    LC_CHECK(MPI_SUCCESS == ret && i == index, 9);
+
+    if (MPI_T_ENUM_NULL != enumtype && 0 == enums_checked) {
+        int num_items = -1;
+        char enum_name[256];
+        int enum_name_len = (int) sizeof(enum_name);
+        ret = MPI_T_enum_get_info(enumtype, &num_items, enum_name,
+                                  &enum_name_len);
+        LC_CHECK(MPI_SUCCESS == ret && num_items > 0, 10);
+        int item_value = 0;
+        char item_name[256];
+        int item_name_len = (int) sizeof(item_name);
+        ret = MPI_T_enum_get_item(enumtype, 0, &item_value, item_name,
+                                  &item_name_len);
+        LC_CHECK(MPI_SUCCESS == ret && item_name_len > 0, 11);
+        item_name_len = (int) sizeof(item_name);
+        ret = MPI_T_enum_get_item(enumtype, num_items, &item_value,
+                                  item_name, &item_name_len);
+        /* MPI-5.0 specifies INVALID_INDEX; MPI-3.1 specified
+           INVALID_ITEM. */
+        LC_CHECK(MPI_T_ERR_INVALID_INDEX == ret ||
+                 MPI_T_ERR_INVALID_ITEM == ret, 12);
+        ++enums_checked;
+    }
+
+    if (MPI_T_BIND_NO_OBJECT != bind) {
+        continue;
+    }
+    MPI_T_cvar_handle handle = MPI_T_CVAR_HANDLE_NULL;
+    int count = -1;
+    ret = MPI_T_cvar_handle_alloc(i, NULL, &handle, &count);
+    LC_CHECK(MPI_SUCCESS == ret && MPI_T_CVAR_HANDLE_NULL != handle, 13);
+    LC_CHECK(count > 0, 14);
+    /* Large enough for count elements of any allowed datatype. */
+    unsigned long long *value = calloc((size_t) count + 1,
+                                       sizeof(unsigned long long));
+    LC_CHECK(NULL != value, 15);
+    ret = MPI_T_cvar_read(handle, value);
+    if (MPI_T_ERR_INVALID_INDEX == ret) {
+        /* Open MPI still lists an alias of a variable that MPI_Init
+           deleted, but cannot read it (open-mpi/ompi#14973). */
+        free(value);
+        ret = MPI_T_cvar_handle_free(&handle);
+        LC_CHECK(MPI_SUCCESS == ret, 24);
+        continue;
+    }
+    LC_CHECK(MPI_SUCCESS == ret, 16);
+    ++read_count;
+
+    if (MPI_INT == datatype && 1 == count) {
+        const int current = *(int *) value;
+        if (0 == set_never_checked &&
+            (MPI_T_SCOPE_CONSTANT == scope ||
+             MPI_T_SCOPE_READONLY == scope)) {
+            ret = MPI_T_cvar_write(handle, &current);
+            LC_CHECK(MPI_T_ERR_CVAR_SET_NEVER == ret, 17);
+            ++set_never_checked;
+        } else if (0 == local_write_checked &&
+                   MPI_T_SCOPE_LOCAL == scope) {
+            ret = MPI_T_cvar_write(handle, &current);
+            LC_CHECK(MPI_SUCCESS == ret ||
+                     MPI_T_ERR_CVAR_SET_NOT_NOW == ret, 18);
+            int after = ~current;
+            ret = MPI_T_cvar_read(handle, &after);
+            LC_CHECK(MPI_SUCCESS == ret && current == after, 19);
+            ++local_write_checked;
+        }
+    }
+    free(value);
+    ret = MPI_T_cvar_handle_free(&handle);
+    LC_CHECK(MPI_SUCCESS == ret && MPI_T_CVAR_HANDLE_NULL == handle, 20);
+}
+LC_CHECK(valid > 0 && read_count > 0, 21);
+fprintf(stderr, "cvars: %d valid, %d read, set-never %d, local write %d, "
+        "enums %d\n", valid, read_count, set_never_checked,
+        local_write_checked, enums_checked);
+
+ret = MPI_T_finalize();
+LC_CHECK(MPI_SUCCESS == ret, 22);
+ret = MPI_Finalize();
+LC_CHECK(MPI_SUCCESS == ret, 23);
