@@ -34,16 +34,15 @@ otherwise ``MPI_ERR_ARG`` is returned.
 
 When Open MPI is built with Fortran logical support, this routine
 returns Open MPI's configured Fortran ``.TRUE.`` and ``.FALSE.`` values
-for recognized logical sizes and sets ``is_set`` to true.  For a
-power-of-two logical size that Open MPI cannot map to a configured
-Fortran logical representation, the routine returns ``MPI_SUCCESS`` and
+for supported Fortran logical sizes and sets ``is_set`` to true.  For a
+power-of-two logical size that Open MPI cannot map to a supported
+Fortran logical size, the routine returns ``MPI_SUCCESS`` and
 sets ``is_set`` to false.
 
 When Open MPI is built without Fortran logical support, this routine
-returns values previously supplied with
-:ref:`MPI_Abi_set_fortran_booleans`, if any.  If no values have been
-supplied for ``logical_size``, the routine returns ``MPI_SUCCESS`` and
-sets ``is_set`` to false.
+returns values previously supplied with :ref:`MPI_Abi_set_fortran_booleans`.
+If :ref:`MPI_Abi_set_fortran_booleans` has not been called, the routine returns
+``MPI_SUCCESS`` and sets ``is_set`` to false.
 
 ERRORS
 ------
