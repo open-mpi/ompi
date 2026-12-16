@@ -42,30 +42,6 @@
 
 static ompi_info_t *abi_fortran_info_from_user = NULL;
 
-typedef struct {
-    int64_t true_value;
-    int64_t false_value;
-#if HAVE_OPAL_INT128_T
-    opal_int128_t true_value128;
-    opal_int128_t false_value128;
-#else
-    int64_t true_value128;
-    int64_t false_value128;
-#endif
-    bool is_set;
-    bool using_int128;
-} ompi_abi_fortran_user_bool_info_t;
-
-static ompi_abi_fortran_user_bool_info_t user_logicals[5];
-
-static int countbits32(unsigned int n) {
-    int count = 0;
-    while (n) {
-        n &= (n - 1); // Clear the least significant bit set
-        count++;
-    }
-    return count;
-}
 #if !OMPI_BUILD_FORTRAN_BINDINGS
 /*
  * Only the no-Fortran-bindings build registers this finalize callback (it
@@ -659,350 +635,90 @@ OMPI_HIDDEN int ompi_abi_set_fortran_info(ompi_info_t *info)
 
 #endif /* OMPI_BUILD_FORTRAN_BINDINGS */
 
+
+typedef int64_t ompi_abi_fortran_bool_t;
+#if OMPI_HAVE_FORTRAN_LOGICAL
+static bool ompi_abi_fortran_booleans_is_set = true;
+static ompi_abi_fortran_bool_t ompi_abi_fortran_true  = OMPI_FORTRAN_VALUE_TRUE;
+static ompi_abi_fortran_bool_t ompi_abi_fortran_false = OMPI_FORTRAN_VALUE_FALSE;
+#else
+static bool ompi_abi_fortran_booleans_is_set = false;
+static ompi_abi_fortran_bool_t ompi_abi_fortran_true  = 1;
+static ompi_abi_fortran_bool_t ompi_abi_fortran_false = 0;
+#endif
+
+static bool is_power_of_two(int n)
+{
+    return (n > 0) && ((n & (n - 1)) == 0);
+}
+
 OMPI_HIDDEN int ompi_abi_get_fortran_booleans(int logical_size, void *logical_true, void *logical_false, int *is_set)
 {
-    int ret = MPI_SUCCESS;
-
-    /*
-     * logical_size is the size in bytes of a Fortran logical and must be a
-     * power of two.  Reject anything else with MPI_ERR_ARG up front so the
-     * documented contract holds in every build: the Fortran-enabled path
-     * below would otherwise fall through its switch to "unavailable" and
-     * return MPI_SUCCESS with *is_set == 0, which is inconsistent both with
-     * the documentation and with MPI_Abi_set_fortran_booleans (which rejects
-     * such sizes).
-     */
-    if (countbits32((unsigned int)logical_size) != 1) {
+    if (false == is_power_of_two(logical_size)) {
         return MPI_ERR_ARG;
     }
 
-#if  OMPI_HAVE_FORTRAN_LOGICAL
-    bool unavailable = false;
-    bool use_int8_t = false, use_int16_t = false, use_int32_t = false, use_int64_t = false;
-    /*
-     * handle special case of "default" LOGICAL size.
-     */
-    if (OMPI_SIZEOF_FORTRAN_LOGICAL == logical_size) {
-        switch(OMPI_SIZEOF_FORTRAN_LOGICAL) {
-            case 1:
-                use_int8_t = true;
-                break;
-            case 2:
-                use_int16_t = true;
-                break;
-            case 4:
-                use_int32_t = true;
-                break;
-            case 8:
-                use_int64_t = true;
-                break;
-            default:
-                unavailable = true;
-                break;
-        }
-    } else {
+    if (false == ompi_abi_fortran_booleans_is_set) {
+        *is_set = 0;
+        return MPI_SUCCESS;
+    }
+
     switch (logical_size) {
-#if OMPI_HAVE_FORTRAN_LOGICAL1
-        case OMPI_SIZEOF_FORTRAN_LOGICAL1:
-            switch (OMPI_DATATYPE_MPI_LOGICAL1) {
-            case OMPI_DATATYPE_MPI_INT8_T:
-                use_int8_t = true;
-                break;
-            case OMPI_DATATYPE_MPI_INT16_T:
-                use_int16_t = true;
-                break;
-            case OMPI_DATATYPE_MPI_INT32_T:
-                use_int32_t = true;
-                break;
-            case OMPI_DATATYPE_MPI_INT64_T:
-                use_int64_t = true;
-                break;
-            default:
-                unavailable = true;
-                break;
-             }
-            break;
-#endif
-#if OMPI_HAVE_FORTRAN_LOGICAL2
-        case OMPI_SIZEOF_FORTRAN_LOGICAL2:
-            switch (OMPI_DATATYPE_MPI_LOGICAL2) {
-            case OMPI_DATATYPE_MPI_INT8_T:
-                use_int8_t = true;
-                break;
-            case OMPI_DATATYPE_MPI_INT16_T:
-                use_int16_t = true;
-                break;
-            case OMPI_DATATYPE_MPI_INT32_T:
-                use_int32_t = true;
-                break;
-            case OMPI_DATATYPE_MPI_INT64_T:
-                use_int64_t = true;
-                break;
-            default:
-                unavailable = true;
-                break;
-            }
-            break;
-#endif
-#if OMPI_HAVE_FORTRAN_LOGICAL4
-        case OMPI_SIZEOF_FORTRAN_LOGICAL4:
-            switch (OMPI_DATATYPE_MPI_LOGICAL4) {
-            case OMPI_DATATYPE_MPI_INT8_T:
-                use_int8_t = true;
-                break;
-            case OMPI_DATATYPE_MPI_INT16_T:
-                use_int16_t = true;
-                break;
-            case OMPI_DATATYPE_MPI_INT32_T:
-                use_int32_t = true;
-                break;
-            case OMPI_DATATYPE_MPI_INT64_T:
-                use_int64_t = true;
-                break;
-            default:
-                unavailable = true;
-                break;
-            }
-            break;
-#endif
-#if OMPI_HAVE_FORTRAN_LOGICAL8
-        case OMPI_SIZEOF_FORTRAN_LOGICAL8:
-            switch (OMPI_DATATYPE_MPI_LOGICAL8) {
-            case OMPI_DATATYPE_MPI_INT8_T:
-                use_int8_t = true;
-                break;
-            case OMPI_DATATYPE_MPI_INT16_T:
-                use_int16_t = true;
-                break;
-            case OMPI_DATATYPE_MPI_INT32_T:
-                use_int32_t = true;
-                break;
-            case OMPI_DATATYPE_MPI_INT64_T:
-                use_int64_t = true;
-                break;
-            default:
-                unavailable = true;
-                break;
-            }
-            break;
-#endif
-#if OMPI_HAVE_FORTRAN_LOGICAL16
-        case OMPI_SIZEOF_FORTRAN_LOGICAL16:
-            switch (OMPI_DATATYPE_MPI_LOGICAL16) {
-            case OMPI_DATATYPE_MPI_INT8_T:
-                use_int8_t = true;
-                break;
-            case OMPI_DATATYPE_MPI_INT16_T:
-                use_int16_t = true;
-                break;
-            case OMPI_DATATYPE_MPI_INT32_T:
-                use_int32_t = true;
-                break;
-            case OMPI_DATATYPE_MPI_INT64_T:
-                use_int64_t = true;
-                break;
-            default:
-                unavailable = true;
-                break;
-            }
-            break;
-#endif
-        default:
-            unavailable = true;
-        }
-    }
-
-    if (true == unavailable) {
-        *is_set = 0;
-    } else {
-        *is_set = 1;
-        if (true == use_int8_t) {
-            *(int8_t *)logical_true = (int8_t)OMPI_FORTRAN_VALUE_TRUE;
-            *(int8_t *)logical_false = (int8_t)OMPI_FORTRAN_VALUE_FALSE;
-        } else if (true == use_int16_t) {
-            *(int16_t *)logical_true = (int16_t)OMPI_FORTRAN_VALUE_TRUE;
-            *(int16_t *)logical_false = (int16_t)OMPI_FORTRAN_VALUE_FALSE;
-        } else if (true == use_int32_t) {
-            *(int32_t *)logical_true = (int32_t)OMPI_FORTRAN_VALUE_TRUE;
-            *(int32_t *)logical_false = (int32_t)OMPI_FORTRAN_VALUE_FALSE;
-        } else if (true == use_int64_t) {
-            *(int64_t *)logical_true = (int64_t)OMPI_FORTRAN_VALUE_TRUE;
-            *(int64_t *)logical_false = (int64_t)OMPI_FORTRAN_VALUE_FALSE;
-        }
-    }
-
-#else
-
-/*
- * OMPI wasn't built with fortran bindings support so 
- * see if the user set something with MPI_ABI_set_fortran_boleans
- */
-    int logical_size_pow2;
-
-    /*
-     * logical_size is a power-of-two byte count (1, 2, 4, 8, 16); its single
-     * set bit gives the index (0..4) into user_logicals[].  Scan bits [0,7]
-     * so the shift inside opal_hibit() stays well-defined -- opal_hibit(x, 0)
-     * masks out every bit and always returns -1.  Reject any out-of-range
-     * result before using it as an array index.  (This guard previously read
-     * "4 > logical_size_pow2", which both relied on the broken -1 result and
-     * was inverted relative to the set path, which stores indices 0..4.)
-     */
-    logical_size_pow2 = opal_hibit(logical_size, 8);
-
-    if (logical_size_pow2 < 0 || logical_size_pow2 > 4) {
-        return MPI_ERR_ARG;
-    }
-
-    if (false == user_logicals[logical_size_pow2].is_set) {
-        *is_set = 0;
-    } else { 
-        switch(logical_size_pow2) {
-        case 0:
-            *(int8_t *)logical_true = (int8_t)user_logicals[logical_size_pow2].true_value;
-            *(int8_t *)logical_false = (int8_t)user_logicals[logical_size_pow2].false_value;
-            *is_set = 1;
-            break;
-        case 1:
-            *(int16_t *)logical_true = (int16_t)user_logicals[logical_size_pow2].true_value;
-            *(int16_t *)logical_false = (int16_t)user_logicals[logical_size_pow2].false_value;
-            *is_set = 1;
-            break;
-        case 2:
-            *(int32_t *)logical_true = (int32_t)user_logicals[logical_size_pow2].true_value;
-            *(int32_t *)logical_false = (int32_t)user_logicals[logical_size_pow2].false_value;
-            *is_set = 1;
-            break;
-        case 3:
-            *(int64_t *)logical_true = (int64_t)user_logicals[logical_size_pow2].true_value;
-            *(int64_t *)logical_false = (int64_t)user_logicals[logical_size_pow2].false_value;
-            *is_set = 1;
-            break;
+#define OMPI_ABI_GET_FORTRAN_BOOLEANS(intN_t) \
+        case sizeof(intN_t): { \
+            intN_t true_value = (intN_t) ompi_abi_fortran_true; \
+            intN_t false_value = (intN_t) ompi_abi_fortran_false; \
+            (void) memcpy(logical_true, &true_value, sizeof(intN_t)); \
+            (void) memcpy(logical_false, &false_value, sizeof(intN_t)); \
+            *is_set = 1; \
+            return MPI_SUCCESS; \
+        } break
+            OMPI_ABI_GET_FORTRAN_BOOLEANS(int8_t);
+            OMPI_ABI_GET_FORTRAN_BOOLEANS(int16_t);
+            OMPI_ABI_GET_FORTRAN_BOOLEANS(int32_t);
+            OMPI_ABI_GET_FORTRAN_BOOLEANS(int64_t);
 #if HAVE_OPAL_INT128_T
-        case 4:
-            *(opal_int128_t *)logical_true = (opal_int128_t)user_logicals[logical_size_pow2].true_value128;
-            *(opal_int128_t *)logical_false = (opal_int128_t)user_logicals[logical_size_pow2].false_value128;
-            *is_set = 1;
-            break;
+            OMPI_ABI_GET_FORTRAN_BOOLEANS(opal_int128_t);
 #endif
         default:
-            ret = MPI_ERR_ARG;
-            break;
-        }
+            *is_set = 0;
+            return MPI_SUCCESS;
     }
-
-#endif  /* OMPI_HAVE_FORTRAN_LOGICAL */
-    return ret;
 }
 
 OMPI_HIDDEN int ompi_abi_set_fortran_booleans(int logical_size, void *logical_true, void *logical_false)
 {
-    int ret=MPI_SUCCESS;
-    static bool already_called = false;
+    if (false == is_power_of_two(logical_size)) {
+        return MPI_ERR_ARG;
+    }
 
-    /*
-     * According to the MPI-5.0 standard this function can only be called
-     * once.  Only a call that actually configures the logicals counts against
-     * that limit, so the one-shot latch is set at the very end, after all
-     * argument validation has passed -- a call that fails validation stores
-     * nothing and must not prevent a later, correct call from succeeding.
-     */
-    if (true == already_called) {
+    if (true == ompi_abi_fortran_booleans_is_set) {
         return MPI_ERR_ABI;
     }
 
-#if OMPI_HAVE_FORTRAN_LOGICAL
-    /*
-     * Mirror ompi_abi_set_fortran_info(): when this build knows the
-     * Fortran compiler's LOGICAL representation,
-     * ompi_abi_get_fortran_booleans() returns the compiler-derived
-     * values and never consults user_logicals[].  Accepting a
-     * registration here would let the set "succeed" while the get
-     * silently returns different values, so reject the call instead.
-     */
-    return MPI_ERR_ABI;
-#endif
-
-    int logical_size_pow2;
-    int64_t logical_true64 = 0;
-    int64_t logical_false64 = 0;
+    switch (logical_size) {
+#define OMPI_ABI_SET_FORTRAN_BOOLEANS(intN_t) \
+        case sizeof(intN_t): { \
+            intN_t true_value, false_value; \
+            (void) memcpy(&true_value, logical_true, sizeof(intN_t)); \
+            (void) memcpy(&false_value, logical_false, sizeof(intN_t)); \
+            if ((intN_t) (ompi_abi_fortran_bool_t) true_value != true_value || \
+                (intN_t) (ompi_abi_fortran_bool_t) false_value != false_value) { \
+                return MPI_ERR_ARG; \
+            } \
+            ompi_abi_fortran_true = (ompi_abi_fortran_bool_t) true_value; \
+            ompi_abi_fortran_false = (ompi_abi_fortran_bool_t) false_value; \
+            ompi_abi_fortran_booleans_is_set = true; \
+            return MPI_SUCCESS; \
+        } break
+            OMPI_ABI_SET_FORTRAN_BOOLEANS(int8_t);
+            OMPI_ABI_SET_FORTRAN_BOOLEANS(int16_t);
+            OMPI_ABI_SET_FORTRAN_BOOLEANS(int32_t);
+            OMPI_ABI_SET_FORTRAN_BOOLEANS(int64_t);
 #if HAVE_OPAL_INT128_T
-    opal_int128_t logical_true128 = 0;
-    opal_int128_t logical_false128 = 0;
-#else
-    int64_t logical_true128 = 0;
-    int64_t logical_false128 = 0;
+            OMPI_ABI_SET_FORTRAN_BOOLEANS(opal_int128_t);
 #endif
-    bool using128 = false;
-
-    /* check logical size to be pow2 */
-
-    if(countbits32((unsigned int)logical_size) != 1) {
-        return MPI_ERR_ARG;
+        default:
+            return MPI_ERR_ARG;
     }
-
-    /*
-     * logical_size is a power-of-two byte count (1, 2, 4, 8, 16); its single
-     * set bit gives the index (0..4) into user_logicals[].  Scan bits [0,7]
-     * so the shift inside opal_hibit() stays well-defined -- opal_hibit(x, 0)
-     * masks out every bit and always returns -1.  Any out-of-range size is
-     * rejected here before it can be used as an array index.
-     */
-    logical_size_pow2 = opal_hibit(logical_size, 8);
-    if (logical_size_pow2 < 0 || logical_size_pow2 > 4) {
-        return MPI_ERR_ARG;
-    }
-
-    switch(logical_size_pow2) {
-    case 0:
-        logical_true64 = (int64_t)*(int8_t *)logical_true;
-        logical_false64 = (int64_t)*(int8_t *)logical_false;
-        break;
-    case 1:
-        logical_true64 = (int64_t)*(int16_t *)logical_true;
-        logical_false64 = (int64_t)*(int16_t *)logical_false;
-        break;
-    case 2:
-        logical_true64 = (int64_t)*(int32_t *)logical_true;
-        logical_false64 = (int64_t)*(int32_t *)logical_false;
-        break;
-    case 3:
-        logical_true64 = (int64_t)*(int64_t *)logical_true;
-        logical_false64 = (int64_t)*(int64_t *)logical_false;
-        break;
-#if HAVE_OPAL_INT128_T
-    case 4:
-        logical_true128 = (opal_int128_t)*(opal_int128_t *)logical_true;
-        logical_false128 = (opal_int128_t)*(opal_int128_t *)logical_false;
-        using128 = true;
-        break;
-#endif
-    default:
-        /* in-range index with no handler (e.g. size 16 without int128
-         * support): reject before the array write below */
-        return MPI_ERR_ARG;
-    }
-
-#if !HAVE_OPAL_INT128_T
-    assert(false == using128);
-#endif
-
-    if (true == using128) {
-        user_logicals[logical_size_pow2].true_value128 = logical_true128;
-        user_logicals[logical_size_pow2].false_value128 = logical_false128;
-        user_logicals[logical_size_pow2].is_set = true;
-        user_logicals[logical_size_pow2].using_int128 = true;
-    } else { 
-        user_logicals[logical_size_pow2].true_value = logical_true64;
-        user_logicals[logical_size_pow2].false_value = logical_false64;
-        user_logicals[logical_size_pow2].is_set = true;
-    }
-
-    /* The logicals were configured successfully: latch so that any later
-     * call is rejected with MPI_ERR_ABI per the MPI-5.0 "at most once"
-     * contract. */
-    already_called = true;
-
-    return ret;
 }
-
