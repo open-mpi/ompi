@@ -23,6 +23,7 @@
 # Copyright (c) 2025-2026 Triad National Security, LLC.  All rights reserved.
 # Copyright (c) 2025      UT-Battelle, LLC.  All rights reserved.
 # Copyright (c) 2026      NVIDIA Corporation.  All rights reserved.
+# Copyright (c) 2026      Jeffrey M. Squyres.  All rights reserved.
 # $COPYRIGHT$
 #
 # Additional copyrights may follow
@@ -1151,7 +1152,7 @@ type_get_envelope_c_ompi_generated.c: type_get_envelope_c.c.in_obc
 	    $(abs_top_srcdir)/ompi/mpi/c/type_get_envelope_c.c.in_obc
 
 # Non-mangled version of mpi.h
-standard_abi/mpi.h: $(top_srcdir)/docs/mpi-standard-apis.json $(top_srcdir)/docs/mpi-standard-abi.json $(top_srcdir)/ompi/mpi/bindings/c_header.py $(top_srcdir)/ompi/mpi/c/abi.h.in
+standard_abi/mpi.h: $(top_srcdir)/docs/mpi-standard-apis.json $(top_srcdir)/docs/mpi-standard-abi.json $(top_srcdir)/ompi/mpi/bindings/c_header.py $(top_srcdir)/ompi/mpi/bindings/ompi_bindings/consts.py $(top_srcdir)/ompi/mpi/c/abi.h.in
 	mkdir -p standard_abi
 	$(OMPI_V_GEN) $(PYTHON) $(top_srcdir)/ompi/mpi/bindings/c_header.py \
 	--input $(top_srcdir)/ompi/mpi/c/abi.h.in \
@@ -1161,7 +1162,7 @@ standard_abi/mpi.h: $(top_srcdir)/docs/mpi-standard-apis.json $(top_srcdir)/docs
 	--output $@
 
 # Mangled version of mpi.h (abi.h)
-abi.h: $(top_srcdir)/docs/mpi-standard-apis.json $(top_srcdir)/docs/mpi-standard-abi.json $(top_srcdir)/ompi/mpi/bindings/c_header.py $(top_srcdir)/ompi/mpi/c/abi.h.in
+abi.h: $(top_srcdir)/docs/mpi-standard-apis.json $(top_srcdir)/docs/mpi-standard-abi.json $(top_srcdir)/ompi/mpi/bindings/c_header.py $(top_srcdir)/ompi/mpi/bindings/ompi_bindings/consts.py $(top_srcdir)/ompi/mpi/c/abi.h.in
 	$(OMPI_V_GEN) $(PYTHON) $(top_srcdir)/ompi/mpi/bindings/c_header.py \
 	--input $(top_srcdir)/ompi/mpi/c/abi.h.in \
 	--output $@ \

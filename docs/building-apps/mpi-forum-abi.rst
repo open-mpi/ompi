@@ -247,7 +247,19 @@ bound to that ABI:
   ``libmpi``.
 
 The two ABIs are *source*-compatible: the same MPI source code can be
-compiled either way.  They are not *binary*-compatible with each other.
+compiled either way, unless it uses MPI features that ``mpi.h`` for the
+MPI Forum ABI does not provide:
+
+* Features that were deprecated in MPI-3.1 or earlier.  See :ref:`this
+  section <label-deprecated-functions>` for what to use instead.
+
+* The C functions that convert handles and statuses to and from their
+  Fortran equivalents, such as :ref:`MPI_Comm_c2f`, :ref:`MPI_Comm_f2c`,
+  and :ref:`MPI_Status_c2f`.  To convert a handle to and from an
+  integer, use the functions that MPI-5.0 added for that purpose, such
+  as :ref:`MPI_Comm_toint` and :ref:`MPI_Comm_fromint`.
+
+The two ABIs are not *binary*-compatible with each other.
 
 .. important:: The choice of ABI is made at compile time and cannot be
                changed afterward.  To move an already-built application

@@ -31,7 +31,7 @@ from _abi_common import (
     SKIP_FORTRAN_WRAPPER_UNAVAILABLE, SKIP_HEADER_UNAVAILABLE,
     SKIP_LINKAGE_INSPECTION_UNAVAILABLE, SKIP_SYMBOL_DIAGNOSTICS_UNAVAILABLE,
     _append_check, _command_timeout, _fail, _pass, _probe_prologue_text,
-    _read_text, _skip, _write_json, _write_text)
+    _read_text, _runtime_loader_env, _skip, _write_json, _write_text)
 from _abi_tables import (
     INSTALLED_C_ABI_PROBES, INSTALLED_C_CALLBACK_PROBES,
     INSTALLED_C_RUNTIME_API_PROBES, INSTALLED_FORTRAN_COMPILE_PROBES,
@@ -127,31 +127,19 @@ def _installed_test_env(tools):
         replace=False)
 
 
-def _runtime_loader_env(library_path, loader_var, replace=False):
-    """Return an environment with controlled runtime library lookup.
-
-    Normal installed checks prepend an override so users can layer the
-    ABI install over their shell environment.  MPICH compatibility runs
-    need stricter behavior: when switching a binary between
-    implementations, stale LD_LIBRARY_PATH/DYLD_LIBRARY_PATH entries can
-    silently load the wrong libmpi.  The replace mode is therefore the
-    policy 12B should use for cross-direction runtime jobs.
-    """
-    env = os.environ.copy()
-    if not loader_var:
-        return env
-    if library_path:
-        if replace:
-            env[loader_var] = library_path
-        else:
-            existing = env.get(loader_var)
-            env[loader_var] = (
-                library_path if not existing
-                else library_path + os.pathsep + existing
-            )
-    elif replace:
-        env.pop(loader_var, None)
-    return env
+def _interface_query_output(command):
+    """Return the output of an interface query, or None if it failed."""
+    try:
+        result = subprocess.run(
+            command,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            check=False,
+            timeout=_command_timeout())
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    return result.stdout if result.returncode == 0 else None
 
 
 def _host_ipv4_interfaces():
@@ -163,23 +151,27 @@ def _host_ipv4_interfaces():
     small and diagnostic: it is only used to pick a safer default for the
     local MPICH compatibility tests, and explicit environment variables
     remain available for unusual hosts.
-    """
-    try:
-        result = subprocess.run(
-            ["ifconfig"],
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            text=True,
-            check=False,
-            timeout=_command_timeout())
-    except (OSError, subprocess.TimeoutExpired):
-        return []
-    if result.returncode != 0:
-        return []
 
+    Use ip if it finds any interfaces, and ifconfig otherwise.  Many
+    Linux distributions no longer install ifconfig by default, and some
+    ifconfig implementations (e.g., BusyBox, or older net-tools) print a
+    format that this function does not parse.  macOS has only ifconfig.
+    """
+    # Each line describes one address, e.g.,
+    # "2: eth0    inet 192.0.2.1/24 brd 192.0.2.255 scope global eth0 ..."
     interfaces = []
+    output = _interface_query_output(
+        ["ip", "-o", "-4", "addr", "show", "up"])
+    for line in (output or "").splitlines():
+        words = line.split()
+        if len(words) > 2 and words[2] == "inet":
+            interfaces.append(words[1])
+    if interfaces:
+        return interfaces
+
+    output = _interface_query_output(["ifconfig"])
     current = None
-    for line in result.stdout.splitlines():
+    for line in (output or "").splitlines():
         if line and not line[0].isspace() and ":" in line:
             current = line.split(":", 1)[0]
         elif current and line.lstrip().startswith("inet "):
@@ -558,21 +550,35 @@ def _cross_header_constant_semantics_check(manifest, header, implementation):
         skipped_count=len(skipped))
 
 
-def _cross_header_typedef_semantics_check(manifest, header, implementation):
-    """Check that standard ABI typedef names used by metadata are declared."""
-    check_name = "cross_header_" + implementation + "_typedef_semantics"
-    typedefs = _parse_c_header_typedef_names(header)
+def _expected_abi_typedef_names(manifest):
+    """Return the MPI typedef names that a standard ABI header must declare.
+
+    The metadata also describes deprecated predefined functions (e.g.,
+    MPI_NULL_COPY_FN), whose types are the deprecated MPI_Copy_function
+    and MPI_Delete_function.  MPI-5.0 section 20.2.1 excludes features
+    deprecated in MPI-3.1 or earlier from the standard ABI mpi.h, so
+    those types are not part of the ABI and are not tested.
+    """
     expected = {
         _normalize_c_typedef_reference(entry["c_type"])
         for entry in manifest["constants"]
         if isinstance(entry.get("c_type"), str) and
-        entry["c_type"].startswith("MPI_")
+        entry["c_type"].startswith("MPI_") and
+        entry.get("category") != "DEPRECATED_FUNCS"
     }
     expected.update({
         "MPI_Aint",
         "MPI_Count",
         "MPI_Offset",
     })
+    return expected
+
+
+def _cross_header_typedef_semantics_check(manifest, header, implementation):
+    """Check that standard ABI typedef names used by metadata are declared."""
+    check_name = "cross_header_" + implementation + "_typedef_semantics"
+    typedefs = _parse_c_header_typedef_names(header)
+    expected = _expected_abi_typedef_names(manifest)
     missing = sorted(expected - typedefs)
     if missing:
         return _fail(
@@ -598,17 +604,7 @@ def _cross_header_feature_set_check(headers, manifest, expected_signatures):
     expected_constants = {
         entry["name"] for entry in manifest["constants"]
     }
-    expected_typedefs = {
-        _normalize_c_typedef_reference(entry["c_type"])
-        for entry in manifest["constants"]
-        if isinstance(entry.get("c_type"), str) and
-        entry["c_type"].startswith("MPI_")
-    }
-    expected_typedefs.update({
-        "MPI_Aint",
-        "MPI_Count",
-        "MPI_Offset",
-    })
+    expected_typedefs = _expected_abi_typedef_names(manifest)
     prototypes = {
         implementation: set(_parse_c_header_prototypes(header)) &
         expected_apis
@@ -779,6 +775,31 @@ def _cross_wrapper_command(details, implementation):
     return (("show", [details["compile_wrapper"], "-show"]),)
 
 
+def _wrapper_selects_abi_header(words, header):
+    """Return whether wrapper flags make <mpi.h> resolve to the ABI header.
+
+    A wrapper can either put the ABI header's own directory on the
+    include path, or do what Open MPI's mpicc_abi does: define MPI_ABI and
+    use the normal include directory, whose mpi.h then includes
+    standard_abi/mpi.h.
+
+    Open MPI's wrappers omit -I/usr/include because compilers search that
+    directory by default, so it always counts as being on the path.
+
+    This does not check whether an earlier directory on the include path
+    has a different mpi.h.
+    """
+    include_dirs = [Path(directory).resolve()
+                    for directory in (_flag_dirs_from_words(words, "-I") +
+                                      ["/usr/include"])]
+    header_dir = header.parent.resolve()
+    if header_dir in include_dirs:
+        return True
+    return (header_dir.name == "standard_abi" and
+            header_dir.parent in include_dirs and
+            _words_define_macro(words, "MPI_ABI"))
+
+
 def _cross_wrapper_intent_check(tools, dirs, implementation, details):
     """Verify wrapper ABI compile/link intent using parsed shell words."""
     check_name = "cross_wrapper_" + implementation + "_intent"
@@ -812,15 +833,24 @@ def _cross_wrapper_intent_check(tools, dirs, implementation, details):
                 error=str(exc),
                 log=result["log"])
 
-    words.extend(_cross_compile_overrides(tools, implementation))
+    # The cross compiles add -I and -L flags for the installation that
+    # discovery found.  Do not count those as the wrapper's own intent: they
+    # would hide a wrapper that has a missing or wrong -I.  Paths that the
+    # user explicitly asked for are fine, however.
+    env_prefix = {
+        "open_mpi": "OMPI_ABI_TEST_",
+        "mpich": "MPICH_ABI_TEST_",
+    }[implementation]
+    words.extend(_include_library_flags(
+        os.environ.get(env_prefix + "INCLUDE_PATH"),
+        os.environ.get(env_prefix + "LIBRARY_PATH")))
     include_dirs = _flag_dirs_from_words(words, "-I")
     library_dirs = _flag_dirs_from_words(words, "-L")
     header = _cross_compile_header(tools, implementation)
     missing = []
     if header is None:
         missing.append("standard_abi_header")
-    elif not any(Path(directory).resolve() == header.parent.resolve()
-                 for directory in include_dirs):
+    elif not _wrapper_selects_abi_header(words, header):
         missing.append("standard_abi_include_path")
     if not _words_link_library(words, "mpi_abi"):
         missing.append("libmpi_abi_link")
