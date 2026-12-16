@@ -28,7 +28,8 @@ EXAMPLES = \
         errhandler_x \
         op_create_x \
         type_create_keyval_x \
-        win_create_keyval_x
+        win_create_keyval_x \
+        keyval_x_destructor_mpi
 
 # Default target.  All of these tests are C-only.
 

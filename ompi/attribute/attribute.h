@@ -153,7 +153,9 @@ struct ompi_attribute_keyval_t {
     void *bindings_extra_state;
 
     /** User destructor for extended callback APIs (MPIX_*_create_keyval_x).
-        Invoked exactly once when the keyval is destroyed. */
+        Invoked exactly once, with extra_state.c_ptr, when the last
+        reference to the keyval is released.  It is invoked without
+        attribute_lock held, so that it may call back into MPI. */
     ompi_user_destructor_fn_t *user_destructor;
 
     /** Extra state passed to the user destructor. */
