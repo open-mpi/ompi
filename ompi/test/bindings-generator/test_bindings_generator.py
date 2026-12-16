@@ -404,6 +404,39 @@ class TestObjHandleConverter(unittest.TestCase):
         self.assertNotIn('uint64_t', self.text)
 
 
+def render_converters(*method_names):
+    """Render the named ABIConverterBuilder functions; return the text."""
+    buf = io.StringIO()
+    builder = c.ABIConverterBuilder(util.OutputFile(buf))
+    for method_name in method_names:
+        getattr(builder, method_name)()
+    return buf.getvalue()
+
+
+class TestPvarHandleConverters(unittest.TestCase):
+    """Predefined MPI_T pvar handles are converted in both directions.
+
+    MPI_T_PVAR_ALL_HANDLES used to be passed through unconverted, so the
+    back end dereferenced its ABI value (1) as if it were a real handle.
+    """
+
+    NAMES = ('MPI_T_PVAR_HANDLE_NULL', 'MPI_T_PVAR_ALL_HANDLES')
+
+    def test_abi_to_intern(self):
+        text = render_converters('generate_pvar_handle_convert_fn')
+        for name in self.NAMES:
+            with self.subTest(handle=name):
+                self.assertRegex(text, r'%s == pvar_handle\) \{\s+return %s;' % (
+                    util.abi_internal_name(name), name))
+
+    def test_intern_to_abi(self):
+        text = render_converters('generate_pvar_handle_convert_fn_intern_to_abi')
+        for name in self.NAMES:
+            with self.subTest(handle=name):
+                self.assertRegex(text, r'%s == pvar_handle\) \{\s+return %s;' % (
+                    name, util.abi_internal_name(name)))
+
+
 class TestSharedDomainKnowledge(unittest.TestCase):
     """The two ABI generators must agree, and must agree with mpi.h.
 

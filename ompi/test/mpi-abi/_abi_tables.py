@@ -17,7 +17,7 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from _abi_common import (
     SKIP_DATAREP_UNSUPPORTED, SKIP_MPIT_EVENTS_REGISTRATION_ONLY,
-    XFAIL_MPICH_DATAREP_UNSUPPORTED,
+    XFAIL_MPICH_DATAREP_UNSUPPORTED, XFAIL_MPICH_PVAR_ALL_HANDLES,
     SKIP_MPIT_EVENTS_UNAVAILABLE, XFAIL_MPICH_PVAR_GET_INFO_INDEX)
 
 
@@ -97,6 +97,17 @@ INSTALLED_C_ABI_PROBES = (
         },
         "prologue_file": "cases/c-abi/mpit_obj_handle_predefined.prologue.in",
         "body_file": "cases/c-abi/mpit_obj_handle_predefined.cbody.in",
+    },
+    {
+        "name": "mpit_pvar_all_handles",
+        "rank_count": 1,
+        # See XFAIL_MPICH_PVAR_ALL_HANDLES.
+        "xfail_run_implementation_exit_codes": {
+            "mpich": {
+                139: XFAIL_MPICH_PVAR_ALL_HANDLES,
+            },
+        },
+        "body_file": "cases/c-abi/mpit_pvar_all_handles.cbody.in",
     },
     {
         "name": "converter_error_keyvals",

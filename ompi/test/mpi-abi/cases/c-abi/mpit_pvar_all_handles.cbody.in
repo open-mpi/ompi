@@ -1,0 +1,155 @@
+/*
+ * Copyright (c) 2026      Jeffrey M. Squyres.  All rights reserved.
+ * $COPYRIGHT$
+ *
+ * Additional copyrights may follow
+ *
+ * $HEADER$
+ * SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+ */
+
+/*
+ * Test intent:
+ *   MPI_T_PVAR_ALL_HANDLES is a predefined performance variable handle
+ *   whose standard ABI value is a small integer.  If the implementation
+ *   does not translate it to its own value, it is taken for the address of
+ *   a real handle and dereferenced.
+ *
+ *   Pass it to every function that takes a performance variable handle.
+ *   Starting, stopping, and resetting all handles must work; the other
+ *   functions do not accept it and must return an error.  Also check that
+ *   the calls really act on the handles of the session: an individual
+ *   handle can be stopped only if it is running, and started only if it is
+ *   not.  That needs a variable that can be started and stopped.  Open MPI
+ *   has none by default, so enable its monitoring component, which provides
+ *   some that are bound to a communicator.
+ */
+setenv("OMPI_MCA_pml_monitoring_enable", "1", 1);
+
+int provided = 0;
+int ret = MPI_T_init_thread(MPI_THREAD_SINGLE, &provided);
+if (MPI_SUCCESS != ret) {
+    return 1;
+}
+ret = MPI_Init(&argc, &argv);
+if (MPI_SUCCESS != ret) {
+    return 2;
+}
+
+MPI_T_pvar_session session = MPI_T_PVAR_SESSION_NULL;
+ret = MPI_T_pvar_session_create(&session);
+if (MPI_SUCCESS != ret) {
+    return 3;
+}
+
+/* A session with no handles: nothing to do, but it must succeed. */
+ret = MPI_T_pvar_start(session, MPI_T_PVAR_ALL_HANDLES);
+if (MPI_SUCCESS != ret) {
+    return 4;
+}
+ret = MPI_T_pvar_stop(session, MPI_T_PVAR_ALL_HANDLES);
+if (MPI_SUCCESS != ret) {
+    return 5;
+}
+ret = MPI_T_pvar_reset(session, MPI_T_PVAR_ALL_HANDLES);
+if (MPI_SUCCESS != ret) {
+    return 6;
+}
+
+/* Functions that do not accept MPI_T_PVAR_ALL_HANDLES */
+long long buffer[16] = {0};
+ret = MPI_T_pvar_read(session, MPI_T_PVAR_ALL_HANDLES, buffer);
+if (MPI_SUCCESS == ret) {
+    return 7;
+}
+ret = MPI_T_pvar_write(session, MPI_T_PVAR_ALL_HANDLES, buffer);
+if (MPI_SUCCESS == ret) {
+    return 8;
+}
+ret = MPI_T_pvar_readreset(session, MPI_T_PVAR_ALL_HANDLES, buffer);
+if (MPI_SUCCESS == ret) {
+    return 9;
+}
+MPI_T_pvar_handle all_handles = MPI_T_PVAR_ALL_HANDLES;
+ret = MPI_T_pvar_handle_free(session, &all_handles);
+if (MPI_SUCCESS == ret) {
+    return 10;
+}
+if (MPI_T_PVAR_ALL_HANDLES != all_handles) {
+    fprintf(stderr, "ABI_FAIL:mpit_pvar_all_handles:handle_changed\n");
+    return 22;
+}
+
+/* Find a variable that is bound to a communicator and is not continuous. */
+int num_pvars = 0;
+ret = MPI_T_pvar_get_num(&num_pvars);
+if (MPI_SUCCESS != ret) {
+    return 11;
+}
+MPI_Comm comm = MPI_COMM_WORLD;
+MPI_T_pvar_handle handle = MPI_T_PVAR_HANDLE_NULL;
+for (int i = 0; i < num_pvars && MPI_T_PVAR_HANDLE_NULL == handle; ++i) {
+    int verbosity, var_class, bind, readonly, continuous, atomic;
+    int name_len = 0, desc_len = 0, count = 0;
+    MPI_Datatype datatype;
+    MPI_T_enum enumtype;
+    ret = MPI_T_pvar_get_info(i, NULL, &name_len, &verbosity, &var_class,
+                              &datatype, &enumtype, NULL, &desc_len, &bind,
+                              &readonly, &continuous, &atomic);
+    if (MPI_SUCCESS != ret || MPI_T_BIND_MPI_COMM != bind || continuous) {
+        continue;
+    }
+    ret = MPI_T_pvar_handle_alloc(session, i, &comm, &handle, &count);
+    if (MPI_SUCCESS != ret) {
+        handle = MPI_T_PVAR_HANDLE_NULL;
+    }
+}
+
+if (MPI_T_PVAR_HANDLE_NULL != handle) {
+    ret = MPI_T_pvar_start(session, MPI_T_PVAR_ALL_HANDLES);
+    if (MPI_SUCCESS != ret) {
+        return 12;
+    }
+    ret = MPI_T_pvar_stop(session, handle);
+    if (MPI_SUCCESS != ret) {
+        fprintf(stderr, "ABI_FAIL:mpit_pvar_all_handles:not_started\n");
+        return 13;
+    }
+    ret = MPI_T_pvar_start(session, handle);
+    if (MPI_SUCCESS != ret) {
+        return 14;
+    }
+    ret = MPI_T_pvar_stop(session, MPI_T_PVAR_ALL_HANDLES);
+    if (MPI_SUCCESS != ret) {
+        return 15;
+    }
+    ret = MPI_T_pvar_start(session, handle);
+    if (MPI_SUCCESS != ret) {
+        fprintf(stderr, "ABI_FAIL:mpit_pvar_all_handles:not_stopped\n");
+        return 16;
+    }
+    ret = MPI_T_pvar_reset(session, MPI_T_PVAR_ALL_HANDLES);
+    if (MPI_SUCCESS != ret) {
+        return 17;
+    }
+    ret = MPI_T_pvar_handle_free(session, &handle);
+    if (MPI_SUCCESS != ret || MPI_T_PVAR_HANDLE_NULL != handle) {
+        return 18;
+    }
+} else {
+    fprintf(stderr, "ABI_NOTE:mpit_pvar_all_handles:no suitable variable; "
+            "did not check the effect on individual handles\n");
+}
+
+ret = MPI_T_pvar_session_free(&session);
+if (MPI_SUCCESS != ret || MPI_T_PVAR_SESSION_NULL != session) {
+    return 19;
+}
+ret = MPI_Finalize();
+if (MPI_SUCCESS != ret) {
+    return 20;
+}
+ret = MPI_T_finalize();
+if (MPI_SUCCESS != ret) {
+    return 21;
+}
