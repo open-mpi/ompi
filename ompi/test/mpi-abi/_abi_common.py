@@ -106,6 +106,15 @@ FAIL_CROSS_PROBES_NOT_EXECUTED = "cross_probes_not_executed"
 # exit statuses are expected failures, so a fixed MPICH passes.
 XFAIL_MPICH_PVAR_GET_INFO_INDEX = "mpich_pvar_get_info_index_crash"
 
+# When an error handler that returns is invoked for an error raised without
+# a handle (e.g. MPI_Win_fence on MPI_WIN_NULL), MPICH returns MPI_SUCCESS
+# to the caller rather than the error code.  The handler itself sees the
+# right communicator and error class.  MPICH behaves the same way with its
+# own mpicc_abi, so this is an expected failure of the MPICH runtime.  The
+# return value is checked under an exit code of its own, so the expected
+# failure covers nothing else.
+XFAIL_MPICH_NOHANDLE_ERROR_RETURN = "mpich_nohandle_error_returns_success"
+
 EXPECTED_METADATA_VERSION = "5.0"
 EXPECTED_API_COUNT = 567
 EXPECTED_CONSTANT_COUNT = 373

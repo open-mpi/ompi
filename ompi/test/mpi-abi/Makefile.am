@@ -94,6 +94,8 @@ C_RUNTIME_CASES = \
 C_CALLBACK_CASES = \
         cases/c-callback/callback_comm_errhandler.cbody.in \
         cases/c-callback/callback_comm_errhandler.prologue.in \
+        cases/c-callback/callback_comm_errhandler_nohandle.cbody.in \
+        cases/c-callback/callback_comm_errhandler_nohandle.prologue.in \
         cases/c-callback/callback_comm_attr.cbody.in \
         cases/c-callback/callback_comm_attr.prologue.in \
         cases/c-callback/callback_datarep.cbody.in \

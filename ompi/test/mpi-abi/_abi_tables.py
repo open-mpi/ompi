@@ -18,7 +18,8 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from _abi_common import (
     SKIP_DATAREP_UNSUPPORTED, SKIP_MPIT_EVENTS_REGISTRATION_ONLY,
     XFAIL_MPICH_DATAREP_UNSUPPORTED, XFAIL_MPICH_PVAR_ALL_HANDLES,
-    SKIP_MPIT_EVENTS_UNAVAILABLE, XFAIL_MPICH_PVAR_GET_INFO_INDEX)
+    SKIP_MPIT_EVENTS_UNAVAILABLE, XFAIL_MPICH_PVAR_GET_INFO_INDEX,
+    XFAIL_MPICH_NOHANDLE_ERROR_RETURN)
 
 
 # Installed C probes are small source fragments inserted into
@@ -1870,6 +1871,31 @@ INSTALLED_C_CALLBACK_PROBES = (
         ),
         "prologue_file": "cases/c-callback/callback_comm_errhandler.prologue.in",
         "body_file": "cases/c-callback/callback_comm_errhandler.cbody.in",
+    },
+    {
+        "name": "callback_comm_errhandler_nohandle",
+        "family": "callback_errhandler",
+        "rank_count": 1,
+        "api_names": (
+            "MPI_Comm_create_errhandler",
+        ),
+        "support_api_names": (
+            "MPI_Comm_get_errhandler",
+            "MPI_Comm_set_errhandler",
+            "MPI_Errhandler_free",
+            "MPI_Error_class",
+            "MPI_Finalize",
+            "MPI_Init",
+            "MPI_Win_fence",
+        ),
+        # See XFAIL_MPICH_NOHANDLE_ERROR_RETURN.
+        "xfail_run_implementation_exit_codes": {
+            "mpich": {
+                8: XFAIL_MPICH_NOHANDLE_ERROR_RETURN,
+            },
+        },
+        "prologue_file": "cases/c-callback/callback_comm_errhandler_nohandle.prologue.in",
+        "body_file": "cases/c-callback/callback_comm_errhandler_nohandle.cbody.in",
     },
     {
         "name": "callback_file_errhandler",
