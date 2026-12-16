@@ -42,6 +42,7 @@ check_PROGRAMS = \
 	opal_interval_tree \
 	opal_ring_buffer \
 	opal_allocator \
+	opal_allocator_basic_realloc \
 	opal_hotel \
 	opal_graph
 
@@ -103,6 +104,9 @@ opal_ring_buffer_DEPENDENCIES = $(opal_test_ldadd)
 opal_allocator_SOURCES = opal_allocator.c
 opal_allocator_LDADD = $(opal_test_ldadd)
 opal_allocator_DEPENDENCIES = $(opal_test_ldadd)
+opal_allocator_basic_realloc_SOURCES = opal_allocator_basic_realloc.c
+opal_allocator_basic_realloc_LDADD = $(opal_test_ldadd)
+opal_allocator_basic_realloc_DEPENDENCIES = $(opal_test_ldadd)
 
 opal_hotel_SOURCES = opal_hotel.c
 opal_hotel_LDADD = $(opal_test_ldadd)
