@@ -24,3 +24,7 @@ AC_DEFUN([OMPI_MPIEXT_xcallbacks_CONFIG],[
           [$1],
           [$2])
 ])dnl
+
+# This extension builds c/libmpiext_xcallbacks_abi.la, the
+# standard-ABI flavor of its C bindings, for inclusion in libmpi_abi.
+AC_DEFUN([OMPI_MPIEXT_xcallbacks_HAVE_STANDARD_ABI], [1])

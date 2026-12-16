@@ -162,5 +162,10 @@ application built against it can run with any MPI implementation that
 provides that ABI, so implementation-specific extensions have no place
 in it.
 
+The one exception is the :doc:`xcallbacks </features/extended-callbacks>`
+extension, which provides a separate standard-ABI build of its C
+bindings so that external language bindings targeting the MPI Forum ABI
+can use it.  No other extension is present in ``libmpi_abi``.
+
 See :ref:`Building MPI applications using the MPI Forum ABI
 <label-mpi-abi-no-extensions>` for more detail.
