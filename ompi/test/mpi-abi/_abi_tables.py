@@ -1872,6 +1872,24 @@ INSTALLED_C_CALLBACK_PROBES = (
         "body_file": "cases/c-callback/callback_comm_errhandler.cbody.in",
     },
     {
+        "name": "callback_comm_errhandler_nohandle",
+        "family": "callback_errhandler",
+        "rank_count": 1,
+        "api_names": (
+            "MPI_Comm_create_errhandler",
+        ),
+        "support_api_names": (
+            "MPI_Comm_get_errhandler",
+            "MPI_Comm_set_errhandler",
+            "MPI_Errhandler_free",
+            "MPI_Finalize",
+            "MPI_Init",
+            "MPI_Type_size",
+        ),
+        "prologue_file": "cases/c-callback/callback_comm_errhandler_nohandle.prologue.in",
+        "body_file": "cases/c-callback/callback_comm_errhandler_nohandle.cbody.in",
+    },
+    {
         "name": "callback_file_errhandler",
         "family": "callback_errhandler",
         "rank_count": 1,

@@ -111,22 +111,8 @@ int ompi_errhandler_invoke(ompi_errhandler_t *errhandler, void *mpi_object,
      * predefined error handler */
     if (NULL == errhandler) {
         int32_t state = ompi_mpi_state;
-        if (state >= OMPI_MPI_STATE_INIT_COMPLETED &&
-            state < OMPI_MPI_STATE_FINALIZE_PAST_COMM_SELF_DESTRUCT) {
-            comm = (ompi_mpi_compat_mpi3)? &ompi_mpi_comm_world.comm: &ompi_mpi_comm_self.comm;
-            switch (comm->error_handler->eh_lang) {
-               case OMPI_ERRHANDLER_LANG_C:
-                 comm->error_handler->eh_comm_fn(&comm, &err_code, message, NULL);
-                 break;
-
-               case OMPI_ERRHANDLER_LANG_FORTRAN:
-                  fortran_handle = OMPI_INT_2_FINT(comm->c_f_to_c_index);
-                  comm->error_handler->eh_fort_fn(&fortran_handle, &fortran_err_code);
-                  err_code = OMPI_FINT_2_INT(fortran_err_code);
-                  break;
-            }
-        }
-        else {
+        if (state < OMPI_MPI_STATE_INIT_COMPLETED ||
+            state >= OMPI_MPI_STATE_FINALIZE_PAST_COMM_SELF_DESTRUCT) {
             if(NULL == ompi_initial_error_handler) {
                 int rc = ompi_initial_errhandler_init();
                 if(OMPI_SUCCESS != rc) {
@@ -135,8 +121,16 @@ int ompi_errhandler_invoke(ompi_errhandler_t *errhandler, void *mpi_object,
                 }
             }
             ompi_initial_error_handler(NULL, NULL, message);
+            return err_code;
         }
-        return err_code;
+
+        /* Invoke the error handler of MPI_COMM_WORLD or MPI_COMM_SELF
+           through the same dispatch as any other communicator, so that
+           the ABI converter is honored */
+        comm = (ompi_mpi_compat_mpi3)? &ompi_mpi_comm_world.comm: &ompi_mpi_comm_self.comm;
+        errhandler = comm->error_handler;
+        mpi_object = comm;
+        object_type = OMPI_ERRHANDLER_TYPE_COMM;
     }
 
     /* Figure out what kind of errhandler it is, figure out if it's
