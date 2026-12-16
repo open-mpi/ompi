@@ -33,19 +33,13 @@
 
 /*
  * Quad precision complex, the C type that can be behind Fortran's
- * COMPLEX*32.  The compiler may spell the underlying real type either
- * _Float128 or __float128; mirror the choice made by the OPAL datatype
- * engine (see opal/datatype/opal_datatype_constructors.h) so that both
- * layers agree on which type MPI_COMPLEX32 is made of.
+ * COMPLEX*32.  Use the type selected in opal/include/opal_config_bottom.h
+ * (the same one the OPAL datatype engine uses) so that both layers agree
+ * on which type MPI_COMPLEX32 is made of.
  */
-#if defined(HAVE__FLOAT128) && defined(HAVE__FLOAT128__COMPLEX)
-#define OMPI_OP_BASE_HAVE_FLOAT128_COMPLEX 1
-#define OMPI_OP_BASE_FLOAT128_COMPLEX_T _Float128 _Complex
-#elif defined(HAVE___FLOAT128) && defined(HAVE___FLOAT128__COMPLEX)
-#define OMPI_OP_BASE_HAVE_FLOAT128_COMPLEX 1
-#define OMPI_OP_BASE_FLOAT128_COMPLEX_T __float128 _Complex
-#else
-#define OMPI_OP_BASE_HAVE_FLOAT128_COMPLEX 0
+#define OMPI_OP_BASE_HAVE_FLOAT128_COMPLEX OPAL_HAVE_FLOAT128_COMPLEX
+#if OPAL_HAVE_FLOAT128_COMPLEX
+#define OMPI_OP_BASE_FLOAT128_COMPLEX_T opal_float128_complex_t
 #endif
 
 
