@@ -517,6 +517,7 @@ ompi_attribute_keyval_construct(ompi_attribute_keyval_t *keyval)
     keyval->extra_state.c_ptr = NULL;
     keyval->bindings_extra_state = NULL;
     keyval->user_destructor = NULL;
+    keyval->user_extra_state = NULL;
 
     /* Set the keyval->key value to an invalid value so that we can know
        if it has been initialized with a proper value or not.
@@ -569,7 +570,7 @@ static void attr_keyval_release(ompi_attribute_keyval_t *keyval,
     if (1 == keyval->super.obj_reference_count &&
         NULL != keyval->user_destructor) {
         *destructor = keyval->user_destructor;
-        *extra_state = keyval->extra_state.c_ptr;
+        *extra_state = keyval->user_extra_state;
         keyval->user_destructor = NULL;
     }
 
@@ -794,7 +795,8 @@ int ompi_attr_create_keyval_x(ompi_attribute_type_t type,
                                void *extra_state,
                                int flags,
                                void *bindings_extra_state,
-                               ompi_user_destructor_fn_t *user_destructor)
+                               ompi_user_destructor_fn_t *user_destructor,
+                               void *user_extra_state)
 {
     ompi_attribute_keyval_t *keyval;
     ompi_attribute_fortran_ptr_t es_tmp;
@@ -823,6 +825,7 @@ int ompi_attr_create_keyval_x(ompi_attribute_type_t type,
                                                (void **) &keyval);
         if (OMPI_SUCCESS == ret && NULL != keyval) {
             keyval->user_destructor = user_destructor;
+            keyval->user_extra_state = user_extra_state;
         } else {
             /* This should not happen - keyval was just created */
             ret = OMPI_ERR_NOT_FOUND;
