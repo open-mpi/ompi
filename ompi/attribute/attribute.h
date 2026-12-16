@@ -153,12 +153,14 @@ struct ompi_attribute_keyval_t {
     void *bindings_extra_state;
 
     /** User destructor for extended callback APIs (MPIX_*_create_keyval_x).
-        Invoked exactly once, with extra_state.c_ptr, when the last
+        Invoked exactly once, with user_extra_state, when the last
         reference to the keyval is released.  It is invoked without
         attribute_lock held, so that it may call back into MPI. */
     ompi_user_destructor_fn_t *user_destructor;
 
-    /** Extra state passed to the user destructor. */
+    /** Extra state passed to the user destructor: the application's
+        extra_state, which differs from extra_state.c_ptr when the
+        bindings wrap it (e.g., the MPI Forum standard ABI bindings). */
     void *user_extra_state;
 };
 
@@ -282,6 +284,7 @@ OMPI_DECLSPEC int ompi_attr_create_keyval_aint(ompi_attribute_type_t type,
  * @param flags          Flags for the key (OMPI_KEYVAL_F77, OMPI_KEYVAL_PREDEFINED)
  * @param bindings_extra_state Extra state that will be free()'ed when keyval is destroyed (IN)
  * @param user_destructor User destructor invoked when keyval is destroyed (IN)
+ * @param user_extra_state Extra state passed to user_destructor (IN)
  *
  * @return OMPI return code
  */
@@ -291,7 +294,8 @@ OMPI_DECLSPEC int ompi_attr_create_keyval_x(ompi_attribute_type_t type,
                                             ompi_attribute_fn_ptr_union_t delete_attr_fn,
                                             int *key, void *extra_state, int flags,
                                             void *bindings_extra_state,
-                                            ompi_user_destructor_fn_t *user_destructor);
+                                            ompi_user_destructor_fn_t *user_destructor,
+                                            void *user_extra_state);
 
 /**
  * Free an attribute keyval

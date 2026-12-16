@@ -49,6 +49,8 @@ PROTOTYPE ERROR_CODE win_create_keyval_x(WIN_COPY_ATTR_FUNCTION win_copy_attr_fn
 // emitted into win_create_keyval_abi_generated.c): the intern layer
 // invokes the ompi_abi_*_attr_fn trampolines below, which convert the
 // handle arguments before calling the user's callbacks.
+// The destructor is not wrapped, so give it the user's extra_state,
+// not the helper.
     copy_fn.attr_win_copy_fn = ompi_abi_copy_attr_fn;
     del_fn.attr_win_delete_fn = ompi_abi_delete_attr_fn;
     ret = ompi_attr_create_keyval_x(WIN_ATTR, 
@@ -58,7 +60,8 @@ PROTOTYPE ERROR_CODE win_create_keyval_x(WIN_COPY_ATTR_FUNCTION win_copy_attr_fn
                                     extra_state, 
                                     flags,
                                     extra_state,
-                                    destructor_fn);
+                                    destructor_fn,
+                                    ((ompi_abi_wrapper_helper_t *) extra_state)->user_extra_state);
 #else
     copy_fn.attr_win_copy_fn = win_copy_attr_fn;
     del_fn.attr_win_delete_fn = win_delete_attr_fn;
@@ -69,7 +72,8 @@ PROTOTYPE ERROR_CODE win_create_keyval_x(WIN_COPY_ATTR_FUNCTION win_copy_attr_fn
                                     extra_state, 
                                     flags, 
                                     NULL,
-                                    destructor_fn);
+                                    destructor_fn,
+                                    extra_state);
 #endif
 
     OMPI_ERRHANDLER_NOHANDLE_RETURN(ret, MPI_ERR_OTHER, FUNC_NAME);
