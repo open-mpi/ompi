@@ -128,7 +128,7 @@ int main(int argc, char *argv[])
         .register_mem = test_register_mem,
         .deregister_mem = test_deregister_mem,
     };
-    mca_rcache_base_registration_t *before, *temp, *after, *reg;
+    mca_rcache_base_registration_t *before, *temp, *after, *reg, *again;
     mca_rcache_base_module_t *rcache;
     int failures = 0, count;
 
@@ -201,6 +201,13 @@ int main(int argc, char *argv[])
     reg = get(rcache, TEMP, MCA_RCACHE_FLAGS_PERSIST);
     failures += check("an in-use stale registration is retired",
                       NULL != reg && reg != temp && (temp->flags & MCA_RCACHE_FLAGS_INVALID));
+
+    /* the retired registration stays in the tree until it is released. It
+     * must not make a later walk retire the registrations made after it */
+    again = get(rcache, TEMP, MCA_RCACHE_FLAGS_PERSIST);
+    failures += check("a retired registration does not retire its replacement",
+                      NULL != again && !(reg->flags & MCA_RCACHE_FLAGS_INVALID));
+    put(rcache, again);
     put(rcache, reg);
     put(rcache, temp);
 
