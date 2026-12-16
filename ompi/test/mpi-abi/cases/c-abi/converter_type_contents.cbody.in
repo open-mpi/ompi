@@ -1,0 +1,219 @@
+/*
+ * Copyright (c) 2026      Jeffrey M. Squyres.  All rights reserved.
+ * $COPYRIGHT$
+ *
+ * Additional copyrights may follow
+ *
+ * $HEADER$
+ * SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+ */
+
+/*
+ * Test intent:
+ *   MPI_Type_get_contents and MPI_Type_get_contents_c return the integer
+ *   arguments of the original constructor.  For subarray and darray types
+ *   some of those integers are MPI constants (MPI_ORDER_*,
+ *   MPI_DISTRIBUTE_*), which must come back with their standard ABI values
+ *   even if the implementation uses other values internally.
+ *
+ *   The other integers are plain numbers that must not be changed.  The
+ *   sizes and starts used here deliberately include small values (0, 1, 2)
+ *   that an implementation may also use internally for those constants, so
+ *   that converting the wrong array element is also caught.
+ *
+ *   Types are built with both the int and the MPI_Count constructors
+ *   because the two lay out the returned integers differently: the
+ *   MPI_Count constructors return sizes in a separate array.
+ */
+enum { SUB_NDIMS = 3, DARRAY_NDIMS = 4 };
+
+int ret = MPI_Init(&argc, &argv);
+if (MPI_SUCCESS != ret) {
+    return 1;
+}
+
+const int orders[2] = {MPI_ORDER_C, MPI_ORDER_FORTRAN};
+for (int o = 0; o < 2; ++o) {
+    const int order = orders[o];
+    MPI_Datatype type = MPI_DATATYPE_NULL;
+    MPI_Datatype out_types[1] = {MPI_DATATYPE_NULL};
+    MPI_Aint out_addrs[1] = {0};
+    MPI_Count out_counts[3 * SUB_NDIMS] = {0};
+    int out_ints[4 + 4 * DARRAY_NDIMS] = {0};
+    int ni = -1, na = -1, nd = -1, combiner = -1;
+    MPI_Count ci = -1, ca = -1, cc = -1, cd = -1;
+
+    /* Subarray: int constructor */
+    const int sizes[SUB_NDIMS] = {2, 3, 4};
+    const int subsizes[SUB_NDIMS] = {1, 2, 2};
+    const int starts[SUB_NDIMS] = {0, 1, 2};
+    const int sub_ints[2 + 3 * SUB_NDIMS] = {
+        SUB_NDIMS, 2, 3, 4, 1, 2, 2, 0, 1, 2, order
+    };
+    ret = MPI_Type_create_subarray(SUB_NDIMS, sizes, subsizes, starts, order,
+                                   MPI_INT, &type);
+    if (MPI_SUCCESS != ret) {
+        return 2;
+    }
+    ret = MPI_Type_get_envelope(type, &ni, &na, &nd, &combiner);
+    if (MPI_SUCCESS != ret || MPI_COMBINER_SUBARRAY != combiner ||
+        2 + 3 * SUB_NDIMS != ni || 0 != na || 1 != nd) {
+        return 3;
+    }
+    ret = MPI_Type_get_contents(type, ni, na, nd, out_ints, out_addrs,
+                                out_types);
+    if (MPI_SUCCESS != ret || MPI_INT != out_types[0]) {
+        return 4;
+    }
+    if (type_contents_mismatch("subarray", ni, out_ints, sub_ints)) {
+        return 5;
+    }
+    memset(out_ints, 0, sizeof(out_ints));
+    ret = MPI_Type_get_contents_c(type, ni, na, 0, nd, out_ints, out_addrs,
+                                  out_counts, out_types);
+    if (MPI_SUCCESS != ret || MPI_INT != out_types[0]) {
+        return 6;
+    }
+    if (type_contents_mismatch("subarray:contents_c", ni, out_ints,
+                               sub_ints)) {
+        return 7;
+    }
+    ret = MPI_Type_free(&type);
+    if (MPI_SUCCESS != ret) {
+        return 8;
+    }
+
+    /* Subarray: MPI_Count constructor */
+    const MPI_Count sizes_c[SUB_NDIMS] = {2, 3, 4};
+    const MPI_Count subsizes_c[SUB_NDIMS] = {1, 2, 2};
+    const MPI_Count starts_c[SUB_NDIMS] = {0, 1, 2};
+    const int sub_ints_c[2] = {SUB_NDIMS, order};
+    const MPI_Count sub_counts[3 * SUB_NDIMS] = {2, 3, 4, 1, 2, 2, 0, 1, 2};
+    ret = MPI_Type_create_subarray_c(SUB_NDIMS, sizes_c, subsizes_c, starts_c,
+                                     order, MPI_INT, &type);
+    if (MPI_SUCCESS != ret) {
+        return 9;
+    }
+    ret = MPI_Type_get_envelope_c(type, &ci, &ca, &cc, &cd, &combiner);
+    if (MPI_SUCCESS != ret || MPI_COMBINER_SUBARRAY != combiner ||
+        2 != ci || 0 != ca || 3 * SUB_NDIMS != cc || 1 != cd) {
+        return 10;
+    }
+    memset(out_ints, 0, sizeof(out_ints));
+    ret = MPI_Type_get_contents_c(type, ci, ca, cc, cd, out_ints, out_addrs,
+                                  out_counts, out_types);
+    if (MPI_SUCCESS != ret || MPI_INT != out_types[0]) {
+        return 11;
+    }
+    if (type_contents_mismatch("subarray_c", (int) ci, out_ints,
+                               sub_ints_c)) {
+        return 12;
+    }
+    if (0 != memcmp(out_counts, sub_counts, sizeof(sub_counts))) {
+        return 13;
+    }
+    ret = MPI_Type_free(&type);
+    if (MPI_SUCCESS != ret) {
+        return 14;
+    }
+
+    /* Darray: int constructor */
+    const int gsizes[DARRAY_NDIMS] = {1, 2, 4, 6};
+    const int distribs[DARRAY_NDIMS] = {
+        MPI_DISTRIBUTE_BLOCK, MPI_DISTRIBUTE_CYCLIC,
+        MPI_DISTRIBUTE_NONE, MPI_DISTRIBUTE_CYCLIC
+    };
+    const int dargs[DARRAY_NDIMS] = {
+        MPI_DISTRIBUTE_DFLT_DARG, MPI_DISTRIBUTE_DFLT_DARG,
+        MPI_DISTRIBUTE_DFLT_DARG, 2
+    };
+    const int psizes[DARRAY_NDIMS] = {1, 1, 1, 1};
+    const int darray_ints[4 + 4 * DARRAY_NDIMS] = {
+        1, 0, DARRAY_NDIMS,
+        1, 2, 4, 6,
+        MPI_DISTRIBUTE_BLOCK, MPI_DISTRIBUTE_CYCLIC,
+        MPI_DISTRIBUTE_NONE, MPI_DISTRIBUTE_CYCLIC,
+        MPI_DISTRIBUTE_DFLT_DARG, MPI_DISTRIBUTE_DFLT_DARG,
+        MPI_DISTRIBUTE_DFLT_DARG, 2,
+        1, 1, 1, 1,
+        order
+    };
+    ret = MPI_Type_create_darray(1, 0, DARRAY_NDIMS, gsizes, distribs, dargs,
+                                 psizes, order, MPI_INT, &type);
+    if (MPI_SUCCESS != ret) {
+        return 15;
+    }
+    ret = MPI_Type_get_envelope(type, &ni, &na, &nd, &combiner);
+    if (MPI_SUCCESS != ret || MPI_COMBINER_DARRAY != combiner ||
+        4 + 4 * DARRAY_NDIMS != ni || 0 != na || 1 != nd) {
+        return 16;
+    }
+    memset(out_ints, 0, sizeof(out_ints));
+    ret = MPI_Type_get_contents(type, ni, na, nd, out_ints, out_addrs,
+                                out_types);
+    if (MPI_SUCCESS != ret || MPI_INT != out_types[0]) {
+        return 17;
+    }
+    if (type_contents_mismatch("darray", ni, out_ints, darray_ints)) {
+        return 18;
+    }
+    memset(out_ints, 0, sizeof(out_ints));
+    ret = MPI_Type_get_contents_c(type, ni, na, 0, nd, out_ints, out_addrs,
+                                  out_counts, out_types);
+    if (MPI_SUCCESS != ret || MPI_INT != out_types[0]) {
+        return 19;
+    }
+    if (type_contents_mismatch("darray:contents_c", ni, out_ints,
+                               darray_ints)) {
+        return 20;
+    }
+    ret = MPI_Type_free(&type);
+    if (MPI_SUCCESS != ret) {
+        return 21;
+    }
+
+    /* Darray: MPI_Count constructor */
+    const MPI_Count gsizes_c[DARRAY_NDIMS] = {1, 2, 4, 6};
+    const int darray_ints_c[4 + 3 * DARRAY_NDIMS] = {
+        1, 0, DARRAY_NDIMS,
+        MPI_DISTRIBUTE_BLOCK, MPI_DISTRIBUTE_CYCLIC,
+        MPI_DISTRIBUTE_NONE, MPI_DISTRIBUTE_CYCLIC,
+        MPI_DISTRIBUTE_DFLT_DARG, MPI_DISTRIBUTE_DFLT_DARG,
+        MPI_DISTRIBUTE_DFLT_DARG, 2,
+        1, 1, 1, 1,
+        order
+    };
+    ret = MPI_Type_create_darray_c(1, 0, DARRAY_NDIMS, gsizes_c, distribs,
+                                   dargs, psizes, order, MPI_INT, &type);
+    if (MPI_SUCCESS != ret) {
+        return 22;
+    }
+    ret = MPI_Type_get_envelope_c(type, &ci, &ca, &cc, &cd, &combiner);
+    if (MPI_SUCCESS != ret || MPI_COMBINER_DARRAY != combiner ||
+        4 + 3 * DARRAY_NDIMS != ci || 0 != ca || DARRAY_NDIMS != cc ||
+        1 != cd) {
+        return 23;
+    }
+    memset(out_ints, 0, sizeof(out_ints));
+    ret = MPI_Type_get_contents_c(type, ci, ca, cc, cd, out_ints, out_addrs,
+                                  out_counts, out_types);
+    if (MPI_SUCCESS != ret || MPI_INT != out_types[0]) {
+        return 24;
+    }
+    if (type_contents_mismatch("darray_c", (int) ci, out_ints,
+                               darray_ints_c)) {
+        return 25;
+    }
+    if (0 != memcmp(out_counts, gsizes_c, sizeof(gsizes_c))) {
+        return 26;
+    }
+    ret = MPI_Type_free(&type);
+    if (MPI_SUCCESS != ret) {
+        return 27;
+    }
+}
+
+ret = MPI_Finalize();
+if (MPI_SUCCESS != ret) {
+    return 28;
+}

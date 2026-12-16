@@ -110,6 +110,12 @@ INSTALLED_C_ABI_PROBES = (
         "body_file": "cases/c-abi/mpit_pvar_all_handles.cbody.in",
     },
     {
+        "name": "converter_type_contents",
+        "rank_count": 1,
+        "prologue_file": "cases/c-abi/converter_type_contents.prologue.in",
+        "body_file": "cases/c-abi/converter_type_contents.cbody.in",
+    },
+    {
         "name": "converter_error_keyvals",
         "rank_count": 1,
         # Exercises MPI_Win_create and the window keyval/attr calls.

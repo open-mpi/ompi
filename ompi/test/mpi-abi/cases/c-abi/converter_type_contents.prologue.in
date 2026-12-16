@@ -1,0 +1,29 @@
+/*
+ * Copyright (c) 2026      Jeffrey M. Squyres.  All rights reserved.
+ * $COPYRIGHT$
+ *
+ * Additional copyrights may follow
+ *
+ * $HEADER$
+ * SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+ */
+
+/*
+ * Test intent:
+ *   Helper used by the converter_type_contents probe (see the .cbody.in
+ *   file for the full test intent).
+ */
+static int type_contents_mismatch(const char *what, int count,
+                                  const int *got, const int *expected)
+{
+    for (int i = 0; i < count; ++i) {
+        if (expected[i] != got[i]) {
+            fprintf(stderr,
+                    "ABI_FAIL:converter_type_contents:%s:index %d:"
+                    "expected %d:got %d\n",
+                    what, i, expected[i], got[i]);
+            return 1;
+        }
+    }
+    return 0;
+}
