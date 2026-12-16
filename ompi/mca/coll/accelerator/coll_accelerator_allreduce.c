@@ -49,7 +49,7 @@ mca_coll_accelerator_allreduce(const void *sbuf, void *rbuf, size_t count,
         return rc;
     }
     if ((MPI_IN_PLACE != sbuf) && (rc > 0)) {
-        sbuf1 = (char*)malloc(bufsize);
+        sbuf1 = (char*)mca_coll_accelerator_get_host_buf(module, 0, bufsize);
         if (NULL == sbuf1) {
             return OMPI_ERR_OUT_OF_RESOURCE;
         }
@@ -59,12 +59,13 @@ mca_coll_accelerator_allreduce(const void *sbuf, void *rbuf, size_t count,
     }
     rc = mca_coll_accelerator_check_buf(rbuf, &rbuf_dev);
     if (rc < 0) {
+        mca_coll_accelerator_release_host_buf(module, 0, sbuf1);
         return rc;
     }
     if (rc > 0) {
-        rbuf1 = (char*)malloc(bufsize);
+        rbuf1 = (char*)mca_coll_accelerator_get_host_buf(module, 1, bufsize);
         if (NULL == rbuf1) {
-            if (NULL != sbuf1) free(sbuf1);
+            mca_coll_accelerator_release_host_buf(module, 0, sbuf1);
             return OMPI_ERR_OUT_OF_RESOURCE;
         }
         mca_coll_accelerator_memcpy(rbuf1, MCA_ACCELERATOR_NO_DEVICE_ID, rbuf, rbuf_dev,
@@ -74,13 +75,13 @@ mca_coll_accelerator_allreduce(const void *sbuf, void *rbuf, size_t count,
     }
     rc = s->c_coll.coll_allreduce(sbuf, rbuf, count, dtype, op, comm, s->c_coll.coll_allreduce_module);
     if (NULL != sbuf1) {
-        free(sbuf1);
+        mca_coll_accelerator_release_host_buf(module, 0, sbuf1);
     }
     if (NULL != rbuf1) {
         rbuf = rbuf2;
         mca_coll_accelerator_memcpy(rbuf, rbuf_dev, rbuf1, MCA_ACCELERATOR_NO_DEVICE_ID, bufsize,
                                     MCA_ACCELERATOR_TRANSFER_HTOD);
-        free(rbuf1);
+        mca_coll_accelerator_release_host_buf(module, 1, rbuf1);
     }
     return rc;
 }

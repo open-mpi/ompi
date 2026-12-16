@@ -44,11 +44,23 @@ mca_coll_accelerator_module_disable(mca_coll_base_module_t *module,
 static void mca_coll_accelerator_module_construct(mca_coll_accelerator_module_t *module)
 {
     memset(&(module->c_coll), 0, sizeof(module->c_coll));
+    for (int i = 0; i < 2; ++i) {
+        module->staging[i] = NULL;
+        module->staging_size[i] = 0;
+        module->staging_registered[i] = false;
+    }
+}
+
+static void mca_coll_accelerator_module_destruct(mca_coll_accelerator_module_t *module)
+{
+    for (int i = 0; i < 2; ++i) {
+        mca_coll_accelerator_free_staging(module, i);
+    }
 }
 
 OBJ_CLASS_INSTANCE(mca_coll_accelerator_module_t, mca_coll_base_module_t,
                    mca_coll_accelerator_module_construct,
-                   NULL);
+                   mca_coll_accelerator_module_destruct);
 
 
 /*

@@ -30,6 +30,7 @@
 #include "ompi/communicator/communicator.h"
 #include "opal/mca/accelerator/accelerator.h"
 #include "opal/mca/accelerator/base/base.h"
+#include "opal/util/sys_limits.h"
 
 BEGIN_C_DECLS
 
@@ -39,6 +40,7 @@ BEGIN_C_DECLS
 extern int mca_coll_accelerator_bcast_thresh;
 extern int mca_coll_accelerator_allgather_thresh;
 extern int mca_coll_accelerator_alltoall_thresh;
+extern size_t mca_coll_accelerator_staging_max;
 
 int mca_coll_accelerator_init_query(bool enable_progress_threads,
                              bool enable_mpi_threads);
@@ -158,9 +160,83 @@ typedef struct mca_coll_accelerator_module_t {
 
     /* Pointers to all the "real" collective functions */
     mca_coll_base_comm_coll_t c_coll;
+
+    /* Host staging buffers for device data, kept across calls (grow only, up to
+     * mca_coll_accelerator_staging_max). Allocating them per call hands the network fresh
+     * memory every time, so registration caches can never hit. The blocking collectives of
+     * one communicator do not run concurrently, so two slots suffice; reduce_local is local
+     * and can run from several threads at once, so it does not use them. */
+    void *staging[2];
+    size_t staging_size[2];
+    /* whether staging[i] is registered (page-locked) with the accelerator */
+    bool staging_registered[2];
 } mca_coll_accelerator_module_t;
 
 OBJ_CLASS_DECLARATION(mca_coll_accelerator_module_t);
+
+/* Unregister and free the buffer kept in a staging slot */
+static inline void mca_coll_accelerator_free_staging(mca_coll_accelerator_module_t *s, int slot)
+{
+    if (s->staging_registered[slot]) {
+        (void) opal_accelerator.host_unregister(MCA_ACCELERATOR_NO_DEVICE_ID, s->staging[slot]);
+        s->staging_registered[slot] = false;
+    }
+    free(s->staging[slot]);
+    s->staging[slot] = NULL;
+    s->staging_size[slot] = 0;
+}
+
+/* Host buffer of at least size bytes for staging slot 0 or 1. Release it with
+ * mca_coll_accelerator_release_host_buf() when the collective is done with it. */
+static inline void *mca_coll_accelerator_get_host_buf(mca_coll_base_module_t *module, int slot,
+                                                 size_t size)
+{
+    mca_coll_accelerator_module_t *s = (mca_coll_accelerator_module_t *) module;
+
+    /* A buffer larger than the coll_accelerator_staging_max parameter is allocated for the
+     * call and freed by mca_coll_accelerator_release_host_buf(), so one big collective does
+     * not hold that much host memory for the life of the communicator; 0 keeps none. */
+    if (0 == mca_coll_accelerator_staging_max || size > mca_coll_accelerator_staging_max) {
+        return malloc(0 < size ? size : 1);
+    }
+    /* a rank may contribute nothing (a zero count in a v-collective): it still gets a valid
+     * buffer, as malloc(0) gave it before */
+    if (NULL == s->staging[slot] || s->staging_size[slot] < size) {
+        /* Whole pages, so that registering the buffer below never touches a page that
+         * belongs to some other allocation; this also covers a zero size. */
+        size_t pagesize = (size_t) opal_getpagesize();
+        size_t len = (size + pagesize - 1) / pagesize * pagesize;
+        void *buf = NULL;
+
+        mca_coll_accelerator_free_staging(s, slot);
+        if (0 == len) {
+            len = pagesize;
+        }
+        if (0 == posix_memalign(&buf, pagesize, len)) {
+            s->staging[slot] = buf;
+            s->staging_size[slot] = len;
+            /* Page-lock the kept buffer with the accelerator, so that the copies between it
+             * and device memory do not go through the driver's own staging. Registration is
+             * only an optimization: a buffer it fails for is still used. */
+            s->staging_registered[slot] =
+                (OPAL_SUCCESS == opal_accelerator.host_register(MCA_ACCELERATOR_NO_DEVICE_ID,
+                                                                buf, len));
+        }
+    }
+    return s->staging[slot];
+}
+
+/* Give back a buffer from mca_coll_accelerator_get_host_buf(): the kept buffer stays with the
+ * module, anything else is freed. NULL is accepted. */
+static inline void mca_coll_accelerator_release_host_buf(mca_coll_base_module_t *module, int slot,
+                                                    void *buf)
+{
+    mca_coll_accelerator_module_t *s = (mca_coll_accelerator_module_t *) module;
+
+    if (NULL != buf && buf != s->staging[slot]) {
+        free(buf);
+    }
+}
 
 /* Component */
 

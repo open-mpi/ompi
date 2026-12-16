@@ -43,6 +43,7 @@
 EXTRA_DIST = \
         async_modex_wireup.c \
         any_source_oneway.c \
+        coll_accelerator_host_bufs.c \
         comm_idup_overlap.c \
         late_first_contact.c \
         session_first_touch.c \
@@ -301,11 +302,27 @@ check-mpirun:
 	    $(MPICC) -g "$(srcdir)/spawn_first_touch.c" -o spawn_first_touch; \
 	    echo "=== spawn first touch, direct modex ==="; \
 	    run env $(DIRECT_MODEX) $(spawn_runner) ./spawn_first_touch; \
+	    if $(OMPI_INFO) --param coll accelerator --level 9 2>/dev/null \
+	            | grep -q coll_accelerator_staging_max; then \
+	        $(MPICC) -g "$(srcdir)/coll_accelerator_host_bufs.c" \
+	            -o coll_accelerator_host_bufs -lpthread -ldl; \
+	        echo "=== coll/accelerator host buffers ==="; \
+	        run $(mpirun_runner) ./coll_accelerator_host_bufs; \
+	        echo "=== coll/accelerator host buffers, small staging_max ==="; \
+	        run $(mpirun_runner) --mca coll_accelerator_staging_max 65536 \
+	            ./coll_accelerator_host_bufs; \
+	        echo "=== coll/accelerator host buffers, no kept buffers ==="; \
+	        run $(mpirun_runner) --mca coll_accelerator_staging_max 0 \
+	            ./coll_accelerator_host_bufs; \
+	    else \
+	        echo "SKIP: coll/accelerator is not built"; \
+	    fi; \
 	fi
 
 clean-local:
 	rm -rf async_modex_wireup async_modex_wireup.dSYM \
 	    any_source_oneway any_source_oneway.dSYM \
+	    coll_accelerator_host_bufs coll_accelerator_host_bufs.dSYM \
 	    comm_idup_overlap comm_idup_overlap.dSYM \
 	    late_first_contact late_first_contact.dSYM \
 	    session_first_touch session_first_touch.dSYM \
