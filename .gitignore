@@ -357,6 +357,7 @@ ompi/mpiext/xcallbacks/tests/type_create_keyval_x
 ompi/mpiext/xcallbacks/tests/type_create_keyval_x_abi
 ompi/mpiext/xcallbacks/tests/win_create_keyval_x
 ompi/mpiext/xcallbacks/tests/win_create_keyval_x_abi
+ompi/mpiext/xcallbacks/tests/keyval_x_destructor_mpi
 
 
 ompi/tools/mpisync/mpisync

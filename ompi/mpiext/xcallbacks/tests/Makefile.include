@@ -25,4 +25,5 @@ EXTRA_DIST += \
         ../tests/errhandler_x.c \
         ../tests/comm_create_keyval_x.c \
         ../tests/type_create_keyval_x.c \
-        ../tests/win_create_keyval_x.c
+        ../tests/win_create_keyval_x.c \
+        ../tests/keyval_x_destructor_mpi.c

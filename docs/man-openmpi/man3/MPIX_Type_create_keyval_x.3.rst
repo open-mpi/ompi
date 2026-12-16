@@ -106,6 +106,10 @@ individual attributes are copied or deleted. This is independent of the
 copy and delete callbacks, which fire during attribute operations on
 datatypes.
 
+As with the copy and delete callbacks, the destructor may call MPI
+routines (for example, to free other MPI objects associated with
+``extra_state``).
+
 This is a C-only API; no Fortran bindings are provided.
 
 ERRORS
