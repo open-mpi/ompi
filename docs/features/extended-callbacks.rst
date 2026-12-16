@@ -241,6 +241,13 @@ support external Fortran bindings that target the standard ABI, with the
 understanding that such bindings are tied to implementations that provide
 these specific ``MPIX_*`` APIs (currently Open MPI and MPICH).
 
+``libmpi_abi`` contains a separate build of this extension that
+converts standard-ABI handles, predefined callback constants, and
+callback arguments to and from Open MPI's internal representations.
+Other Open MPI extensions (e.g., ``ftmpi``, ``cuda``, ``rocm``) do not
+provide such a build and are therefore **not** included in
+``libmpi_abi``.
+
 Use Cases
 ---------
 

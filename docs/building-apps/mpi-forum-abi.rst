@@ -528,6 +528,12 @@ in that context, since no other MPI implementation provides them.  Other
 MPI implementations that support the MPI Forum ABI likewise omit their
 own extensions from their MPI Forum ABI library.
 
+The one exception is the :doc:`xcallbacks </features/extended-callbacks>`
+extension (``MPIX_Op_create_x``, ``MPIX_*_create_errhandler_x``, and
+``MPIX_*_create_keyval_x``), which has a separate standard-ABI build in
+``libmpi_abi`` to support external language bindings that target the MPI
+Forum ABI.
+
 The Open MPI extensions remain fully available in the normal Open MPI
 ``libmpi`` library.  An application that needs them must therefore use
 the Open MPI ABI: compile and link it with the normal ``mpicc`` /
