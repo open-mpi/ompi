@@ -6,6 +6,7 @@
  * Copyright (c) 2015-2017 Research Organization for Information Science
  *                         and Technology (RIST). All rights reserved.
  * Copyright (c) 2019      Sandia National Laboratories. All rights reserved.
+ * Copyright (c) 2026      Dezhen Lu.  All rights reserved.
  *
  * $COPYRIGHT$
  *
@@ -19,6 +20,8 @@
 #define OPAL_MCA_THREADS_TSD_H
 
 #include "opal_config.h"
+
+#include <limits.h>
 
 #include <pthread.h>
 
@@ -112,34 +115,52 @@ OPAL_DECLSPEC int opal_tsd_getspecific(opal_tsd_key_t key, void **valuep);
 
 typedef struct opal_tsd_tracked_key_s opal_tsd_tracked_key_t;
 
+/* All tracked keys share one native key, so that their number is not limited
+ * by the number of native keys (PTHREAD_KEYS_MAX, 1024 on Linux). For each
+ * thread the native key holds an array indexed by the id of a tracked key. */
+typedef struct _opal_tsd_tracked_slots_t {
+    /* all tables are linked, to free them at finalize */
+    struct _opal_tsd_tracked_slots_t *next;
+    unsigned int size;
+    struct _opal_tsd_list_item_t **items;
+} opal_tsd_tracked_slots_t;
+
 typedef struct _opal_tsd_list_item_t {
     opal_list_item_t super;
     opal_tsd_tracked_key_t *tracked_key;
+    opal_tsd_tracked_slots_t *slots;
     void *data;
 } opal_tsd_list_item_t;
 OBJ_CLASS_DECLARATION(opal_tsd_list_item_t);
 
 struct opal_tsd_tracked_key_s {
     opal_object_t super;
-    opal_tsd_key_t key;
-    opal_mutex_t mutex;
+    /* UINT_MAX if the key could not be created */
+    unsigned int id;
     opal_list_t tsd_list;
     void (*user_destructor)(void *);
 };
 OBJ_CLASS_DECLARATION(opal_tsd_tracked_key_t);
 
+OPAL_DECLSPEC extern opal_tsd_key_t opal_tsd_tracked_native_key;
+
 void opal_tsd_tracked_key_constructor(opal_tsd_tracked_key_t *key);
 void opal_tsd_tracked_key_destructor(opal_tsd_tracked_key_t *key);
+void opal_tsd_tracked_key_finalize(void);
 
 static inline int opal_tsd_tracked_key_get(opal_tsd_tracked_key_t *key, void **p)
 {
     assert(NULL != key);
     *p = NULL;
 
-    opal_tsd_list_item_t *tsd = NULL;
-    opal_tsd_get(key->key, (void **) &tsd);
-    if (NULL != tsd) {
-        *p = tsd->data;
+    if (UINT_MAX == key->id) {
+        return OPAL_SUCCESS;
+    }
+
+    opal_tsd_tracked_slots_t *slots = NULL;
+    opal_tsd_get(opal_tsd_tracked_native_key, (void **) &slots);
+    if (NULL != slots && key->id < slots->size && NULL != slots->items[key->id]) {
+        *p = slots->items[key->id]->data;
     }
 
     return OPAL_SUCCESS;

@@ -88,10 +88,13 @@ typedef struct {
     /* the reference to a Worker pool this context belongs to*/
     opal_common_ucx_wpool_t *wpool;
 
-    /* A list of context records
-     * We need to keep a track of allocated context records so
-     * that we can free them at the end if thread fails to release context record */
+    /* A list of context records. Flush and fence walk it. A record is released
+     * by its thread when that exits, or by the destruction of tls_key, and
+     * opal_common_ucx_wpctx_release() waits until the list is empty */
     opal_list_t ctx_records;
+    /* Records that were taken off the list and are still being released,
+     * protected by mutex */
+    int num_releasing;
 
     /* Thread-local key to allow each thread to have
      * local information associated with this wpctx */
@@ -127,6 +130,9 @@ typedef struct {
      * store endpoints and rkey arrays
      * for faster access */
     opal_tsd_tracked_key_t tls_key;
+    /* Memory records that are not released yet, protected by mutex. A thread
+     * that exits releases its record on its own */
+    int num_records;
 } opal_common_ucx_wpmem_t;
 
 /* The structure that wraps UCP worker and holds the state that is required
@@ -190,6 +196,8 @@ typedef struct {
     opal_common_ucx_wpmem_t *gmem;
     opal_common_ucx_winfo_t *winfo;
     ucp_rkey_h *rkeys;
+    /* length of rkeys, the window memory can be freed before the record */
+    size_t comm_size;
     _ctx_record_t *ctx_rec;
 } _mem_record_t;
 OBJ_CLASS_DECLARATION(_mem_record_t);

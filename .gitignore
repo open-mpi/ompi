@@ -478,6 +478,9 @@ test/simple/create_from_group_first_msg
 test/simple/session_osc_rma
 test/simple/spawn_osc_rma
 test/simple/request_errors
+test/simple/osc_ucx_thread_exit_flush_mt
+test/simple/osc_ucx_thread_exit_win_free_mt
+test/simple/osc_ucx_win_free_mt
 test/simple/spawn_tree
 test/simple/init-exit77
 test/simple/mpi_info
@@ -581,6 +584,7 @@ test/runtime/orte_init_finalize
 
 test/threads/opal_condition
 test/threads/opal_thread
+test/threads/opal_tsd_tracked_key
 test/threads/opal_atomic_thread_bench
 test/mpi/environment/hw_resource_info
 

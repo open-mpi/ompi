@@ -153,6 +153,19 @@ Open MPI version v6.1.0
   components' performance variables are no longer valid after
   ``MPI_Finalize``; previously, using them read freed memory.
 
+- ``osc/ucx`` no longer fails with ``Failed to set ctx_rec tls key`` once a
+  few hundred windows exist on Linux.
+
+- ``osc/ucx`` no longer fails or crashes in a program initialized with
+  ``MPI_THREAD_MULTIPLE`` when a thread exits while another thread
+  flushes a window it has used.
+
+- ``MPI_Win_free`` with ``osc/ucx`` no longer hangs in a program
+  initialized with ``MPI_THREAD_MULTIPLE`` that has used many windows.
+
+- ``MPI_Win_free`` with ``osc/ucx`` no longer crashes or hangs when a thread
+  that used the window is exiting at the same time.
+
 - **Build System**: Open MPI now requires Autoconf 2.69 or later for
   developers building from Git or modifying the build system. Released
   tarballs remain unaffected. This update enables adoption of modern
