@@ -12,6 +12,7 @@
  * Copyright (c) 2011-2012 Cisco Systems, Inc.  All rights reserved.
  * Copyright (c) 2015      Research Organization for Information Science
  *                         and Technology (RIST). All rights reserved.
+ * Copyright (c) 2026      Jeffrey M. Squyres.  All rights reserved.
  * $COPYRIGHT$
  *
  * Additional copyrights may follow
@@ -75,7 +76,7 @@ void ompi_graph_map_f(MPI_Fint *comm, MPI_Fint *nnodes, MPI_Fint *indx,
     c_comm = PMPI_Comm_f2c(*comm);
 
     /* Number of edges is equal to the last entry in the index array */
-    OMPI_ARRAY_FINT_2_INT(edges, indx[*nnodes - 1]);
+    OMPI_ARRAY_FINT_2_INT(edges, (*nnodes > 0) ? indx[*nnodes - 1] : 0);
     OMPI_ARRAY_FINT_2_INT(indx, *nnodes);
 
     c_ierr = PMPI_Graph_map(c_comm, OMPI_FINT_2_INT(*nnodes),

@@ -13,6 +13,7 @@
  * Copyright (c) 2015-2019 Research Organization for Information Science
  *                         and Technology (RIST).  All rights reserved.
  * Copyright (c) 2026      NVIDIA Corporation.  All rights reserved.
+ * Copyright (c) 2026      Jeffrey M. Squyres.  All rights reserved.
  * $COPYRIGHT$
  *
  * Additional copyrights may follow
@@ -26,6 +27,7 @@
 #include "ompi/mpi/fortran/mpif-h/bindings.h"
 #include "ompi/mpi/fortran/base/constants.h"
 #include "ompi/mpi/fortran/base/fortran_base_strings.h"
+#include "ompi/communicator/communicator.h"
 #include "opal/util/argv.h"
 
 #if OMPI_BUILD_MPI_PROFILING
@@ -67,10 +69,23 @@ OMPI_GENERATE_WEAK_F77_BINDINGS (MPI_COMM_SPAWN,
 #endif
 
 
+static const char FUNC_NAME[] = "MPI_Comm_spawn_f";
+
+/* Report an error found before the C binding has validated comm: see
+   OMPI_ERRHANDLER_INVOKE_OR_NOHANDLE. */
+static void spawn_error(MPI_Comm c_comm, int rc, MPI_Fint *ierr)
+{
+    if (ompi_comm_invalid(c_comm)) {
+        c_comm = NULL;
+    }
+    rc = OMPI_ERRHANDLER_INVOKE_OR_NOHANDLE(c_comm, rc, FUNC_NAME);
+    if (NULL != ierr) *ierr = OMPI_INT_2_FINT(rc);
+}
+
 void ompi_comm_spawn_f(char *command, char *argv, MPI_Fint *maxprocs,
-		      MPI_Fint *info, MPI_Fint *root, MPI_Fint *comm,
-		      MPI_Fint *intercomm, MPI_Fint *array_of_errcodes,
-		      MPI_Fint *ierr, int cmd_len, int string_len)
+                       MPI_Fint *info, MPI_Fint *root, MPI_Fint *comm,
+                       MPI_Fint *intercomm, MPI_Fint *array_of_errcodes,
+                       MPI_Fint *ierr, int cmd_len, int string_len)
 {
     MPI_Comm c_comm, c_new_comm;
     MPI_Info c_info;
@@ -82,7 +97,29 @@ void ompi_comm_spawn_f(char *command, char *argv, MPI_Fint *maxprocs,
 
     c_comm = PMPI_Comm_f2c(*comm);
     c_info = PMPI_Info_f2c(*info);
-    ompi_fortran_string_f2c(command, cmd_len, &c_command);
+    c_ierr = ompi_fortran_string_f2c(command, cmd_len, &c_command);
+    if (OMPI_SUCCESS != c_ierr) {
+        spawn_error(c_comm, c_ierr, ierr);
+        return;
+    }
+
+    /* It's allowed to have no argv.  argv is significant only at the
+       root, so other ranks need not terminate it with a blank string:
+       don't scan it there. */
+
+    if (OMPI_IS_FORTRAN_ARGV_NULL(argv) ||
+        (!ompi_comm_invalid(c_comm) &&
+         ompi_comm_rank(c_comm) != OMPI_FINT_2_INT(*root))) {
+        c_argv = MPI_ARGV_NULL;
+    } else {
+        c_ierr = ompi_fortran_argv_blank_f2c(argv, string_len, string_len,
+                                             &c_argv);
+        if (OMPI_SUCCESS != c_ierr) {
+            free(c_command);
+            spawn_error(c_comm, c_ierr, ierr);
+            return;
+        }
+    }
 
     /* It's allowed to ignore the errcodes */
 
@@ -101,14 +138,6 @@ void ompi_comm_spawn_f(char *command, char *argv, MPI_Fint *maxprocs,
         c_errs = OMPI_ARRAY_NAME_CONVERT(array_of_errcodes);
     }
 
-    /* It's allowed to have no argv */
-
-    if (OMPI_IS_FORTRAN_ARGV_NULL(argv)) {
-        c_argv = MPI_ARGV_NULL;
-    } else {
-        ompi_fortran_argv_blank_f2c(argv, string_len, string_len, &c_argv);
-    }
-
     c_ierr = PMPI_Comm_spawn(c_command, c_argv,
                             OMPI_FINT_2_INT(*maxprocs),
                             c_info,
@@ -124,7 +153,7 @@ void ompi_comm_spawn_f(char *command, char *argv, MPI_Fint *maxprocs,
         opal_argv_free(c_argv);
     }
     if (!OMPI_IS_FORTRAN_ERRCODES_IGNORE(array_of_errcodes)) {
-	OMPI_ARRAY_INT_2_FINT(array_of_errcodes, OMPI_FINT_2_INT(*maxprocs));
+        OMPI_ARRAY_INT_2_FINT(array_of_errcodes, OMPI_FINT_2_INT(*maxprocs));
     }
 }
 

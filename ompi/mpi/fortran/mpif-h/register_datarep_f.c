@@ -13,6 +13,7 @@
  * Copyright (c) 2015-2017 Research Organization for Information Science
  *                         and Technology (RIST). All rights reserved.
  * Copyright (c) 2017      IBM Corporation. All rights reserved.
+ * Copyright (c) 2026      Jeffrey M. Squyres.  All rights reserved.
  * $COPYRIGHT$
  *
  * Additional copyrights may follow
@@ -32,6 +33,7 @@
 #include "ompi/mpi/fortran/base/fint_2_int.h"
 #include "ompi/runtime/mpiruntime.h"
 #include "ompi/file/file.h"
+#include "opal/mca/threads/mutex.h"
 
 #if OMPI_BUILD_MPI_PROFILING
 #if OPAL_HAVE_WEAK_ALIASES
@@ -72,6 +74,10 @@ OMPI_GENERATE_WEAK_F77_BINDINGS (MPI_REGISTER_DATAREP,
 #endif
 
 static const char FUNC_NAME[] = "MPI_REGISTER_DATAREP";
+
+/* Protects ompi_registered_datareps against concurrent registrations
+   from multiple threads. */
+static opal_mutex_t registered_datareps_lock = OPAL_MUTEX_STATIC_INIT;
 
 /* Intercept functions used below (see below for explanations in
    comments) */
@@ -156,7 +162,9 @@ void ompi_register_datarep_f(char *datarep,
        track these extra resources in a global list so that they can
        be freed during MPI_FINALIZE (so that memory-tracking debuggers
        won't show MPI as leaking memory). */
+    OPAL_THREAD_LOCK(&registered_datareps_lock);
     opal_list_append(&ompi_registered_datareps, &(intercept->base));
+    OPAL_THREAD_UNLOCK(&registered_datareps_lock);
 
     /* Convert the fortran string */
     if (OMPI_SUCCESS != (ret = ompi_fortran_string_f2c(datarep, datarep_len,

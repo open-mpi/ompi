@@ -13,6 +13,7 @@
  * Copyright (c) 2015      Research Organization for Information Science
  *                         and Technology (RIST). All rights reserved.
  * Copyright (c) 2020      Sandia National Laboratories. All rights reserved.
+ * Copyright (c) 2026      Jeffrey M. Squyres.  All rights reserved.
  * $COPYRIGHT$
  *
  * Additional copyrights may follow
@@ -65,22 +66,28 @@ OMPI_GENERATE_WEAK_F77_BINDINGS (MPI_PREADY_LIST,
 #endif
 
 
+static const char FUNC_NAME[] = "MPI_Pready_list_f";
+
 void ompi_pready_list_f(MPI_Fint *length, MPI_Fint *partitions, MPI_Fint *request, MPI_Fint *ierr)
 {
-   int c_ierr;
-   MPI_Request c_req = PMPI_Request_f2c(*request);
-   int *c_partitions = (int*)malloc(sizeof(int)*OMPI_FINT_2_INT(*length));
-   for(int i = 0; i < OMPI_FINT_2_INT(*length); i++)
-   {
-       c_partitions[i] = OMPI_FINT_2_INT(partitions[i]);
-   }
+    int c_ierr;
+    int c_length = OMPI_FINT_2_INT(*length);
+    int *c_partitions = NULL;
+    MPI_Request c_req = PMPI_Request_f2c(*request);
 
-   c_ierr = PMPI_Pready_list(OMPI_FINT_2_INT(*length), c_partitions, c_req);
-  
-   free(c_partitions);
+    if (c_length > 0) {
+        c_partitions = (int *) malloc(sizeof(int) * c_length);
+        if (NULL == c_partitions) {
+            c_ierr = OMPI_ERRHANDLER_NOHANDLE_INVOKE(MPI_ERR_NO_MEM, FUNC_NAME);
+            if (NULL != ierr) *ierr = OMPI_INT_2_FINT(c_ierr);
+            return;
+        }
+        for (int i = 0; i < c_length; ++i) {
+            c_partitions[i] = OMPI_FINT_2_INT(partitions[i]);
+        }
+    }
 
-   if (NULL != ierr) *ierr = OMPI_INT_2_FINT(c_ierr);
-   if (MPI_SUCCESS == c_ierr) {
-      *request = PMPI_Request_c2f(c_req);
-   }
+    c_ierr = PMPI_Pready_list(c_length, c_partitions, c_req);
+    free(c_partitions);
+    if (NULL != ierr) *ierr = OMPI_INT_2_FINT(c_ierr);
 }

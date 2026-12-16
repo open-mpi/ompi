@@ -1,6 +1,7 @@
 /*
  * Copyright (c) 2026      Triad National Security, LLC. All rights
  *                         reserved.
+ * Copyright (c) 2026      Jeffrey M. Squyres.  All rights reserved.
  * $COPYRIGHT$
  *
  * Additional copyrights may follow
@@ -54,6 +55,9 @@ int ompi_fortran_neighbor_count(MPI_Comm comm, int *indegree, int *outdegree)
             break;
         case MPI_UNDEFINED:
         default:
+            /* No topology: leave the error to the caller's C binding,
+               which reports MPI_ERR_TOPOLOGY. */
+            *outdegree = *indegree = 0;
             break;
     }
 

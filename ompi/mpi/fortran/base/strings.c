@@ -12,7 +12,7 @@
  * Copyright (c) 2010-2018 Cisco Systems, Inc.  All rights reserved
  * Copyright (c) 2017      Research Organization for Information Science
  *                         and Technology (RIST). All rights reserved.
- * Copyright (c) 2025      Jeffrey M. Squyres.  All rights reserved.
+ * Copyright (c) 2025-2026 Jeffrey M. Squyres.  All rights reserved.
  * $COPYRIGHT$
  *
  * Additional copyrights may follow
@@ -142,6 +142,7 @@ int ompi_fortran_argv_blank_f2c(char *array, int string_len, int advance,
 	if (OMPI_SUCCESS != (err = ompi_fortran_string_f2c(array, string_len,
                                                            &cstr))) {
 	    opal_argv_free(*argv);
+            *argv = NULL;
 	    return err;
 	}
 
@@ -151,6 +152,7 @@ int ompi_fortran_argv_blank_f2c(char *array, int string_len, int advance,
 
 	if (OMPI_SUCCESS != (err = opal_argv_append(&argc, argv, cstr))) {
 	    opal_argv_free(*argv);
+            *argv = NULL;
             free(cstr);
 	    return err;
 	}
@@ -190,11 +192,13 @@ int ompi_fortran_argv_count_f2c(char *array, int array_len, int string_len, int 
 	if (OMPI_SUCCESS != (err = ompi_fortran_string_f2c(array, string_len,
                                                            &cstr))) {
 	    opal_argv_free(*argv);
+            *argv = NULL;
 	    return err;
 	}
 
 	if (OMPI_SUCCESS != (err = opal_argv_append(&argc, argv, cstr))) {
 	    opal_argv_free(*argv);
+            *argv = NULL;
             free(cstr);
 	    return err;
 	}
@@ -220,13 +224,25 @@ int ompi_fortran_multiple_argvs_f2c(int num_argv_arrays, char *array,
     char *current_array = array;
     int ret;
 
+    /* Leave a bad count to the C binding's parameter check. */
+    *argv = NULL;
+    if (num_argv_arrays <= 0) {
+        return OMPI_SUCCESS;
+    }
+
     argv_array = (char ***) malloc (num_argv_arrays * sizeof(char **));
+    if (NULL == argv_array) {
+        return OMPI_ERR_OUT_OF_RESOURCE;
+    }
 
     for (i = 0; i < num_argv_arrays; ++i) {
         ret = ompi_fortran_argv_blank_f2c(current_array, string_len,
                                           string_len * num_argv_arrays,
                                           &argv_array[i]);
         if (OMPI_SUCCESS != ret) {
+            while (--i >= 0) {
+                opal_argv_free(argv_array[i]);
+            }
             free(argv_array);
             return ret;
         }
