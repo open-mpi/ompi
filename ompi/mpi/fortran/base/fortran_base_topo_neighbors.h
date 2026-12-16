@@ -30,7 +30,7 @@ BEGIN_C_DECLS
 /**
  * Return number of neighbors given a supplied communicator
  *
- * @param[in]  c_comm      MPI communicator (must have an associated topology)
+ * @param[in]  c_comm      MPI communicator (0 neighbors if it has no topology)
  * @param[out] indegree    number of neighbors directed in 
  * @param[out] outdegree   number of neighbors directed out
  *

@@ -95,6 +95,15 @@ basically contains a concatenation of all fully expanded C templates.
 These files contain preprocessing directives to ensure they can support
 compilers with and without TS 29113 support, allowing use of
 ``CFI_cdesc_t`` types when available (see `Fortran 2018`_ for more details).
+The generated files are distributed in tarballs, which may be built with
+another Fortran compiler than the one that generated them, so what they
+contain must not depend on ``configure``.  The Fortran files therefore have
+both variants of each procedure with choice buffers, selected by ``#if
+OMPI_FORTRAN_HAVE_TS`` (from ``configure-fortran-output.h``): the TS 29113
+one (e.g. ``MPI_Send_f08ts``, with ``TYPE(*), DIMENSION(..)`` buffers) and
+the ignore-TKR one (``MPI_Send_f08``).  The C wrappers take such buffers as
+``OMPI_CFI_BUFFER *``, which ``ompi/mpi/fortran/base/ts.h`` defines for
+either case.
 
 .. _Fortran 2018: https://fortranwiki.org/fortran/show/Fortran+2018
 
@@ -186,8 +195,8 @@ The Three Fortran Binding Layers
 
 3. **use mpi (ignore TKR)** (``ompi/mpi/fortran/use-mpi-ignore-tkr/``) —
    An alternative Fortran 90/95 interface using compiler directives to
-   ignore type/kind/rank checks. Interface declarations are in
-   ``mpi-ignore-tkr-interfaces.h.in``.
+   ignore type/kind/rank checks. Interface declarations are generated
+   via the bindings code.
 
 Checklist for Adding a New Fortran Function
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
@@ -234,39 +243,191 @@ For use mpi_f08 Layer
 1. **Create the template:** Add ``<function_name>.c.in`` in
    ``ompi/mpi/fortran/use-mpi-f08/``. This file:
 
-   * Contains a ``PROTOTYPE`` declaration (see existing files for syntax)
+   * Contains a ``PROTOTYPE`` declaration (see existing files for syntax).
+     The return type is ``VOID``, which gives the subroutine an ``ierror``
+     argument, or ``VOID_NO_IERROR`` for the few subroutines that the
+     standard defines without one (e.g., ``MPI_F_sync_reg``).  Any other
+     return type (e.g., ``AINT`` for ``MPI_Aint_add``) gives a function
+     that returns that type, without an ``ierror`` argument; the C
+     wrapper returns the value of the ``@INNER_CALL@``.  The type class
+     in ``fortran_type.py`` must then implement ``declare_result()`` and
+     ``c_return_type()``
    * Uses placeholders like ``@INNER_CALL@`` that the build system expands
-   * Handles type conversions for Fortran 2008 types
+   * Handles type conversions for Fortran 2008 types.  ``LOGICAL``
+     arguments are already converted to integers by the generated Fortran;
+     see :ref:`bindings-f08-logical`
    * Manages ``MPI_F08_STATUS_IGNORE`` and similar constants
+
+   One template normally gives both the regular and the large count
+   (``_c``) versions of a procedure.  If the large count version has
+   different arguments (e.g., the extra ``num_large_counts`` of
+   ``MPI_Type_get_envelope``), use two templates instead, as for the C
+   bindings: ``<function_name>.c.in_nbc`` ("no big count") gives only the
+   regular version, and ``<function_name>_c.c.in_obc`` ("only big
+   count"), whose ``PROTOTYPE`` name ends in ``_c``, gives only the large
+   count version.
 
 2. **Update prototype list:** Add the template filename to
    ``prototype_files`` in
    ``ompi/mpi/fortran/use-mpi-f08/Makefile.prototype_files``, maintaining
    alphabetical order.
 
+Most templates replaced a hand-written ``<function_name>_f08.F90``
+procedure.  ``git log --follow`` on a template does not reach that file:
+Git does not record renames but infers them from similar contents, and a
+template shares too little with the Fortran it replaced (``--follow``
+may instead wander into unrelated files that the template happens to
+resemble).  To see the history of a hand-written procedure, ask for its
+old path directly:
+
+.. code-block:: sh
+
+   shell$ git log -- ompi/mpi/fortran/use-mpi-f08/comm_rank_f08.F90
+
+.. _bindings-f08-logical:
+
+LOGICAL Arguments in use mpi_f08 Templates
+""""""""""""""""""""""""""""""""""""""""""
+
+A Fortran ``LOGICAL`` is not a C ``int``: its size, and the values of
+``.TRUE.`` and ``.FALSE.``, depend on the compiler and its options.  The
+C code of a ``use mpi_f08`` template therefore never handles a
+``LOGICAL`` (except through the ``LOGICAL_PTR`` types).  For each
+``LOGICAL`` argument, the generated Fortran procedure in
+``api_f08_generated.F90`` passes the C wrapper an integer temporary,
+converting the ``LOGICAL`` to it before the call (with ``merge(1, 0,
+x)``) or from it after the call (with ``x = tmp /= 0``).  The C code
+works with integers only:
+
+.. list-table::
+   :header-rows: 1
+   :widths: 25 15 60
+
+   * - Template type
+     - C parameter
+     - What the C code does
+   * - ``LOGICAL x``
+     - ``MPI_Fint *x``
+     - Reads ``*x``, which is 1 for ``.TRUE.`` and 0 for ``.FALSE.``
+   * - ``LOGICAL_OUT x``
+     - ``MPI_Fint *x``
+     - Sets ``*x`` to nonzero for ``.TRUE.`` or 0 for ``.FALSE.``, e.g.
+       ``*x = OMPI_INT_2_FINT(c_flag)``.  The Fortran zeroes the
+       temporary before the call, so ``*x`` left unset is ``.FALSE.``
+   * - ``LOGICAL_ARRAY x:n``
+     - ``MPI_Fint *x``
+     - Reads ``n`` elements of 1 or 0.  As for other ``MPI_Fint``
+       arrays, copy them to an ``@LOGICAL_TYPE@`` (``int``) array with
+       ``OMPI_FORTRAN_BIGCOUNT_ARRAY_SET()``, since ``MPI_Fint`` need not
+       be ``int``
+   * - ``LOGICAL_ARRAY_OUT x:n``
+     - ``MPI_Fint *x``
+     - Sets up to ``n`` elements to nonzero or 0, e.g. with
+       ``OMPI_FORTRAN_BIGCOUNT_ARRAY_COPYOUT()``.  The Fortran zeroes the
+       temporary first, so elements left unset are ``.FALSE.``
+   * - ``LOGICAL_ARRAY_CARTDIM x:comm``
+     - ``int *x``
+     - Passes ``x`` on unchanged: one ``int`` of 1 or 0 for each
+       dimension of the Cartesian topology of ``comm``, which the Fortran
+       uses to size the array, as ``remain_dims`` of ``MPI_Cart_sub`` has
+       no length argument.  If ``comm`` is not a valid communicator with
+       a Cartesian topology, the array is empty, and ``MPI_Cart_sub``
+       reports the error
+   * - ``LOGICAL_PTR x``, ``LOGICAL_PTR_OUT x``
+     - ``void *c_x``
+     - Nothing is converted: ``c_x`` points to a native ``LOGICAL``, for
+       code that needs its bit pattern
+       (``MPI_Abi_set_fortran_booleans``,
+       ``MPI_Abi_get_fortran_booleans``)
+
+So do not use the ``mpif.h`` conversion macros (``OMPI_LOGICAL_2_INT()``,
+``OMPI_INT_2_LOGICAL()``, ``OMPI_ARRAY_LOGICAL_2_INT()`` and the like)
+in these templates: the value has already been converted, and in C it is
+an ordinary ``MPI_Fint`` or ``int``.  If a new ``LOGICAL`` argument cannot
+be converted with the existing types, for example because its length is
+not an argument, add a type to ``fortran_type.py`` that converts it in
+Fortran, in its ``pre_c_call()`` and ``post()`` methods, as
+``LOGICAL_ARRAY_CARTDIM`` does, rather than passing the ``LOGICAL`` to
+C.
+
+Each template with a ``LOGICAL`` argument starts with a comment saying
+how its C code receives it, and the generator unit tests check that the
+comment is there.
+
+.. _bindings-f08-value-callbacks:
+
+Callbacks with VALUE Arguments in use mpi_f08
+"""""""""""""""""""""""""""""""""""""""""""""
+
+Some ``use mpi_f08`` callback interfaces have ``TYPE(C_PTR), VALUE``
+dummy arguments: ``MPI_User_function{_c}`` (``MPI_Op_create{_c}``) and
+``MPI_Datarep_conversion_function{_c}`` (``MPI_Register_datarep{_c}``).
+These interfaces are not ``BIND(C)``, and for a procedure that is not
+``BIND(C)`` the Fortran standard does not say how a ``VALUE`` argument
+is passed.  gfortran passes the value, but ifx, by default, passes the
+address of a copy.  So C code must not call such a callback through its
+function pointer.  Instead, it calls a ``BIND(C)`` routine in
+``ompi/mpi/fortran/use-mpi-f08/mpi-f08-callback-invoke.F90``, passing the
+callback's ``C_FUNPTR`` as the first argument; the routine converts it
+with ``C_F_PROCPOINTER`` and calls the callback from Fortran:
+
+* ``op_create.c.in`` sets the new op's ``o_f08_invoke`` to
+  ``ompi_f08_op_invoke{_c}``, through which ``ompi_op_reduce()`` calls
+  the user function.
+* The datarep intercepts in ``base/datarep_f08.c`` call the conversion
+  functions through ``ompi_f08_datarep_invoke{_c}``.
+
+A new callback with a ``VALUE`` argument needs a routine of its own in
+that file.
+
 For use mpi (ignore TKR) Layer
 """""""""""""""""""""""""""""""
 
-The ``use mpi`` (ignore TKR) interface declarations are **generated** from the
-binding metadata, similar to the ``use mpi_f08`` layer. The interface
-declarations live in generated ``.h.in`` files under
-``ompi/mpi/fortran/use-mpi-ignore-tkr/``.
+The ``use mpi`` (ignore TKR) layer is generated from many of the ``.c.in``
+templates used for the ``use mpi_f08`` layer. The ``prototype_files`` list is in
+``ompi/mpi/fortran/use-mpi-ignore-tkr/Makefile.prototype_files``. Note
+this list differs slightly from that for use-mpi-f08.
+There are no hand-maintained declarations for this layer.
 
-1. **Ensure the binding metadata is complete:** The Python generator in
-   ``ompi/mpi/bindings/`` reads the MPI function signatures and generates
-   interface declarations for all three Fortran layers. If the mpif.h and
-   use mpi_f08 layers are complete, the use mpi layer should be generated
-   automatically.
+The build generates the following for ``use mpi`` in
+``ompi/mpi/fortran/use-mpi-ignore-tkr/``:
 
-2. **Verify generated interfaces:** After building, check that the new
-   function appears in the generated
-   ``ompi/mpi/fortran/use-mpi-ignore-tkr/mpi-ignore-tkr-interfaces-generated.h`` file
-   with correct ``!DIR$ IGNORE_TKR`` directives. This file is compiled twice
-   during the build: once with ``OMPI_BUILD_MPI_PROFILING`` defined to
-   generate ``PMPI_*`` interfaces, and once without the define to generate
-   ``MPI_*`` interfaces.
+* ``mpi-ignore-tkr-interfaces-generated.h``, the interface blocks, with
+  ``!DIR$ IGNORE_TKR`` directives.  As for ``use mpi_f08``, a procedure with
+  choice buffers has both variants: the TS 29113 one (e.g. ``MPI_Send_FTS``)
+  and the ignore-TKR one (``MPI_Send``), which the ``mpif.h`` bindings
+  implement.
+* ``api_f90_generated.F90``, the subroutines that call the C backing code:
+  only the TS 29113 (``_FTS``) procedures, as only TS builds compile it.
+  It is compiled twice, once with ``OMPI_BUILD_MPI_PROFILING=0`` and once
+  with ``OMPI_BUILD_MPI_PROFILING=1``, to provide both ``MPI_*`` and
+  ``PMPI_*`` entry points.
+* ``base/api_f90_generated.c``, the C wrappers for the TS 29113
+  choice-buffer procedures. These are built into ``libmpi_mpifh``, not into
+  ``libmpi_usempi_ignore_tkr``: on macOS the ignore-TKR library is always
+  static, and a static archive does not carry the OPAL dependency these
+  wrappers need.
 
-3. **Check PMPI support:** Verify both ``MPI_*`` and ``PMPI_*`` interfaces
+1. **Add the template:** Follow the ``use mpi_f08`` steps above. The same
+   template provides the ``use mpi`` interface, so the template itself
+   needs no separate change.
+
+2. **Update prototype list:** Also add the template filename to
+   ``prototype_files`` in
+   ``ompi/mpi/fortran/use-mpi-ignore-tkr/Makefile.prototype_files``,
+   maintaining alphabetical order.  This list is separate from the
+   ``use mpi_f08`` one; a template that is not in it does not appear in
+   the ``use mpi`` interfaces.  If the ``use mpi`` procedure has to
+   behave differently, add a ``<function_name>_f90.c.in`` template with
+   the same ``PROTOTYPE`` name and list that one here instead, as
+   ``buffer_detach_f90.c.in`` does: in ``use mpi`` there is no buffer
+   address to return.
+
+3. **Verify generated interfaces:** After building, check that the new
+   function appears in ``mpi-ignore-tkr-interfaces-generated.h`` with the
+   correct ``!DIR$ IGNORE_TKR`` directives.
+
+4. **Check PMPI support:** Verify both ``MPI_*`` and ``PMPI_*`` interfaces
    are generated for the new function.
 
 Key Conventions for Fortran Bindings
@@ -290,10 +451,26 @@ Key Conventions for Fortran Bindings
   ``profile/`` subdirectory no longer exists because a second compilation
   is not necessary.
 
+* **``_cptr`` procedures:** The MPI standard defines some procedures in two
+  forms, one with a ``TYPE(C_PTR)`` base address and one without (for
+  example, ``MPI_Alloc_mem`` and ``MPI_Alloc_mem_cptr``). Name the second
+  template with a ``_cptr`` suffix (``alloc_mem_cptr.c.in``). The generator
+  emits it as a specific procedure of the generic named without the suffix,
+  so both share one ``interface`` block in the ``use mpi`` layer. Use
+  ``CPTR_OUT`` for its base-address argument, which is always
+  ``TYPE(C_PTR)``. Use ``C_PTR_OUT`` for the base address of the generic
+  itself: it is ``TYPE(C_PTR)`` in ``use mpi_f08`` and
+  ``INTEGER(KIND=MPI_ADDRESS_KIND)`` in ``use mpi``. The ``use mpi_f08``
+  layer omits ``_cptr`` procedures, because its generic already takes
+  ``TYPE(C_PTR)`` and a second ``TYPE(C_PTR)`` specific would be ambiguous.
+
 * **Type conversions:** Use the provided macros:
 
   * ``OMPI_INT_2_FINT()`` / ``OMPI_FINT_2_INT()`` for integers
-  * ``OMPI_LOGICAL_2_INT()`` / ``OMPI_INT_2_LOGICAL()`` for logicals
+  * ``OMPI_LOGICAL_2_INT()`` / ``OMPI_INT_2_LOGICAL()`` for logicals in
+    the ``mpif.h`` wrappers only; in the ``use mpi_f08`` templates,
+    ``LOGICAL`` arguments arrive already converted to integers (see
+    :ref:`bindings-f08-logical`)
   * ``PMPI_Status_f2c()`` / ``PMPI_Status_c2f()`` for MPI_Status
 
 * **Special constants:** Check for Fortran special constants like

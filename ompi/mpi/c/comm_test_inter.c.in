@@ -12,7 +12,7 @@
  * Copyright (c) 2006      Cisco Systems, Inc.  All rights reserved.
  * Copyright (c) 2015      Research Organization for Information Science
  *                         and Technology (RIST). All rights reserved.
- * Copyright (c) 2024      Triad National Security, LLC. All rights
+ * Copyright (c) 2024-2026 Triad National Security, LLC. All rights
  *                         reserved.
  * $COPYRIGHT$
  *
@@ -41,8 +41,8 @@ PROTOTYPE ERROR_CLASS comm_test_inter(COMM comm, INT_OUT flag)
         OMPI_ERR_INIT_FINALIZE(FUNC_NAME);
 
         if ( ompi_comm_invalid ( comm )) {
-             return OMPI_ERRHANDLER_INVOKE ( MPI_COMM_WORLD, MPI_ERR_COMM,
-                                             FUNC_NAME);
+             return OMPI_ERRHANDLER_NOHANDLE_INVOKE ( MPI_ERR_COMM,
+                                                      FUNC_NAME);
         }
 
         if ( NULL == flag ){

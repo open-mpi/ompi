@@ -37,21 +37,12 @@ AM_FCFLAGS = -I$(top_builddir)/ompi/include -I$(top_srcdir)/ompi/include \
 
 lib_LTLIBRARIES = lib@OMPI_LIBMPI_NAME@_usempi_ignore_tkr.la
 
-mpi-ignore-tkr-interfaces.h: mpi-ignore-tkr-interfaces.h.in
-pmpi-ignore-tkr-interfaces.h: mpi-ignore-tkr-interfaces.h
-mpi-ignore-tkr-file-interfaces.h: mpi-ignore-tkr-file-interfaces.h.in
-pmpi-ignore-tkr-file-interfaces.h: mpi-ignore-tkr-file-interfaces.h
 mpi-ignore-tkr-removed-interfaces.h: mpi-ignore-tkr-removed-interfaces.h.in
 pmpi-ignore-tkr-removed-interfaces.h: mpi-ignore-tkr-removed-interfaces.h
 
 mpi-ignore-tkr.lo: $(top_srcdir)/ompi/mpi/fortran/base/attr-fn-int-callback-interfaces.h
 mpi-ignore-tkr.lo: $(top_srcdir)/ompi/mpi/fortran/base/conversion-fn-null-int-interface.h
-mpi-ignore-tkr.lo: mpi-ignore-tkr-interfaces.h
-mpi-ignore-tkr.lo: mpi-ignore-tkr-status.h
 mpi-ignore-tkr.lo: mpi-ignore-tkr-interfaces-generated.h
-mpi-ignore-tkr.lo: pmpi-ignore-tkr-interfaces.h
-mpi-ignore-tkr.lo: mpi-ignore-tkr-file-interfaces.h
-mpi-ignore-tkr.lo: pmpi-ignore-tkr-file-interfaces.h
 mpi-ignore-tkr.lo: mpi-ignore-tkr-removed-interfaces.h
 mpi-ignore-tkr.lo: pmpi-ignore-tkr-removed-interfaces.h
 mpi-ignore-tkr.lo: mpi-ignore-tkr-sizeof.h
@@ -60,15 +51,10 @@ mpi-ignore-tkr.lo: mpi-ignore-tkr.F90
 
 lib@OMPI_LIBMPI_NAME@_usempi_ignore_tkr_la_SOURCES = \
         mpi-ignore-tkr.F90 \
-        mpi-ignore-tkr-status.h \
-        pmpi-ignore-tkr-interfaces.h \
-        pmpi-ignore-tkr-file-interfaces.h \
         pmpi-ignore-tkr-removed-interfaces.h \
         mpi-ignore-tkr-interfaces-generated.h
 
 nodist_lib@OMPI_LIBMPI_NAME@_usempi_ignore_tkr_la_SOURCES = \
-        mpi-ignore-tkr-interfaces.h \
-        mpi-ignore-tkr-file-interfaces.h \
         mpi-ignore-tkr-removed-interfaces.h
 
 if BUILD_FORTRAN_SIZEOF
@@ -79,6 +65,7 @@ nodist_lib@OMPI_LIBMPI_NAME@_usempi_ignore_tkr_la_SOURCES += \
 endif
 
 api_f90_generated_libs =
+api_f90_wrapper_libs =
 if OMPI_FORTRAN_HAVE_TS
 noinst_LTLIBRARIES = \
         libusempi_ignore_tkr_api.la \
@@ -94,10 +81,17 @@ libusempi_ignore_tkr_api_profile_la_FCFLAGS = \
         $(AM_FCFLAGS) \
         -DOMPI_BUILD_MPI_PROFILING=1
 
+# The C wrappers in base/ are linked into libmpi_mpifh rather than into
+# this archive: on macOS this library is static, and a static archive
+# does not carry the libopen-pal dependency those wrappers need.
 api_f90_generated_libs += \
         libusempi_ignore_tkr_api.la \
-        libusempi_ignore_tkr_api_profile.la \
-        base/libusempi_ignore_tkr_ccode.la
+        libusempi_ignore_tkr_api_profile.la
+
+# The Fortran procedures in api_f90_generated.F90 call those wrappers,
+# so link against the library that defines them.
+api_f90_wrapper_libs += \
+        $(top_builddir)/ompi/mpi/fortran/mpif-h/lib@OMPI_LIBMPI_NAME@_mpifh.la
 endif
 
 libusempi_internal_modules =
@@ -112,6 +106,7 @@ endif
 lib@OMPI_LIBMPI_NAME@_usempi_ignore_tkr_la_LIBADD = \
         $(api_f90_generated_libs) \
         $(libusempi_internal_modules) \
+        $(api_f90_wrapper_libs) \
         $(top_builddir)/ompi/lib@OMPI_LIBMPI_NAME@.la \
         $(OMPI_TOP_BUILDDIR)/opal/lib@OPAL_LIB_NAME@.la
 EXTRA_lib@OMPI_LIBMPI_NAME@_usempi_ignore_tkr_la_DEPENDENCIES = $(api_f90_generated_libs)
@@ -162,10 +157,7 @@ mpi-ignore-tkr-sizeof.f90:
 
 include Makefile.prototype_files
 template_files =${prototype_files:%=$(abs_top_srcdir)/ompi/mpi/fortran/use-mpi-f08/%}
-
-if OMPI_FORTRAN_HAVE_TS 
-gen_ts = --generate-ts-suffix
-endif
+EXTRA_DIST = $(prototype_files:%=../use-mpi-f08/%)
 
 mpi-ignore-tkr-interfaces-generated.h: $(template_files) $(OMPI_BINDINGS_GENERATOR)
 	$(OMPI_V_GEN) $(PYTHON) $(top_srcdir)/ompi/mpi/bindings/bindings.py \
@@ -173,10 +165,9 @@ mpi-ignore-tkr-interfaces-generated.h: $(template_files) $(OMPI_BINDINGS_GENERAT
 	    --srcdir $(abs_top_srcdir) \
 	    --output $(abs_builddir)/$@ \
 	    fortran \
-	    $(gen_ts) \
         --pympistd-dir $(abs_top_srcdir)/3rd-party/pympistandard \
-	    --fort-std f90 \
 	    interface \
+	    --fort-std f90 \
 	    --prototype-files $(template_files)
 
 api_f90_generated.F90: $(template_files) $(OMPI_BINDINGS_GENERATOR)
@@ -185,25 +176,28 @@ api_f90_generated.F90: $(template_files) $(OMPI_BINDINGS_GENERATOR)
 	    --srcdir $(abs_top_srcdir) \
 	    --output $(abs_builddir)/$@ \
 	    fortran \
-	    $(gen_ts) \
         --pympistd-dir $(abs_top_srcdir)/3rd-party/pympistandard \
-	    --fort-std f90 \
 	    code \
+	    --fort-std f90 \
 	    --lang fortran \
 	    --prototype-files $(template_files)
 
 # Analogous checks to mpi_f08:
-# Verify parameter names and types against pympistandard.
-check-local:
+# Verify parameter names and types against pympistandard.  The generated
+# files are distributed, so under make distcheck they are in $(srcdir), not
+# in the build directory: look for them there if they are not here.  Do not
+# name the interface header with $<, which BSD make sets only in suffix
+# rules.  api_f90_generated.F90 is only built in TS builds, so it cannot be
+# a prerequisite.  mpi-ignore-tkr-removed-interfaces.h is made by
+# configure, in the build directory.
+check-local: mpi-ignore-tkr-interfaces-generated.h
 	@$(PYTHON) $(top_srcdir)/ompi/mpi/bindings/check_fortran_param_names.py \
 	    --label "mpi interface specifications and bindings" \
 	    --lang f90 \
 	    --pympistd-dir $(abs_top_srcdir)/3rd-party/pympistandard \
-	    mpi-ignore-tkr-interfaces-generated.h \
-	    mpi-ignore-tkr-interfaces.h \
-	    mpi-ignore-tkr-file-interfaces.h \
+	    `test -f mpi-ignore-tkr-interfaces-generated.h || echo '$(srcdir)/'`mpi-ignore-tkr-interfaces-generated.h \
 	    mpi-ignore-tkr-removed-interfaces.h \
-	    api_f90_generated.F90
+	    `test -f api_f90_generated.F90 || echo '$(srcdir)/'`api_f90_generated.F90
 
 #
 # Clean up generated and module files

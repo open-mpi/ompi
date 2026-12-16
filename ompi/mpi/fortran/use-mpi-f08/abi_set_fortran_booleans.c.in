@@ -24,6 +24,12 @@
  * The F08 bindings use direct memory access to preserve the exact bit patterns.
  */
 
+/*
+ * logical_true and logical_false (LOGICAL_PTR) are not converted:
+ * c_logical_true and c_logical_false are void *s to the native Fortran
+ * LOGICALs.  See "LOGICAL Arguments in use mpi_f08 Templates" in
+ * docs/developers/bindings.rst.
+ */
 PROTOTYPE VOID abi_set_fortran_booleans(INT logical_size, LOGICAL_PTR logical_true,
                                         LOGICAL_PTR logical_false)
 {
