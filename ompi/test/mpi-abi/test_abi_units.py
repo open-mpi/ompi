@@ -50,6 +50,7 @@ from _abi_installed import (
     _parse_c_header_typedef_names,
     _parse_c_signature,
 )
+from _abi_report import _result_totals, _summary_text
 from _abi_tables import (
     INSTALLED_FORTRAN_COMPILE_PROBES,
     INSTALLED_FORTRAN_RUNTIME_PROBES,
@@ -293,6 +294,74 @@ class ResultAggregationTests(unittest.TestCase):
         self.assertEqual(counts["mpif.h"], 1)
         self.assertEqual(counts["use mpi"], 1)
         self.assertEqual(counts["use mpi_f08"], 0)
+
+
+def _summary_report(fast=(), installed=(), cross=()):
+    """Return a minimal report object accepted by _summary_text()."""
+    def checks(results):
+        return [{"name": "check_{0}".format(index), "result": result,
+                 "skip_reason": None}
+                for index, result in enumerate(results)]
+    return {
+        "mode": "check-abi",
+        "result": "PASS",
+        "skip_reason": None,
+        "srcdir": "/src",
+        "builddir": "/build",
+        "tmpdir": "/tmp",
+        "tools": {"tools_marker": True},
+        "symbol_diagnostics": {"symbol_marker": True},
+        "fast_checks": checks(fast),
+        "installed_checks": checks(installed),
+        "cross_checks": checks(cross),
+        "cross_environment": None,
+        "summary": {
+            "apis_total": 0,
+            "api_classifications": {},
+            "api_test_status": {},
+            "constants_total": 0,
+            "constant_classifications": {},
+            "constant_test_status": {},
+            "language_coverage": {},
+        },
+    }
+
+
+class SummaryTextTests(unittest.TestCase):
+    def test_result_totals_span_all_sections(self):
+        report = _summary_report(fast=["PASS"],
+                                 installed=["PASS", "SKIP", "FAIL"],
+                                 cross=["XFAIL", "ERROR"])
+        total, ordered = _result_totals(report)
+        self.assertEqual(total, 6)
+        # The fixed categories always appear, in order, even when zero;
+        # anything else is appended after them.
+        self.assertEqual(ordered, [("PASS", 2), ("SKIP", 1), ("XFAIL", 1),
+                                   ("FAIL", 1), ("ERROR", 1)])
+
+    def test_result_totals_empty(self):
+        total, ordered = _result_totals(_summary_report())
+        self.assertEqual(total, 0)
+        self.assertEqual(ordered, [("PASS", 0), ("SKIP", 0), ("XFAIL", 0),
+                                   ("FAIL", 0)])
+
+    def test_verbose_gates_json_dumps_and_empty_sections(self):
+        report = _summary_report(installed=["PASS", "SKIP"])
+        quiet = _summary_text(report, verbose=False)
+        self.assertNotIn("tools_marker", quiet)
+        self.assertNotIn("symbol_marker", quiet)
+        self.assertNotIn("Fast checks:", quiet)
+        self.assertNotIn("Cross checks:", quiet)
+        self.assertIn("Installed checks:", quiet)
+        self.assertIn("VERBOSE=1", quiet)
+        self.assertIn("# TOTAL: 2", quiet)
+
+        loud = _summary_text(report, verbose=True)
+        self.assertIn("tools_marker", loud)
+        self.assertIn("symbol_marker", loud)
+        self.assertIn("Fast checks:\n  none", loud)
+        self.assertIn("Cross checks:\n  none", loud)
+        self.assertIn("# TOTAL: 2", loud)
 
 
 class CallbackCoverageAuditTests(unittest.TestCase):
