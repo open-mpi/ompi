@@ -145,8 +145,8 @@ int main(int argc, char **argv)
 
     test_init("opal_tsd_tracked_key_t");
 
-    /* before opal_init_util(), which creates tracked keys of its own, so that
-     * the key of this test is the last one */
+    /* while no other tracked key exists, so that each cycle creates and
+     * destroys the last key */
     cycle_the_last_key();
 
     if (OPAL_SUCCESS != opal_init_util(&argc, &argv)) {
