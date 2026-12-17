@@ -24,17 +24,17 @@ C Syntax
 
    int MPIX_Comm_create_keyval_x(MPI_Comm_copy_attr_function *comm_copy_attr_fn,
                                   MPI_Comm_delete_attr_function *comm_delete_attr_fn,
+                                  MPIX_Destructor_function *destructor_fn,
                                   int *comm_keyval,
-                                  void *extra_state,
-                                  MPIX_Destructor_function *destructor_fn)
+                                  void *extra_state)
 
 INPUT PARAMETERS
 ----------------
 
 * ``comm_copy_attr_fn`` : Copy callback function for ``comm_keyval`` (function).
 * ``comm_delete_attr_fn`` : Delete callback function for ``comm_keyval`` (function).
-* ``extra_state`` : Extra state passed to copy and delete callback functions.
 * ``destructor_fn`` : User-defined destructor invoked when the keyval is freed (function).
+* ``extra_state`` : Extra state passed to the copy, delete, and destructor callback functions.
 
 OUTPUT PARAMETERS
 -----------------

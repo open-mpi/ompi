@@ -24,17 +24,17 @@ C Syntax
 
    int MPIX_Win_create_keyval_x(MPI_Win_copy_attr_function *win_copy_attr_fn,
                                  MPI_Win_delete_attr_function *win_delete_attr_fn,
+                                 MPIX_Destructor_function *destructor_fn,
                                  int *win_keyval,
-                                 void *extra_state,
-                                 MPIX_Destructor_function *destructor_fn)
+                                 void *extra_state)
 
 INPUT PARAMETERS
 ----------------
 
 * ``win_copy_attr_fn`` : Copy callback function for ``win_keyval`` (function).
 * ``win_delete_attr_fn`` : Delete callback function for ``win_keyval`` (function).
-* ``extra_state`` : Extra state passed to copy and delete callback functions.
 * ``destructor_fn`` : User-defined destructor invoked when the keyval is freed (function).
+* ``extra_state`` : Extra state passed to the copy, delete, and destructor callback functions.
 
 OUTPUT PARAMETERS
 -----------------
