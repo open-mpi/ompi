@@ -83,10 +83,6 @@ config_h = \
 include ../Makefile.prototype_files
 template_files =${prototype_files:%=$(abs_top_srcdir)/ompi/mpi/fortran/use-mpi-f08/%}
 
-if OMPI_FORTRAN_HAVE_TS
-gen_ts = --generate-ts-suffix
-endif
-
 
 mpi-f08-interfaces-generated.h: $(template_files) $(OMPI_BINDINGS_GENERATOR)
 	$(OMPI_V_GEN) $(PYTHON) $(top_srcdir)/ompi/mpi/bindings/bindings.py \
@@ -94,7 +90,6 @@ mpi-f08-interfaces-generated.h: $(template_files) $(OMPI_BINDINGS_GENERATOR)
 	    --srcdir $(abs_top_srcdir) \
 	    --output $(abs_builddir)/$@ \
 	    fortran \
-	    $(gen_ts) \
 	    --pympistd-dir $(abs_top_srcdir)/3rd-party/pympistandard \
 	    --fort-std f08 \
 	    interface \

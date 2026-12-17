@@ -132,7 +132,9 @@ libopalutil_core_la_SOURCES = \
 # the timestamp alone and nothing recompiles. A tarball ships the
 # generated file, so only a developer tree needs to rebuild it; leaving
 # it alone also keeps it out of a VPATH build directory, which matters
-# because distclean would not remove it there.
+# because distclean would not remove it there.  Search every project,
+# not just the ones configure enables (it drops OSHMEM if it finds no
+# SPML), so the shipped file has the help text of all of them.
 if OPAL_DEVEL_BUILD
 show_help_content_deps = FORCE
 else
@@ -141,7 +143,7 @@ endif
 
 show_help_content.c: $(show_help_content_deps)
 	$(OMPI_V_GEN) subdirs=""; \
-	for dir in $(MCA_PROJECT_SUBDIRS); do \
+	for dir in $(MCA_PROJECT_DIST_SUBDIRS); do \
 	    subdirs="$(abs_top_srcdir)/$$dir $$subdirs"; \
 	done; \
 	$(PYTHON) $(abs_srcdir)/convert-help-files-to-c-code.py \
