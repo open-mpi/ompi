@@ -62,7 +62,7 @@ The user-defined reduction function *user_fn_x* has the signature:
 
    typedef void (MPIX_User_function_x)(void *invec,
                                         void *inoutvec,
-                                        size_t count,
+                                        MPI_Count count,
                                         MPI_Datatype datatype,
                                         void *extra_state);
 
@@ -72,7 +72,7 @@ This differs from the standard ``MPI_User_function`` in two ways:
   address).
 * An additional *extra_state* parameter is provided.
 
-The *count* parameter uses ``size_t`` to support large counts (big
+The *count* parameter is an ``MPI_Count`` to support large counts (big
 count). This is the only count representation supported by
 :ref:`MPIX_Op_create_x`; there is no small-count variant.
 
