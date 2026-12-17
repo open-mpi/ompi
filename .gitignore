@@ -409,6 +409,8 @@ opal/util/keyval/keyval_lex.c
 
 ompi/test/mpirun/async_modex_wireup
 ompi/test/mpirun/any_source_oneway
+ompi/test/mpirun/accelerator_cuda_gdrcopy
+ompi/test/mpirun/accelerator_cuda_gdrcopy_stub.so
 ompi/test/mpirun/coll_accelerator_host_bufs
 ompi/test/mpirun/comm_idup_overlap
 ompi/test/mpirun/late_first_contact
