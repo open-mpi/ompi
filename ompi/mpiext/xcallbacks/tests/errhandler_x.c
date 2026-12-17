@@ -20,6 +20,8 @@
  * 4. Error handlers work correctly when attached to their respective objects
  * 5. A comm error handler on MPI_COMM_WORLD / MPI_COMM_SELF is invoked
  *    correctly for errors raised without a handle
+ * 6. A session error handler can be created before MPI is initialized and
+ *    passed to MPI_Session_init
  */
 
 #include <stdio.h>
@@ -422,9 +424,77 @@ static int test_session_errhandler_x(int rank)
     return errors;
 }
 
+/* Test MPIX_Session_create_errhandler_x before MPI is initialized: a
+   Sessions-model program creates the error handler first and passes it
+   to MPI_Session_init */
+static int test_session_errhandler_x_preinit(void)
+{
+    MPI_Session session = MPI_SESSION_NULL;
+    MPI_Errhandler eh = MPI_ERRHANDLER_NULL;
+    extra_state_t state;
+    int rc, errors = 0;
+
+    /* Initialize extra state */
+    state.magic = STATE_MAGIC;
+    state.call_count = 0;
+    state.destructor_called = 0;
+
+    /* Create error handler with extended callback before any init */
+    rc = MPIX_Session_create_errhandler_x(session_errhandler_x, my_destructor,
+                                          &state, &eh);
+    if (MPI_SUCCESS != rc || MPI_ERRHANDLER_NULL == eh) {
+        fprintf(stderr, "Before MPI_Init: MPIX_Session_create_errhandler_x "
+                "failed (rc = %d)\n", rc);
+        return 1;
+    }
+
+    /* Create a session with the error handler */
+    rc = MPI_Session_init(MPI_INFO_NULL, eh, &session);
+    if (MPI_SUCCESS != rc) {
+        fprintf(stderr, "Before MPI_Init: MPI_Session_init failed "
+                "(rc = %d)\n", rc);
+        return 1;
+    }
+
+    /* Manually invoke the error handler */
+    MPI_Session_call_errhandler(session, MPI_ERR_OTHER);
+
+    /* Verify the callback was invoked */
+    if (state.call_count != 1) {
+        fprintf(stderr, "Before MPI_Init: Session error handler callback not "
+                "invoked (call_count = %d, expected 1)\n", state.call_count);
+        errors++;
+    }
+
+    /* The session still holds a reference, so freeing the handle must not
+       run the destructor yet */
+    MPI_Errhandler_free(&eh);
+    if (state.destructor_called) {
+        fprintf(stderr, "Before MPI_Init: Session destructor called "
+                "prematurely\n");
+        errors++;
+    }
+
+    /* Finalizing the session drops the last reference */
+    MPI_Session_finalize(&session);
+
+    /* Verify destructor was called exactly once */
+    if (state.destructor_called != 1) {
+        fprintf(stderr, "Before MPI_Init: Session destructor not called after "
+                "MPI_Session_finalize (destructor_called = %d)\n",
+                state.destructor_called);
+        errors++;
+    }
+
+    return errors;
+}
+
 int main(int argc, char **argv)
 {
     int rank, errors = 0;
+
+    /* Must run before MPI_Init */
+    errors += test_session_errhandler_x_preinit();
 
     MPI_Init(&argc, &argv);
     MPI_Comm_rank(MPI_COMM_WORLD, &rank);

@@ -39,10 +39,12 @@ PROTOTYPE ERROR_CLASS session_create_errhandler_x(SESSION_ERRHANDLER_FUNCTION_X 
 {
     ompi_errhandler_t *new_errhandler;
 
-    /* Error checking */
+    /* Error checking.  Like MPI_Session_create_errhandler, there is no
+       OMPI_ERR_INIT_FINALIZE check: a Sessions-model program must be
+       able to create the error handler before MPI_Session_init, which
+       takes it as an argument. */
 
     if (MPI_PARAM_CHECK) {
-        OMPI_ERR_INIT_FINALIZE(FUNC_NAME);
         if (NULL == function || NULL == errhandler) {
             return OMPI_ERRHANDLER_NOHANDLE_INVOKE(MPI_ERR_ARG,
                                           FUNC_NAME);

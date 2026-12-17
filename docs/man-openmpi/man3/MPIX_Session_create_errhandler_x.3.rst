@@ -58,6 +58,10 @@ attached to sessions. This is an extended version of
 passed to the error handler callback, plus a destructor function invoked
 when the error handler is freed.
 
+Like ``MPI_Session_create_errhandler``, this routine may be called
+before MPI is initialized, so that the error handler can be passed to
+``MPI_Session_init``.
+
 The user-defined error handling procedure
 ``session_errhandler_fn_x`` is called with the session (by value), error
 code, and the ``extra_state`` pointer provided at creation time. Unlike
