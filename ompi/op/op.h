@@ -67,9 +67,10 @@ typedef void (ompi_op_c_handler_fn_t)(const void *, void *, int *,
 typedef void (ompi_op_c_handler_bc_fn_t)(const void *, void *, size_t *,
                                          struct ompi_datatype_t **);
 /*
- * Proposed extended op_create_x only supports big count op function
+ * Proposed extended op_create_x only supports big count op function.
+ * Matches MPIX_User_function_x, which passes the count as MPI_Count.
  */
-typedef void (ompi_op_c_handler_x_fn_t)(const void *, void *, size_t,
+typedef void (ompi_op_c_handler_x_fn_t)(const void *, void *, MPI_Count,
                                         struct ompi_datatype_t *, void *);
 
 /**
@@ -648,7 +649,8 @@ static inline void ompi_op_reduce(ompi_op_t * op, const void *source,
             op->o_func.c_fn_bc(source, target, &full_count, &dtype);
         }
     } else {
-        op->o_func.c_x_fn(source, target, full_count, dtype, op->extra_state);
+        op->o_func.c_x_fn(source, target, (MPI_Count) full_count, dtype,
+                          op->extra_state);
     }
     return;
 }

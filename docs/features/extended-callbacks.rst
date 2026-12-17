@@ -16,6 +16,7 @@ extension:
 
 .. code-block:: c
 
+  #include <stdlib.h>
   #include <mpi.h>
   #include <mpi-ext.h>
 
@@ -23,7 +24,7 @@ extension:
       free(extra_state);
   }
 
-  void my_user_function_x(void *invec, void *inoutvec, size_t count,
+  void my_user_function_x(void *invec, void *inoutvec, MPI_Count count,
                           MPI_Datatype datatype, void *extra_state) {
       // Reduction operation using extra_state
   }
@@ -76,7 +77,7 @@ The extension provides the following C-only APIs:
 
 * :ref:`MPIX_Op_create_x` - Creates a user-defined reduction operation
   with extra state and a destructor callback. The user function
-  receives a ``size_t`` count parameter (big count support only).
+  receives an ``MPI_Count`` count parameter (big count support only).
 
 **Error handler creation:**
 
