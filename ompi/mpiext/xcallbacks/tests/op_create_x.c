@@ -14,8 +14,14 @@
  *
  * Verifies:
  * 1. User-defined op creation with extra_state
- * 2. extra_state is passed to the callback during reduction
- * 3. Destructor is invoked exactly once when op is freed
+ * 2. extra_state is passed to the callback by MPI_Reduce_local
+ * 3. MPI_Reduce and MPI_Allreduce with the op produce the right result
+ * 4. Destructor is invoked exactly once when op is freed
+ *
+ * Which processes invoke the op during a collective depends on the
+ * algorithm and the number of processes (with one process it may not be
+ * invoked at all), so per-rank call counts are only checked for
+ * MPI_Reduce_local.
  */
 
 #include <stdio.h>
@@ -70,7 +76,7 @@ static void my_destructor(void *extra_state)
 
 int main(int argc, char **argv)
 {
-    int rank, size, i;
+    int rank, size, i, total_count;
     int sendbuf[10], recvbuf[10];
     MPI_Op my_op = MPI_OP_NULL;
     extra_state_t state;
@@ -92,13 +98,36 @@ int main(int argc, char **argv)
         MPI_Abort(MPI_COMM_WORLD, 1);
     }
 
+    /* Test 1: MPI_Reduce_local always applies the op on the calling
+       process, so it checks callback delivery deterministically */
+    for (i = 0; i < 10; i++) {
+        sendbuf[i] = i;
+        recvbuf[i] = rank;
+    }
+    MPI_Reduce_local(sendbuf, recvbuf, 10, MPI_INT, my_op);
+
+    for (i = 0; i < 10; i++) {
+        if (recvbuf[i] != i + rank) {
+            fprintf(stderr, "Rank %d: MPI_Reduce_local result mismatch: "
+                    "recvbuf[%d] = %d, expected %d\n",
+                    rank, i, recvbuf[i], i + rank);
+            errors++;
+        }
+    }
+    if (state.call_count < 1) {
+        fprintf(stderr, "Rank %d: Op callback was never invoked in "
+                "MPI_Reduce_local\n", rank);
+        errors++;
+    }
+
     /* Initialize send buffer: each rank sends {rank, rank, ...} */
     for (i = 0; i < 10; i++) {
         sendbuf[i] = rank;
         recvbuf[i] = -1;  /* Initialize to detect untouched elements */
     }
+    state.call_count = 0;
 
-    /* Test 1: MPI_Reduce with the user-defined op */
+    /* Test 2: MPI_Reduce with the user-defined op */
     MPI_Reduce(sendbuf, recvbuf, 10, MPI_INT, my_op, 0, MPI_COMM_WORLD);
 
     /* Verify result on root */
@@ -112,14 +141,14 @@ int main(int argc, char **argv)
                 errors++;
             }
         }
+    }
 
-        /* On rank 0, the op should have been called (size-1) times
-         * in a typical tree-based reduce implementation, but this is
-         * implementation-dependent. Just verify it was called at least once. */
-        if (state.call_count < 1) {
-            fprintf(stderr, "Rank 0: Op callback was never invoked\n");
-            errors++;
-        }
+    /* With more than one process, some process must have invoked the op */
+    MPI_Allreduce(&state.call_count, &total_count, 1, MPI_INT, MPI_SUM,
+                  MPI_COMM_WORLD);
+    if (size > 1 && total_count < 1 && rank == 0) {
+        fprintf(stderr, "Rank 0: Op callback was never invoked in MPI_Reduce\n");
+        errors++;
     }
 
     /* Reset for next test */
@@ -129,7 +158,7 @@ int main(int argc, char **argv)
     }
     state.call_count = 0;
 
-    /* Test 2: MPI_Allreduce with the user-defined op */
+    /* Test 3: MPI_Allreduce with the user-defined op */
     MPI_Allreduce(sendbuf, recvbuf, 10, MPI_INT, my_op, MPI_COMM_WORLD);
 
     /* Every rank should see the same result */
@@ -143,13 +172,15 @@ int main(int argc, char **argv)
                 errors++;
             }
         }
+    }
 
-        /* Op should have been called at least once on every rank */
-        if (state.call_count < 1) {
-            fprintf(stderr, "Rank %d: Op callback was never invoked in Allreduce\n",
-                    rank);
-            errors++;
-        }
+    /* With more than one process, some process must have invoked the op */
+    MPI_Allreduce(&state.call_count, &total_count, 1, MPI_INT, MPI_SUM,
+                  MPI_COMM_WORLD);
+    if (size > 1 && total_count < 1 && rank == 0) {
+        fprintf(stderr, "Rank 0: Op callback was never invoked in "
+                "MPI_Allreduce\n");
+        errors++;
     }
 
     /* Verify destructor has NOT been called yet */
