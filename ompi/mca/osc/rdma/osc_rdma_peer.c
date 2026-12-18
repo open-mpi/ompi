@@ -42,6 +42,13 @@ static int ompi_osc_rdma_peer_btl_endpoint (struct ompi_osc_rdma_module_t *modul
     ompi_proc_t *proc = ompi_comm_peer_lookup (module->comm, peer_id);
     mca_bml_base_endpoint_t *bml_endpoint = mca_bml_base_get_endpoint(proc);
 
+    if (NULL == bml_endpoint) {
+        /* no BTL reaches this peer, so the BML has no endpoint for it */
+        opal_output_verbose(MCA_BASE_VERBOSE_ERROR, ompi_osc_base_framework.framework_output,
+                            "rank %d: no endpoint for peer %d", ompi_comm_rank(module->comm), peer_id);
+        return OMPI_ERR_UNREACH;
+    }
+
     if (module->use_accelerated_btl) {
         opal_output_verbose(MCA_BASE_VERBOSE_TRACE, ompi_osc_base_framework.framework_output,
                             "rank %d: accelerated btl search for peer %d",
