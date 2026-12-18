@@ -131,7 +131,7 @@ position_noncontig_LDADD = $(internal_ldadd)
 
 to_self_SOURCES = to_self.c datatype_corpus.c datatype_corpus.h
 to_self_LDFLAGS = $(common_ldflags)
-to_self_LDADD = $(mpi_ldadd)
+to_self_LDADD = $(mpi_ldadd) $(opal_dl_dlopen_LIBS)
 
 opt_desc_equiv_SOURCES = opt_desc_equiv.c datatype_corpus.c datatype_corpus.h
 opt_desc_equiv_LDFLAGS = $(common_ldflags)
