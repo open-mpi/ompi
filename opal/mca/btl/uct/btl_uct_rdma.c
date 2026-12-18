@@ -127,7 +127,10 @@ int mca_btl_uct_get(mca_btl_base_module_t *btl, mca_btl_base_endpoint_t *endpoin
 
     mca_btl_uct_context_lock(context);
 
-    if (size <= uct_btl->rdma_tl->uct_iface_attr.cap.get.max_bcopy) {
+    /* get_bcopy hands the data to a host-side copy, which cannot write device memory */
+    if (size <= uct_btl->rdma_tl->uct_iface_attr.cap.get.max_bcopy
+        && !((uct_btl->super.btl_flags & MCA_BTL_FLAGS_ACCELERATOR_GET)
+             && mca_btl_uct_is_device_address(local_address))) {
         ucs_status = uct_ep_get_bcopy(ep_handle, mca_btl_uct_get_unpack, local_address, size,
                                       remote_address, rkey.rkey, &comp->uct_comp);
     } else {

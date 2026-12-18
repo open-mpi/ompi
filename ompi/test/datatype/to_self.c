@@ -33,6 +33,7 @@
 
 #include <assert.h>
 #include <ctype.h>
+#include <dlfcn.h>
 #include <errno.h>
 #include <limits.h>
 #include <math.h>
@@ -172,6 +173,27 @@ static int min_work_bytes = 0;
 static int raw_timers = 0;
 static int validate = 0;
 
+/*
+ * --device-memory places the communication buffers in GPU memory.  The benchmark stays a plain MPI
+ * application with no build-time GPU dependency: the CUDA driver library is opened at run time and
+ * used only to allocate and release the buffers.  The data is never touched by the host, so only
+ * the communication tests are available in this mode.
+ */
+static int device_memory = 0;
+
+typedef struct {
+    int (*init)(unsigned int flags);
+    int (*device_get)(int *device, int ordinal);
+    int (*device_get_count)(int *count);
+    int (*primary_context_retain)(void **context, int device);
+    int (*context_set_current)(void *context);
+    int (*memory_alloc)(unsigned long long *pointer, size_t bytes);
+    int (*memory_free)(unsigned long long pointer);
+    int (*memory_set_bytes)(unsigned long long pointer, unsigned char value, size_t bytes);
+} device_api_t;
+
+static device_api_t device_api;
+
 typedef struct {
     const char *datatype;
     const char *operation;
@@ -270,6 +292,83 @@ static void print_options(FILE *stream, const char *option_name, const check_opt
 }
 
 /* Print the command-line syntax and the valid entries for both namespaces. */
+#define LOAD_DEVICE_FUNCTION(library, field, name)                                         \
+    do {                                                                                   \
+        void *symbol_address = dlsym((library), (name));                      \
+        if (NULL == symbol_address) {                                                      \
+            fprintf(stderr, "--device-memory: CUDA driver symbol %s not found\n", (name)); \
+            exit(1);                                                                       \
+        }                                                                                  \
+        memcpy(&device_api.field, &symbol_address, sizeof(symbol_address));                \
+    } while (0)
+
+/*
+ * Initialize the CUDA driver and make this process's device current.  It must run before MPI_Init
+ * so the accelerator framework finds a usable context.  The device is the node-local rank
+ * (OMPI_COMM_WORLD_LOCAL_RANK, 0 when absent) modulo the visible device count, so a launcher can
+ * place each process on its own GPU through CUDA_VISIBLE_DEVICES.
+ */
+static void device_runtime_init(void)
+{
+    void *library = dlopen("libcuda.so.1", RTLD_NOW | RTLD_GLOBAL);
+    const char *local_rank_string = getenv("OMPI_COMM_WORLD_LOCAL_RANK");
+    int local_rank = (NULL != local_rank_string) ? atoi(local_rank_string) : 0;
+    int device_count = 0, device = 0;
+    void *context = NULL;
+
+    if (NULL == library) {
+        fprintf(stderr, "--device-memory: unable to load the CUDA driver library\n");
+        exit(1);
+    }
+    LOAD_DEVICE_FUNCTION(library, init, "cuInit");
+    LOAD_DEVICE_FUNCTION(library, device_get, "cuDeviceGet");
+    LOAD_DEVICE_FUNCTION(library, device_get_count, "cuDeviceGetCount");
+    LOAD_DEVICE_FUNCTION(library, primary_context_retain, "cuDevicePrimaryCtxRetain");
+    LOAD_DEVICE_FUNCTION(library, context_set_current, "cuCtxSetCurrent");
+    LOAD_DEVICE_FUNCTION(library, memory_alloc, "cuMemAlloc_v2");
+    LOAD_DEVICE_FUNCTION(library, memory_free, "cuMemFree_v2");
+    LOAD_DEVICE_FUNCTION(library, memory_set_bytes, "cuMemsetD8_v2");
+
+    if ((0 != device_api.init(0)) || (0 != device_api.device_get_count(&device_count))
+        || (0 >= device_count)
+        || (0 != device_api.device_get(&device, local_rank % device_count))
+        || (0 != device_api.primary_context_retain(&context, device))
+        || (0 != device_api.context_set_current(context))) {
+        fprintf(stderr, "--device-memory: unable to set up the CUDA device\n");
+        exit(1);
+    }
+}
+
+/* Allocate a benchmark buffer in host or device memory according to --device-memory. */
+static void *benchmark_buffer_alloc(size_t bytes)
+{
+    unsigned long long device_pointer = 0;
+
+    if (!device_memory) {
+        return malloc(bytes);
+    }
+    if (0 == bytes) {
+        bytes = 1;
+    }
+    if (0 != device_api.memory_alloc(&device_pointer, bytes)) {
+        return NULL;
+    }
+    device_api.memory_set_bytes(device_pointer, 0, bytes);
+    return (void *) (uintptr_t) device_pointer;
+}
+
+static void benchmark_buffer_free(void *buffer)
+{
+    if (NULL == buffer) {
+        return;
+    }
+    if (device_memory) {
+        device_api.memory_free((unsigned long long) (uintptr_t) buffer);
+    } else {
+        free(buffer);
+    }
+}
+
 static void print_usage(FILE *stream, const char *program_name)
 {
     fprintf(stream,
@@ -281,7 +380,7 @@ static void print_usage(FILE *stream, const char *program_name)
 #endif
     fprintf(stream,
             " [--cycles=N] [--trials=N] [--warmups=N] [--min-work-bytes=N] [--raw-timers]"
-            " [--validate]\n");
+            " [--validate] [--device-memory]\n");
     fprintf(stream,
             "Defaults: --check=all --data=all --cycles=%d --trials=%d --warmups=%d "
             "--min-work-bytes=%d --send=ddt --recv=ddt\n",
@@ -289,6 +388,8 @@ static void print_usage(FILE *stream, const char *program_name)
 #if TO_SELF_HAVE_OMPI_INTERNALS
     fprintf(stream, "--dump prints committed datatype internals\n");
 #endif
+    fprintf(stream, "--device-memory allocates the communication buffers in GPU memory (CUDA driver\n"
+                    "           loaded at run time); only the communication tests run in this mode\n");
     fprintf(stream, "--raw-timers prints every trial after timing and whether the summary retained it\n");
     fprintf(stream, "--validate runs a short pack/unpack self-check against the by-hand reference,\n"
                     "           checks that a packed-endpoint signature type packs to the same stream,\n"
@@ -593,6 +694,8 @@ static int parse_args(int argc, char *argv[], test_mask_t *run_tests)
             raw_timers = 1;
         } else if (0 == strcmp(argv[i], "--validate")) {
             validate = 1;
+        } else if (0 == strcmp(argv[i], "--device-memory")) {
+            device_memory = 1;
         } else if (0 == strncmp(argv[i], "--send=", strlen("--send="))) {
             if (0 != parse_endpoint_option("--send", argv[i] + strlen("--send="),
                                            &send_endpoint)) {
@@ -629,6 +732,19 @@ static int parse_args(int argc, char *argv[], test_mask_t *run_tests)
     if ((ENDPOINT_PACKED == send_endpoint) && (ENDPOINT_PACKED == recv_endpoint)) {
         fprintf(stderr, "At least one communication endpoint must use the derived datatype\n");
         return -1;
+    }
+
+    if (device_memory) {
+        if (validate || (ENDPOINT_PACKED == send_endpoint) || (ENDPOINT_PACKED == recv_endpoint)) {
+            fprintf(stderr, "--device-memory supports neither --validate nor packed endpoints\n");
+            return -1;
+        }
+        /* Pack, unpack and the by-hand baselines read or write the buffers from the host. */
+        check_tests &= DO_COMMUNICATION_TESTS;
+        if (0 == check_tests) {
+            fprintf(stderr, "--device-memory runs only the communication checks\n");
+            return -1;
+        }
     }
 
     *run_tests = data_tests | check_tests;
@@ -1578,14 +1694,14 @@ static int do_test_for_ddt(test_mask_t doop, const char *datatype_name, MPI_Data
     sbuf_length = (source_span > packed_capacity) ? source_span : packed_capacity;
     rbuf_length = (recv_span > packed_capacity) ? recv_span : packed_capacity;
 
-    sbuf = (char *) malloc(sbuf_length);
-    rbuf = (char *) malloc(rbuf_length);
-    packed_buf = (char *) malloc(packed_capacity);
+    sbuf = (char *) benchmark_buffer_alloc(sbuf_length);
+    rbuf = (char *) benchmark_buffer_alloc(rbuf_length);
+    packed_buf = (char *) benchmark_buffer_alloc(packed_capacity);
     if ((NULL == sbuf) || (NULL == rbuf) || (NULL == packed_buf)) {
         fprintf(stderr, "Unable to allocate benchmark buffers\n");
-        free(sbuf);
-        free(rbuf);
-        free(packed_buf);
+        benchmark_buffer_free(sbuf);
+        benchmark_buffer_free(rbuf);
+        benchmark_buffer_free(packed_buf);
         MPI_Abort(MPI_COMM_WORLD, MPI_ERR_NO_MEM);
     }
 
@@ -1690,9 +1806,9 @@ static int do_test_for_ddt(test_mask_t doop, const char *datatype_name, MPI_Data
                                send.count, send.buffer, recv.datatype, recv.count, recv.buffer);
         }
     }
-    free(sbuf);
-    free(rbuf);
-    free(packed_buf);
+    benchmark_buffer_free(sbuf);
+    benchmark_buffer_free(rbuf);
+    benchmark_buffer_free(packed_buf);
     if (MPI_DATATYPE_NULL != packed_send_type) {
         MPI_Type_free(&packed_send_type);
     }
@@ -1733,6 +1849,14 @@ int main(int argc, char *argv[])
             MPI_Get_library_version(version, &version_len);
             printf("%s\n", version);
             return 0;
+        }
+    }
+
+    /* Every rank sees the command line; the device must be ready before MPI_Init. */
+    for (int i = 1; i < argc; i++) {
+        if (0 == strcmp(argv[i], "--device-memory")) {
+            device_memory = 1;
+            device_runtime_init();
         }
     }
 
