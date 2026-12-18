@@ -83,8 +83,12 @@ struct mca_btl_base_descriptor_t *mca_btl_uct_prepare_src(mca_btl_base_module_t 
     mca_btl_uct_base_frag_t *frag;
     void *data_ptr;
 
-    /* in place send fragment */
+    /* In place send fragments hand the user pointer to the host-side AM path, which reads it
+     * with the CPU. That is invalid for accelerator memory, so route it through the convertor
+     * like any buffer that needs packing: the convertor copies it out of the device into the
+     * fragment's host buffer. */
     if (OPAL_UNLIKELY(opal_convertor_need_buffers(convertor)
+                      || opal_convertor_on_device(convertor)
                       || total_size > uct_btl->super.btl_eager_limit)) {
         frag = (mca_btl_uct_base_frag_t *) mca_btl_uct_alloc(btl, endpoint, order, total_size,
                                                              flags);
@@ -199,7 +203,7 @@ int mca_btl_uct_send_frag(mca_btl_uct_module_t *uct_btl, mca_btl_uct_base_frag_t
             }
         } else {
             /* short message */
-            if (msg_size < uct_btl->am_tl->uct_iface_attr.cap.am.max_short) {
+            if (msg_size < (ssize_t) uct_btl->am_tl->uct_iface_attr.cap.am.max_short) {
                 ucs_status = uct_ep_am_short_iov(ep_handle, MCA_BTL_UCT_FRAG, frag->uct_iov, frag->uct_iov_count);
                 if (OPAL_LIKELY(UCS_OK == ucs_status)) {
                     uct_worker_progress(context->uct_worker);
