@@ -187,9 +187,17 @@ mca_btl_uct_register_mem(struct mca_btl_base_module_t *btl,
     mca_btl_uct_module_t *uct_module = (mca_btl_uct_module_t *) btl;
     mca_btl_uct_reg_t *reg;
     int access_flags = flags & MCA_BTL_REG_FLAG_ACCESS_ANY;
+    int rcache_flags = 0;
     int rc;
 
-    rc = uct_module->rcache->rcache_register(uct_module->rcache, base, size, 0, access_flags,
+#if OPAL_CUDA_GDR_SUPPORT
+    if (MCA_BTL_REG_FLAG_CUDA_GPU_MEM & flags) {
+        rcache_flags |= MCA_RCACHE_FLAGS_ACCELERATOR_MEM;
+    }
+#endif
+
+    rc = uct_module->rcache->rcache_register(uct_module->rcache, base, size, rcache_flags,
+                                             access_flags,
                                              (mca_rcache_base_registration_t **) &reg);
     if (OPAL_UNLIKELY(OPAL_SUCCESS != rc)) {
         return NULL;
@@ -439,7 +447,8 @@ mca_btl_uct_module_t mca_btl_uct_module_template = {
         /* set the default flags for this btl. uct provides us with rdma and both
          * fetching and non-fetching atomics (though limited to add and cswap) */
         .btl_flags = MCA_BTL_FLAGS_RDMA | MCA_BTL_FLAGS_ATOMIC_FOPS | MCA_BTL_FLAGS_ATOMIC_OPS
-                     | MCA_BTL_FLAGS_RDMA_REMOTE_COMPLETION | MCA_BTL_FLAGS_SEND,
+                     | MCA_BTL_FLAGS_RDMA_REMOTE_COMPLETION | MCA_BTL_FLAGS_SEND
+                     | MCA_BTL_FLAGS_ACCELERATOR_GET,
         .btl_atomic_flags = MCA_BTL_ATOMIC_SUPPORTS_ADD | MCA_BTL_ATOMIC_SUPPORTS_AND
                             | MCA_BTL_ATOMIC_SUPPORTS_OR | MCA_BTL_ATOMIC_SUPPORTS_XOR
                             | MCA_BTL_ATOMIC_SUPPORTS_CSWAP | MCA_BTL_ATOMIC_SUPPORTS_SWAP
