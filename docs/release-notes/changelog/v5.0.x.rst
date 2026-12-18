@@ -62,6 +62,10 @@ Open MPI Version v5.0.12rc1
 - Fixed OSC/UCX finalization ordering and handling of the origin datatype's
   true lower bound in the accumulate reduction fast path.
 
+- Fixed a race in ``osc/ucx`` that could cause a crash with
+  ``MPI_THREAD_MULTIPLE`` when one thread exited while another flushed
+  a window both threads had used.
+
 - Fixed nonblocking neighborhood collectives with duplicate Cartesian
   neighbors and error propagation when starting a collective round.
 
