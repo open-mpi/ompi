@@ -16,6 +16,7 @@
 #include "ompi/constants.h"
 #include "ompi/datatype/ompi_datatype.h"
 #include "ompi/mca/coll/base/base.h"
+#include "ompi/mca/coll/base/coll_base_util.h"
 #include "ompi/mca/coll/coll.h"
 #include "ompi/mca/pml/pml.h"
 
@@ -202,7 +203,7 @@ setup_gather_buffers_binomial(struct ompi_communicator_t   *comm,
          * packed bytes from all nodes including self.
          * rotate will occur after transfer during unpack.
          */
-        request->u.gather.gather_buf = (char *) malloc(request->u.gather.gather_bytes);
+        request->u.gather.gather_buf = (char *) ompi_coll_base_scratch_get(OMPI_COLL_BASE_SCRATCH_HOST, request->u.gather.gather_bytes);
         if (NULL == request->u.gather.gather_buf) {
             ret = OMPI_ERR_OUT_OF_RESOURCE; line = __LINE__; goto err_hdlr;
         }
@@ -226,7 +227,7 @@ setup_gather_buffers_binomial(struct ompi_communicator_t   *comm,
          */
         request->u.gather.gather_bytes=request->u.gather.packed_size * ((ptrdiff_t)bmtree->tree_numdescendants + 1);
 
-        request->u.gather.gather_buf = (char *) malloc(request->u.gather.gather_bytes);
+        request->u.gather.gather_buf = (char *) ompi_coll_base_scratch_get(OMPI_COLL_BASE_SCRATCH_HOST, request->u.gather.gather_bytes);
         if (NULL == request->u.gather.gather_buf) {
             ret = OMPI_ERR_OUT_OF_RESOURCE; line = __LINE__; goto err_hdlr;
         }
@@ -245,7 +246,7 @@ setup_gather_buffers_binomial(struct ompi_communicator_t   *comm,
         /* leaf nodes, allocate space to pack into and put from */
         request->u.gather.gather_bytes=request->u.gather.packed_size;
 
-        request->u.gather.gather_buf = (char *) malloc(request->u.gather.gather_bytes);
+        request->u.gather.gather_buf = (char *) ompi_coll_base_scratch_get(OMPI_COLL_BASE_SCRATCH_HOST, request->u.gather.gather_bytes);
         if (NULL == request->u.gather.gather_buf) {
             ret = OMPI_ERR_OUT_OF_RESOURCE; line = __LINE__; goto err_hdlr;
         }
@@ -302,7 +303,7 @@ setup_gather_buffers_linear(struct ompi_communicator_t   *comm,
          * root node, needs to allocate temp buffer to gather
          * packed bytes from all nodes including self.
          */
-        request->u.gather.gather_buf = (char *) malloc(request->u.gather.gather_bytes);
+        request->u.gather.gather_buf = (char *) ompi_coll_base_scratch_get(OMPI_COLL_BASE_SCRATCH_HOST, request->u.gather.gather_bytes);
         if (NULL == request->u.gather.gather_buf) {
             ret = OMPI_ERR_OUT_OF_RESOURCE; line = __LINE__; goto err_hdlr;
         }
@@ -322,7 +323,7 @@ setup_gather_buffers_linear(struct ompi_communicator_t   *comm,
     } else {
         /* non-root nodes, allocate space to pack into and put from */
         request->u.gather.gather_bytes=request->u.gather.packed_size;
-        request->u.gather.gather_buf = (char *) malloc(request->u.gather.gather_bytes);
+        request->u.gather.gather_buf = (char *) ompi_coll_base_scratch_get(OMPI_COLL_BASE_SCRATCH_HOST, request->u.gather.gather_bytes);
         if (NULL == request->u.gather.gather_buf) {
             ret = OMPI_ERR_OUT_OF_RESOURCE; line = __LINE__; goto err_hdlr;
         }
@@ -790,7 +791,7 @@ ompi_coll_portals4_gather_intra_binomial_top(const void *sbuf, size_t scount, st
 
 err_hdlr:
     if (NULL != request->u.gather.gather_buf)
-        free(request->u.gather.gather_buf);
+        ompi_coll_base_scratch_release(OMPI_COLL_BASE_SCRATCH_HOST, request->u.gather.gather_buf);
 
     ompi_coll_portals4_destroy_tree(&(portals4_module->cached_in_order_bmtree));
 
@@ -1076,7 +1077,7 @@ ompi_coll_portals4_gather_intra_linear_top(const void *sbuf, size_t scount, stru
 
 err_hdlr:
     if (NULL != request->u.gather.gather_buf)
-        free(request->u.gather.gather_buf);
+        ompi_coll_base_scratch_release(OMPI_COLL_BASE_SCRATCH_HOST, request->u.gather.gather_buf);
 
     opal_output(ompi_coll_base_framework.framework_output,
                 "%s:%4d:%4d\tError occurred ret=%d, rank %2d",
@@ -1128,7 +1129,7 @@ ompi_coll_portals4_gather_intra_binomial_bottom(struct ompi_communicator_t *comm
     }
 
     if (request->u.gather.free_after)
-        free(request->u.gather.gather_buf);
+        ompi_coll_base_scratch_release(OMPI_COLL_BASE_SCRATCH_HOST, request->u.gather.gather_buf);
 
     request->super.req_status.MPI_ERROR = OMPI_SUCCESS;
 
@@ -1143,7 +1144,7 @@ err_hdlr:
     request->super.req_status.MPI_ERROR = ret;
 
     if (request->u.gather.free_after)
-        free(request->u.gather.gather_buf);
+        ompi_coll_base_scratch_release(OMPI_COLL_BASE_SCRATCH_HOST, request->u.gather.gather_buf);
 
     opal_output(ompi_coll_base_framework.framework_output,
             "%s:%4d:%4d\tError occurred ret=%d, rank %2d",
@@ -1188,7 +1189,7 @@ ompi_coll_portals4_gather_intra_linear_bottom(struct ompi_communicator_t *comm,
     }
 
     if (request->u.gather.free_after)
-        free(request->u.gather.gather_buf);
+        ompi_coll_base_scratch_release(OMPI_COLL_BASE_SCRATCH_HOST, request->u.gather.gather_buf);
 
     request->super.req_status.MPI_ERROR = OMPI_SUCCESS;
 
@@ -1203,7 +1204,7 @@ err_hdlr:
     request->super.req_status.MPI_ERROR = ret;
 
     if (request->u.gather.free_after)
-        free(request->u.gather.gather_buf);
+        ompi_coll_base_scratch_release(OMPI_COLL_BASE_SCRATCH_HOST, request->u.gather.gather_buf);
 
     opal_output(ompi_coll_base_framework.framework_output,
             "%s:%4d:%4d\tError occurred ret=%d, rank %2d",

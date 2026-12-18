@@ -16,6 +16,7 @@
 #include "ompi/constants.h"
 #include "ompi/datatype/ompi_datatype.h"
 #include "ompi/mca/coll/base/base.h"
+#include "ompi/mca/coll/base/coll_base_util.h"
 #include "ompi/mca/coll/coll.h"
 #include "ompi/mca/pml/pml.h"
 
@@ -51,7 +52,7 @@ static int prepare_bcast_data (struct ompi_communicator_t *comm,
                     &(datatype->super), count,
                     buff, 0, &request->u.bcast.convertor);
             opal_convertor_get_packed_size(&request->u.bcast.convertor, &request->u.bcast.tmpsize);
-            request->u.bcast.tmpbuf = malloc(request->u.bcast.tmpsize);
+            request->u.bcast.tmpbuf = ompi_coll_base_scratch_get(OMPI_COLL_BASE_SCRATCH_HOST, request->u.bcast.tmpsize);
             if (OPAL_UNLIKELY(NULL == request->u.bcast.tmpbuf)) {
                 OBJ_DESTRUCT(&request->u.bcast.convertor);
                 return opal_stderr("malloc failed", __FILE__, __LINE__, OMPI_ERR_OUT_OF_RESOURCE);
@@ -75,7 +76,7 @@ static int prepare_bcast_data (struct ompi_communicator_t *comm,
             max_data = request->u.bcast.tmpsize;
             opal_convertor_get_packed_size(&request->u.bcast.convertor, &max_data);
 
-            request->u.bcast.tmpbuf = malloc(request->u.bcast.tmpsize);
+            request->u.bcast.tmpbuf = ompi_coll_base_scratch_get(OMPI_COLL_BASE_SCRATCH_HOST, request->u.bcast.tmpsize);
             if (OPAL_UNLIKELY(NULL == request->u.bcast.tmpbuf)) {
                 OBJ_DESTRUCT(&request->u.bcast.convertor);
                 return opal_stderr("malloc failed", __FILE__, __LINE__, OMPI_ERR_OUT_OF_RESOURCE);
@@ -133,7 +134,7 @@ static int post_bcast_data(	ompi_coll_portals4_request_t *request) {
                 return opal_stderr("opal_convertor_unpack failed", __FILE__, __LINE__, ret);
             }
         }
-        free(request->u.bcast.tmpbuf);
+        ompi_coll_base_scratch_release(OMPI_COLL_BASE_SCRATCH_HOST, request->u.bcast.tmpbuf);
     }
     return (OMPI_SUCCESS);
 }

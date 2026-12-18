@@ -106,7 +106,7 @@ mca_coll_basic_allreduce_inter(const void *sbuf, void *rbuf, size_t count,
             return OMPI_ERROR;
         }
         dsize = opal_datatype_span(&dtype->super, count, &gap);
-        tmpbuf = (char *) malloc(dsize);
+        tmpbuf = (char *) ompi_coll_base_scratch_get(OMPI_COLL_BASE_SCRATCH_HOST, dsize);
         if (NULL == tmpbuf) { err = OMPI_ERR_OUT_OF_RESOURCE; line = __LINE__; goto exit; }
         pml_buffer = tmpbuf - gap;
 
@@ -190,7 +190,7 @@ mca_coll_basic_allreduce_inter(const void *sbuf, void *rbuf, size_t count,
         ompi_coll_base_free_reqs(reqs, rsize - 1);
     }
     if (NULL != tmpbuf) {
-        free(tmpbuf);
+        ompi_coll_base_scratch_release(OMPI_COLL_BASE_SCRATCH_HOST, tmpbuf);
     }
 
     return err;
