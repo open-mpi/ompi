@@ -163,37 +163,67 @@ static uint8_t *mca_btl_uct_find_tl_modex(mca_btl_uct_md_modex_t *md_modex, mca_
     return NULL;
 }
 
-uint8_t *mca_btl_uct_find_modex(mca_btl_uct_modex_t *modex, mca_btl_uct_tl_t *tl, int *remote_module_index) {
+/*
+ * Walk the remote modex looking for a memory domain that offers the same transport as tl. When
+ * match_md_name is set only a remote memory domain with the same name as the local one qualifies;
+ * otherwise any remote memory domain that can receive connection requests does.
+ */
+static uint8_t *mca_btl_uct_search_modex(mca_btl_uct_modex_t *modex, mca_btl_uct_tl_t *tl,
+                                         bool match_md_name, int *remote_module_index)
+{
     uint8_t *modex_data = modex->data;
 
-    /* look for matching transport in the modex */
     for (int i = 0; i < modex->module_count; ++i) {
-        mca_btl_uct_md_modex_t *md_modex = (mca_btl_uct_md_modex_t *)modex_data;
+        mca_btl_uct_md_modex_t *md_modex = (mca_btl_uct_md_modex_t *) modex_data;
 
         BTL_VERBOSE(("found modex for md %s (remote module index %hu), searching for %s",
                      md_modex->md_name, md_modex->module_index, tl->uct_md->md_name));
 
-        if (0 != strcmp(tl->uct_md->md_name, md_modex->md_name)) {
-            /* modex belongs to a different module, skip it and continue */
-            modex_data += md_modex->size;
+        modex_data += md_modex->size;
+
+        if (match_md_name) {
+            if (0 != strcmp(tl->uct_md->md_name, md_modex->md_name)) {
+                /* modex belongs to a different module, skip it and continue */
+                continue;
+            }
+        } else if ((uint16_t) -1 == md_modex->module_index) {
+            /* the remote process did not instantiate this memory domain */
             continue;
         }
 
         uint8_t *tl_modex = mca_btl_uct_find_tl_modex(md_modex, tl);
         if (NULL == tl_modex) {
-            break;
+            continue;
         }
 
         if (NULL != remote_module_index) {
             *remote_module_index = md_modex->module_index;
         }
 
-        BTL_VERBOSE(("finished processing modex for %s", tl->uct_md->md_name));
+        BTL_VERBOSE(("finished processing modex for %s (remote md %s)", tl->uct_md->md_name,
+                     md_modex->md_name));
 
         return tl_modex;
     }
 
-    BTL_ERROR(("could not find modex for %s::%s", tl->uct_md->md_name, tl->uct_tl_name));
-
     return NULL;
+}
+
+uint8_t *mca_btl_uct_find_modex(mca_btl_uct_modex_t *modex, mca_btl_uct_tl_t *tl, int *remote_module_index) {
+    /* Prefer the remote memory domain with the same name: with several rails this keeps each local
+     * module paired with its namesake. Memory domain names are local device names (mlx5_0, mlx5_3,
+     * ...) and legitimately differ between processes, e.g. when every process is bound to its own
+     * NIC, so fall back to any remote memory domain offering the same transport (dc_mlx5, ...). */
+    uint8_t *tl_modex = mca_btl_uct_search_modex(modex, tl, /*match_md_name=*/true,
+                                                 remote_module_index);
+    if (NULL == tl_modex) {
+        tl_modex = mca_btl_uct_search_modex(modex, tl, /*match_md_name=*/false,
+                                            remote_module_index);
+    }
+
+    if (NULL == tl_modex) {
+        BTL_ERROR(("could not find modex for %s::%s", tl->uct_md->md_name, tl->uct_tl_name));
+    }
+
+    return tl_modex;
 }
