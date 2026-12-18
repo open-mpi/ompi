@@ -88,15 +88,17 @@ Open MPI Version v5.0.12rc1
   variable classes, and machine-readable release discovery.  Added a
   security policy and improved CI isolation and nightly tarball builds.
 
-- Updated bundled PMIx to v5.0.12, at commit
-  ``50fee98d945a5f39918ed44c5c0a853836a63151``.  This release hardens
-  session-directory and rendezvous-file handling against symbolic links
-  and files owned by other users, validates connecting peers and bounds
-  every step of the connection handshake, checks counts and types of
-  received data before using them, and takes the identity used for
-  publish, lookup and job-control cleanup from the connection rather
-  than the request.  It also includes fixes for zero-byte stdin
-  forwarding, repeated initialization and finalization, topology
+- Updated bundled PMIx to the ``v5.0`` branch at commit
+  ``3c757a77f654b4b55f2011c9894307d98b8713b3``, three commits past
+  v5.0.12.  The v5.0.12 release hardens session-directory and
+  rendezvous-file handling, validates connecting peers, bounds the
+  connection handshake, and takes publish, lookup and job-control
+  identity from the connection rather than the request.  The later
+  commits let a singleton's rank entry be reused when PRRTE registers
+  it, close a client's events before its socket so repeated spawns can
+  reuse the descriptor, and drop a stale recommonmark dependency from
+  the documentation build.  This also includes fixes for zero-byte
+  stdin forwarding, repeated initialization and finalization, topology
   ownership, process maps, IOF output directories, and compiler
   compatibility.  Corrected the PMIx branch setting in ``.gitmodules``
   from ``v4.2`` to ``v5.0`` to match the bundled release series used
