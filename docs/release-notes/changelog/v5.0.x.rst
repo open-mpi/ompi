@@ -104,8 +104,12 @@ Open MPI Version v5.0.12rc1
   from ``v4.2`` to ``v5.0`` to match the bundled release series used
   since Open MPI v5.0.3.
 
-- Bundled PRRTE remains v3.0.14, at commit
-  ``a99bf3a006ddc8609e85da8f8eef13ba6d27aaba``.
+- Updated bundled PRRTE to the ``v3.0`` branch at commit
+  ``4dd061e26aa2d6035d91c089773fd86a172e9914``, two commits past
+  v3.0.14 (``a99bf3a006ddc8609e85da8f8eef13ba6d27aaba``).  This removes
+  stale recommonmark dependencies from the documentation build and fixes
+  gcc 15 ``--enable-devel-check`` builds that failed on writes through
+  const string pointers in name handling.
 
 Open MPI Version v5.0.11
 ------------------------------
