@@ -35,6 +35,8 @@ SPHINX_OPTS       ?= -W --keep-going -j auto
 # However, it is necessary to list $(srcdir) when using wildcards.
 TEXT_SOURCE_FILES  = \
         $(srcdir)/license/*.txt
+TEMPLATE_SOURCE_FILES = \
+        $(srcdir)/_templates/*.html
 IMAGE_SOURCE_FILES = \
         $(srcdir)/openmpi_logo.png \
         $(srcdir)/installing-open-mpi/required-support-libraries-dependency-graph.png
@@ -74,6 +76,7 @@ EXTRA_DIST         = \
         man \
         $(SPHINX_CONFIG) \
         $(TEXT_SOURCE_FILES) \
+        $(TEMPLATE_SOURCE_FILES) \
         $(IMAGE_SOURCE_FILES) \
         $(RST_SOURCE_FILES)
 
@@ -988,6 +991,7 @@ $(ALL_MAN_BUILT): $(builddir)/prrte-rst-content
 $(ALL_MAN_BUILT): $(builddir)/schizo-ompi-rst-content/schizo-ompi-cli.rstxt
 $(ALL_MAN_BUILT): $(RST_SOURCE_FILES) $(IMAGE_SOURCE_FILES)
 $(ALL_MAN_BUILT): $(TEXT_SOURCE_FILES) $(SPHINX_CONFIG) $(EXTRA_HTML_FILES)
+$(ALL_MAN_BUILT): $(TEMPLATE_SOURCE_FILES)
 
 # Render the RST source into both 1) full HTML docs and 2) nroff man
 # pages.
@@ -1028,7 +1032,7 @@ $(ALL_MAN_BUILT): $(TEXT_SOURCE_FILES) $(SPHINX_CONFIG) $(EXTRA_HTML_FILES)
 $(ALL_MAN_BUILT):
 	$(OMPI_V_SPHINX_COPYRST) if test "$(srcdir)" != "$(builddir)"; then \
 	    len=`echo "$(srcdir)/" | wc -c`; \
-	    for file in $(RST_SOURCE_FILES) $(IMAGE_SOURCE_FILES) $(TEXT_SOURCE_FILES) $(EXTRA_HTML_FILES) $(SPHINX_CONFIG); do \
+	    for file in $(RST_SOURCE_FILES) $(IMAGE_SOURCE_FILES) $(TEXT_SOURCE_FILES) $(TEMPLATE_SOURCE_FILES) $(EXTRA_HTML_FILES) $(SPHINX_CONFIG); do \
 	        dir=`dirname $$file | cut -c$$len-`; \
 	        if test -z "$$dir"; then \
 	            dir=.; \
@@ -1066,7 +1070,7 @@ clean-local:
 	rm -rf prrte-rst-content schizo-ompi-rst-content
 	if test "$(srcdir)" != "$(builddir)"; then \
 	    len=`echo "$(srcdir)/" | wc -c`; \
-	    for file in $(RST_SOURCE_FILES) $(IMAGE_SOURCE_FILES) $(TEXT_SOURCE_FILES) $(EXTRA_HTML_FILES) $(SPHINX_CONFIG); do \
+	    for file in $(RST_SOURCE_FILES) $(IMAGE_SOURCE_FILES) $(TEXT_SOURCE_FILES) $(TEMPLATE_SOURCE_FILES) $(EXTRA_HTML_FILES) $(SPHINX_CONFIG); do \
 	        dir=`dirname $$file | cut -c$$len-`; \
 	        if test -z "$$dir"; then \
 	            rm -rf `basename $$file`; \
