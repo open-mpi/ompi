@@ -397,27 +397,31 @@ static void ompi_osc_rdma_put_complete (struct mca_btl_base_module_t *btl, struc
                                         void *context, void *data, int status)
 {
     ompi_osc_rdma_sync_t *sync = (ompi_osc_rdma_sync_t *) context;
+    ompi_osc_rdma_request_t *request = NULL;
 
     assert (OPAL_SUCCESS == status);
 
     /* the lowest bit is used as a flag indicating this put operation has a request */
     if ((intptr_t) context & 0x1) {
-        ompi_osc_rdma_request_t *request = (ompi_osc_rdma_request_t *) ((intptr_t) context & ~1);
+        request = (ompi_osc_rdma_request_t *) ((intptr_t) context & ~1);
         sync = request->sync;
-
-        if (0 == OPAL_THREAD_ADD_FETCH32 (&request->outstanding_requests, -1)) {
-            /* NTH -- TODO: better error handling */
-            ompi_osc_rdma_request_complete (request, status);
-        }
     }
 
     OSC_RDMA_VERBOSE(status ? MCA_BASE_VERBOSE_ERROR : MCA_BASE_VERBOSE_TRACE, "btl put complete on sync %p. local "
                      "address %p. opal status %d", (void *) sync, local_address, status);
 
+    /* release the staging buffer before completing the request: completion can
+     * run accumulate cleanup, which blocks on an atomic that needs a buffer from
+     * the same fragment */
     if (data) {
         ompi_osc_rdma_frag_complete ((ompi_osc_rdma_frag_t *) data);
     } else if (local_handle) {
         ompi_osc_rdma_deregister (sync->module, local_handle);
+    }
+
+    if (request && 0 == OPAL_THREAD_ADD_FETCH32 (&request->outstanding_requests, -1)) {
+        /* NTH -- TODO: better error handling */
+        ompi_osc_rdma_request_complete (request, status);
     }
 
     ompi_osc_rdma_sync_rdma_dec (sync);
@@ -428,27 +432,29 @@ static void ompi_osc_rdma_put_complete_flush (struct mca_btl_base_module_t *btl,
                                               void *context, void *data, int status)
 {
     ompi_osc_rdma_module_t *module = (ompi_osc_rdma_module_t *) context;
+    ompi_osc_rdma_request_t *request = NULL;
 
     assert (OPAL_SUCCESS == status);
 
     /* the lowest bit is used as a flag indicating this put operation has a request */
     if ((intptr_t) context & 0x1) {
-        ompi_osc_rdma_request_t *request = (ompi_osc_rdma_request_t *) ((intptr_t) context & ~1);
+        request = (ompi_osc_rdma_request_t *) ((intptr_t) context & ~1);
         module = request->module;
-
-        if (0 == OPAL_THREAD_ADD_FETCH32 (&request->outstanding_requests, -1)) {
-            /* NTH -- TODO: better error handling */
-            ompi_osc_rdma_request_complete (request, status);
-        }
     }
 
     OSC_RDMA_VERBOSE(status ? MCA_BASE_VERBOSE_ERROR : MCA_BASE_VERBOSE_TRACE, "btl put complete on module %p. local "
                      "address %p. opal status %d", (void *) module, local_address, status);
 
+    /* release the staging buffer first, see ompi_osc_rdma_put_complete() */
     if (data) {
         ompi_osc_rdma_frag_complete ((ompi_osc_rdma_frag_t *) data);
     } else if (local_handle) {
         ompi_osc_rdma_deregister (module, local_handle);
+    }
+
+    if (request && 0 == OPAL_THREAD_ADD_FETCH32 (&request->outstanding_requests, -1)) {
+        /* NTH -- TODO: better error handling */
+        ompi_osc_rdma_request_complete (request, status);
     }
 }
 
