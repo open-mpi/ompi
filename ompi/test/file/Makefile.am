@@ -9,11 +9,12 @@
 # SPDX-License-Identifier: BSD-3-Clause-Open-MPI
 #
 
-# These are single-process OMPIO MPI_File info tests.  Each calls
+# These are single-process OMPIO MPI_File tests.  Each calls
 # MPI_Init and performs all of its I/O on MPI_COMM_SELF, so they need no
-# launcher and can run as part of 'make check'.  They exercise the OMPIO
-# MPI_Info hint reporting required by MPI-5.0 sec. 15.2.8 (Open MPI issue
-# #13367).
+# launcher and can run as part of 'make check'.  The info tests exercise
+# the OMPIO MPI_Info hint reporting required by MPI-5.0 sec. 15.2.8 (Open
+# MPI issue #13367); file_datarep exercises the named data representations
+# required by MPI-5.0 (Open MPI issue #14012).
 
 # Make "make check" work in an uninstalled --enable-mca-dso build tree
 include $(top_srcdir)/Makefile.mca-dso-check
@@ -22,7 +23,8 @@ check_PROGRAMS = \
         file_info_defaults \
         file_info_hints \
         file_info_set_view \
-        file_info_memkind
+        file_info_memkind \
+        file_datarep
 TESTS = $(check_PROGRAMS)
 
 common_headers = ompio_file_info_common.h
@@ -68,7 +70,13 @@ file_info_memkind_SOURCES = file_info_memkind.c $(common_headers)
 file_info_memkind_LDFLAGS = $(common_ldflags)
 file_info_memkind_LDADD = $(common_ldadd)
 
+# The named data representations required by MPI-5.0 (Open MPI
+# issue #14012).  Self-contained: it shares no helpers with the info tests.
+file_datarep_SOURCES = file_datarep.c
+file_datarep_LDFLAGS = $(common_ldflags)
+file_datarep_LDADD = $(common_ldadd)
+
 distclean-local:
 	rm -rf *.dSYM .deps .libs *.la *.lo *.log *.o *.trs \
 		file_info_defaults file_info_hints file_info_set_view \
-		file_info_memkind Makefile
+		file_info_memkind file_datarep Makefile
