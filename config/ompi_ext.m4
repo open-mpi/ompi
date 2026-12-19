@@ -261,7 +261,8 @@ EOF
                                                   [OMPI_MPIEXT_MPIFH],
                                                   [OMPI_MPIEXT_USEMPI],
                                                   [OMPI_MPIEXT_USEMPIF08],
-                                                  [OMPI_MPIEXT_ARCHIVE])])])
+                                                  [OMPI_MPIEXT_ARCHIVE],
+                                                  [OMPI_MPIEXT_C_ABI])])])
 
     ###############
     # C Bindings
@@ -347,6 +348,11 @@ EOF
     OMPI_EXT_MAKE_DIR_LIST(OMPI_MPIEXT_ALL_SUBDIRS, $OMPI_MPIEXT_ALL)
 
     OMPI_EXT_MAKE_LISTS(OMPI_MPIEXT_C, $OMPI_MPIEXT_C, $OMPI_MPIEXT_ARCHIVE, c, c)
+    # Only extensions that provide a standard-ABI flavor of their C
+    # bindings (c/libmpiext_<ext>_abi.la) are linked into libmpi_abi.
+    # The Open MPI-ABI flavor must never go there: it expects Open MPI
+    # handles, not standard-ABI handles.
+    OMPI_EXT_MAKE_LISTS(OMPI_MPIEXT_C_ABI, $OMPI_MPIEXT_C_ABI, $OMPI_MPIEXT_ARCHIVE, c, abi)
     OMPI_EXT_MAKE_LISTS(OMPI_MPIEXT_MPIFH, $OMPI_MPIEXT_MPIFH, $OMPI_MPIEXT_ARCHIVE, mpif-h, mpifh)
     OMPI_EXT_MAKE_LISTS(OMPI_MPIEXT_USEMPI, $OMPI_MPIEXT_USEMPI, $OMPI_MPIEXT_ARCHIVE, use-mpi, usempi)
     OMPI_EXT_MAKE_LISTS(OMPI_MPIEXT_USEMPIF08, $OMPI_MPIEXT_USEMPIF08, $OMPI_MPIEXT_ARCHIVE, use-mpi-f08, usempif08)
@@ -369,7 +375,8 @@ EOF
 #                                     (4) mpifh_components_variable,
 #                                     (5) usempi_components_variable,
 #                                     (6) usempif08_components_variable,
-#                                     (7) archive_components_variable)
+#                                     (7) archive_components_variable,
+#                                     (8) c_abi_components_variable)
 #
 # - component_name is a single, naked string (no prefix)
 # - all others are naked component names (e.g., "example").  If an
@@ -389,7 +396,7 @@ AC_DEFUN([EXT_CONFIGURE_M4_CONFIG_COMPONENT],[
     OMPI_MPIEXT_$1_CONFIG([should_build=${should_build}], [should_build=0])
 
     AS_IF([test $should_build -eq 1],
-          [EXT_PROCESS_COMPONENT([$1], [$2], [$3], [$4], [$5], [$6], [$7])],
+          [EXT_PROCESS_COMPONENT([$1], [$2], [$3], [$4], [$5], [$6], [$7], [$8])],
           [EXT_PROCESS_DEAD_COMPONENT([$1], [$2])])
 
     m4_ifdef([OMPI_MPIEXT_$1_POST_CONFIG],
@@ -410,7 +417,8 @@ AC_DEFUN([EXT_CONFIGURE_M4_CONFIG_COMPONENT],[
 #                                       (4) mpifh_components_variable,
 #                                       (5) usempi_components_variable,
 #                                       (6) usempif08_components_variable,
-#                                       (7) archive_components_variable)
+#                                       (7) archive_components_variable,
+#                                       (8) c_abi_components_variable)
 #
 # C bindings are mandatory.  Other bindings are optional / built if
 # they are found.  Here's the files that the m4 expects:
@@ -422,6 +430,10 @@ AC_DEFUN([EXT_CONFIGURE_M4_CONFIG_COMPONENT],[
 #   <includedir>/openmpi/mpiext/mpiext_<component>_c.h and is included in
 #   mpi_ext.h
 # - c/libmpiext_<component>.la: convneience library slurped into libmpi.la
+# - c/libmpiext_<component>_abi.la: optional convenience library with
+#   standard-ABI flavored C bindings, slurped into libmpi_abi.la.  Only
+#   used if the extension defines OMPI_MPIEXT_<component>_HAVE_STANDARD_ABI
+#   as 1; otherwise the extension is not available in libmpi_abi.la.
 #
 # mpi.f.h:
 # - mpif-h/mpiext_<component>_mpifh.h: is installed to
@@ -716,6 +728,13 @@ EOF
              [have_object=1])
     if test $have_object -ne 0; then
         $7="$$7 $component"
+    fi
+
+    m4_ifdef([OMPI_MPIEXT_]$1[_HAVE_STANDARD_ABI],
+             [have_standard_abi=OMPI_MPIEXT_$1_HAVE_STANDARD_ABI],
+             [have_standard_abi=0])
+    if test $have_standard_abi -ne 0; then
+        $8="$$8 $component"
     fi
 
     # now add the flags that were set in the environment variables
