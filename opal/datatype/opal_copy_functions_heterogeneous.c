@@ -488,7 +488,7 @@ static inline
 void
 ldbl_to_f128(unsigned char *f128_buf_to, const unsigned char *ldbl_buf_from, ssize_t count, int from_arch, ptrdiff_t from_extent)
 {
-#if defined(HAVE__FLOAT128) || defined(HAVE___FLOAT128)
+#if OPAL_HAVE_FLOAT128
     int ldbl_is_aligned;
 
     ldbl_is_aligned = 1;
@@ -506,19 +506,11 @@ ldbl_to_f128(unsigned char *f128_buf_to, const unsigned char *ldbl_buf_from, ssi
         f128_is_aligned = 0;
     }
 
-#if defined(HAVE__FLOAT128)
-    _Float128 f128;
-#elif defined(HAVE___FLOAT128)
-    __float128 f128;
-#endif
+    opal_float128_t f128;
 
     do {
         if (ldbl_is_aligned && f128_is_aligned) {
-#if defined(HAVE__FLOAT128)
-            *(_Float128*)f128_buf_to = *(long double*)ldbl_buf_from;
-#elif defined(HAVE___FLOAT128)
-            *(__float128*)f128_buf_to = *(long double*)ldbl_buf_from;
-#endif
+            *(opal_float128_t*)f128_buf_to = *(long double*)ldbl_buf_from;
         } else {
             long double ldbl;
             memcpy(&ldbl, ldbl_buf_from, sizeof(ldbl));
@@ -530,7 +522,7 @@ ldbl_to_f128(unsigned char *f128_buf_to, const unsigned char *ldbl_buf_from, ssi
         f128_buf_to += sizeof(f128);
         count--;
     } while (count > 0);
-#else  /* defined(HAVE__FLOAT128) || defined(HAVE___FLOAT128) */
+#else  /* OPAL_HAVE_FLOAT128 */
     if (LDBL_IS_F64(from_arch)) {
         f64_to_f128(f128_buf_to, ldbl_buf_from, count, from_extent);
     } else if (LDBL_IS_F80(from_arch)) {
@@ -550,7 +542,7 @@ ldbl_to_f128(unsigned char *f128_buf_to, const unsigned char *ldbl_buf_from, ssi
             count--;
         } while (count > 0);
     }
-#endif  /* defined(HAVE__FLOAT128) || defined(HAVE___FLOAT128) */
+#endif  /* OPAL_HAVE_FLOAT128 */
 }
 
 // f128_to_ldbl (copies a float128(local_endian) to a long double(to_arch format))
@@ -558,7 +550,7 @@ static inline
 void
 f128_to_ldbl(unsigned char *ldbl_buf_to, const unsigned char *f128_buf_from, ssize_t count, int to_arch, ptrdiff_t to_extent)
 {
-#if defined(HAVE__FLOAT128) || defined(HAVE___FLOAT128) 
+#if OPAL_HAVE_FLOAT128
     int ldbl_is_aligned;
 
     ldbl_is_aligned = 1;
@@ -576,19 +568,11 @@ f128_to_ldbl(unsigned char *ldbl_buf_to, const unsigned char *f128_buf_from, ssi
         f128_is_aligned = 0;
     }
 
-#if defined(HAVE__FLOAT128)
-    _Float128 f128;
-#elif defined(HAVE___FLOAT128) 
-    __float128 f128;
-#endif
+    opal_float128_t f128;
 
     do {
         if (ldbl_is_aligned && f128_is_aligned) {
-#if defined(HAVE__FLOAT128)
-            *(long double*)ldbl_buf_to = *(_Float128*)f128_buf_from;
-#elif defined(HAVE___FLOAT128) 
-            *(long double*)ldbl_buf_to = *(__float128*)f128_buf_from;
-#endif
+            *(long double*)ldbl_buf_to = *(opal_float128_t*)f128_buf_from;
         } else {
             long double ldbl;
             memcpy(&f128, f128_buf_from, sizeof(f128));
@@ -600,7 +584,7 @@ f128_to_ldbl(unsigned char *ldbl_buf_to, const unsigned char *f128_buf_from, ssi
         f128_buf_from += sizeof(f128);
         count--;
     } while (count > 0);
-#else  /* defined(HAVE__FLOAT128) || defined(HAVE___FLOAT128) */
+#else  /* OPAL_HAVE_FLOAT128 */
     if (LDBL_IS_F64(to_arch)) {
         f128_to_f64(ldbl_buf_to, f128_buf_from, count, to_extent);
     } else if (LDBL_IS_F80(to_arch)) {
@@ -620,7 +604,7 @@ f128_to_ldbl(unsigned char *ldbl_buf_to, const unsigned char *f128_buf_from, ssi
             count--;
         } while (count > 0);
     }
-#endif  /* defined(HAVE__FLOAT128) || defined(HAVE___FLOAT128) */
+#endif  /* OPAL_HAVE_FLOAT128 */
 }
 
 /*
@@ -1046,10 +1030,8 @@ COPY_TYPE_HETEROGENEOUS(float12, opal_short_float_t)
 #    define copy_float12_heterogeneous NULL
 #endif
 
-#if defined(HAVE__FLOAT128) && SIZEOF__FLOAT128 == 16
-COPY_TYPE_HETEROGENEOUS(float16, _Float128)
-#elif defined(HAVE___FLOAT128) && SIZEOF___FLOAT128 == 16
-COPY_TYPE_HETEROGENEOUS(float16, __float128)
+#if OPAL_HAVE_FLOAT128
+COPY_TYPE_HETEROGENEOUS(float16, opal_float128_t)
 #elif defined(HAVE_SHORT_FLOAT) && SIZEOF_SHORT_FLOAT == 16
 COPY_TYPE_HETEROGENEOUS(float16, short float)
 #elif SIZEOF_FLOAT == 16
@@ -1080,10 +1062,8 @@ COPY_2SAMETYPE_HETEROGENEOUS(double_complex, double)
 
 COPY_2SAMETYPE_HETEROGENEOUS_INTERNAL(long_double_complex, long double, 1)
 
-#if defined(HAVE__FLOAT128) && defined(HAVE__FLOAT128__COMPLEX)
-COPY_2SAMETYPE_HETEROGENEOUS_INTERNAL(float128_complex, _Float128, 1)
-#elif defined(HAVE___FLOAT128) && defined(HAVE___FLOAT128__COMPLEX)
-COPY_2SAMETYPE_HETEROGENEOUS_INTERNAL(float128_complex, __float128, 1)
+#if OPAL_HAVE_FLOAT128_COMPLEX
+COPY_2SAMETYPE_HETEROGENEOUS_INTERNAL(float128_complex, opal_float128_t, 1)
 #else
 /* #error No _Float128 _Complex support available */
 #    define copy_float128_complex_heterogeneous NULL

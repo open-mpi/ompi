@@ -43,6 +43,20 @@ headers = \
 
 noinst_LTLIBRARIES = libdatatype.la
 
+# opal_datatype_pack.c and opal_datatype_unpack.c instantiate large
+# families of macros, and compiling them takes far more memory than any
+# other file in this directory.  On a memory-constrained build host a
+# "make -jN" that compiles both at the same time (while all the other
+# jobs are running as well) can run the compiler out of memory.  Make
+# each of these files depend on the previous one so that they are
+# compiled one after the other, without serializing the rest of the
+# directory.  A plain prerequisite is used, rather than an order-only
+# one, because the latter is a GNU make extension and the build has to
+# work with BSD make.  The only side effect is that a change to a file
+# also rebuilds the files listed after it.  If another file in this
+# directory becomes just as heavy, add it to the end of this chain.
+opal_datatype_unpack.lo: opal_datatype_pack.lo
+
 # these sources will be compiled with the normal CFLAGS only
 libdatatype_la_SOURCES = \
         opal_convertor.c \

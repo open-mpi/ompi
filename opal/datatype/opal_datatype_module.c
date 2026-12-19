@@ -171,10 +171,8 @@ OPAL_DECLSPEC const size_t opal_datatype_local_sizes[OPAL_DATATYPE_MAX_PREDEFINE
     [OPAL_DATATYPE_WCHAR] = sizeof(wchar_t),
     [OPAL_DATATYPE_LONG] = sizeof(long),
     [OPAL_DATATYPE_UNSIGNED_LONG] = sizeof(unsigned long),
-#if defined(HAVE__FLOAT128) && defined(HAVE__FLOAT128__COMPLEX)
-    [OPAL_DATATYPE_FLOAT128_COMPLEX] = sizeof(_Float128 _Complex),
-#elif defined(HAVE___FLOAT128) && defined(HAVE___FLOAT128__COMPLEX)
-    [OPAL_DATATYPE_FLOAT128_COMPLEX] = sizeof(__float128 _Complex),
+#if OPAL_HAVE_FLOAT128_COMPLEX
+    [OPAL_DATATYPE_FLOAT128_COMPLEX] = sizeof(opal_float128_complex_t),
 #else
     [OPAL_DATATYPE_FLOAT128_COMPLEX] = 32, /* typical sizeof(_Float128 _Complex) */
 #endif
@@ -188,12 +186,9 @@ _Static_assert(sizeof(long double _Complex) <= OPAL_DATATYPE_MAX_PREDEFINED_SIZE
                "OPAL_DATATYPE_MAX_PREDEFINED_SIZE too small for long double _Complex");
 _Static_assert(OPAL_SIZEOF_FLOAT16 <= OPAL_DATATYPE_MAX_PREDEFINED_SIZE,
                "OPAL_DATATYPE_MAX_PREDEFINED_SIZE too small for FLOAT16");
-#if defined(HAVE__FLOAT128) && defined(HAVE__FLOAT128__COMPLEX)
-_Static_assert(sizeof(_Float128 _Complex) <= OPAL_DATATYPE_MAX_PREDEFINED_SIZE,
-               "OPAL_DATATYPE_MAX_PREDEFINED_SIZE too small for _Float128 _Complex");
-#elif defined(HAVE___FLOAT128) && defined(HAVE___FLOAT128__COMPLEX)
-_Static_assert(sizeof(__float128 _Complex) <= OPAL_DATATYPE_MAX_PREDEFINED_SIZE,
-               "OPAL_DATATYPE_MAX_PREDEFINED_SIZE too small for __float128 _Complex");
+#if OPAL_HAVE_FLOAT128_COMPLEX
+_Static_assert(sizeof(opal_float128_complex_t) <= OPAL_DATATYPE_MAX_PREDEFINED_SIZE,
+               "OPAL_DATATYPE_MAX_PREDEFINED_SIZE too small for the quad-precision complex type");
 #endif
 
 /*

@@ -262,10 +262,8 @@ COPY_TYPE(float_12, opal_short_float_t, 1)
 #    define copy_float_12 NULL
 #endif
 
-#if defined(HAVE__FLOAT128) && SIZEOF__FLOAT128 == 16
-COPY_TYPE(float_16, _Float128, 1)
-#elif defined(HAVE___FLOAT128) && SIZEOF___FLOAT128 == 16
-COPY_TYPE(float_16, __float128, 1)
+#if OPAL_HAVE_FLOAT128
+COPY_TYPE(float_16, opal_float128_t, 1)
 #elif defined(HAVE_SHORT_FLOAT) && SIZEOF_SHORT_FLOAT == 16
 COPY_TYPE(float_16, short float, 1)
 #elif SIZEOF_FLOAT == 16
@@ -296,10 +294,8 @@ COPY_TYPE(double_complex, double _Complex, 1)
 
 COPY_TYPE(long_double_complex, long double _Complex, 1)
 
-#if defined(HAVE__FLOAT128) && defined(HAVE__FLOAT128__COMPLEX)
-COPY_TYPE(float128_complex, _Float128 _Complex, 1)
-#elif defined(HAVE___FLOAT128) && defined(HAVE___FLOAT128__COMPLEX)
-COPY_TYPE(float128_complex, __float128 _Complex, 1)
+#if OPAL_HAVE_FLOAT128_COMPLEX
+COPY_TYPE(float128_complex, opal_float128_complex_t, 1)
 #else
 /* #error No _Float128 _Complex support available */
 #    define copy_float128_complex NULL

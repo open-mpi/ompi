@@ -36,7 +36,7 @@ dnl
 #
 # types to search is a comma-separated list of values
 AC_DEFUN([OMPI_FORTRAN_CHECK], [
-    OPAL_VAR_SCOPE_PUSH([ofc_have_type ofc_type_size ofc_type_alignment ofc_c_type ofc_expected_size])
+    OPAL_VAR_SCOPE_PUSH([ofc_have_type ofc_type_size ofc_type_alignment ofc_c_type ofc_expected_size ofc_define_c_type])
 
     ofc_expected_size=$4
     ofc_define_type=$5
@@ -193,8 +193,26 @@ AC_DEFUN([OMPI_FORTRAN_CHECK], [
                        [$ofc_type_kind],
                        [Fortran KIND number for $1])
     if test "$3" != "" && test "$ofc_define_type" = "yes"; then
+        # The quad-precision C types are spelled _Float128 or __float128,
+        # neither of which is part of ISO C: using them directly raises a
+        # -Wpedantic diagnostic at every use.  opal_config_bottom.h
+        # provides the opal_float128_t and opal_float128_complex_t
+        # typedefs (declared with __extension__), so point the generated
+        # ompi_fortran_<foo>_t at them instead.  The unmodified spelling
+        # stays in $ofc_c_type, which the equivalence checks below need.
+        case "$ofc_c_type" in
+        _Float128|__float128)
+            ofc_define_c_type=opal_float128_t
+            ;;
+        _Float128*_Complex|__float128*_Complex)
+            ofc_define_c_type=opal_float128_complex_t
+            ;;
+        *)
+            ofc_define_c_type=$ofc_c_type
+            ;;
+        esac
         AC_DEFINE_UNQUOTED([ompi_fortran_]m4_translit(AS_TR_SH(m4_bpatsubst([$1], [*], [])), [A-Z], [a-z])[_t],
-                           [$ofc_c_type],
+                           [$ofc_define_c_type],
                            [C type corresponding to Fortran $1])
     fi
 
