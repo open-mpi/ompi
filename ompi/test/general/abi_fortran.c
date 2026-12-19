@@ -18,8 +18,7 @@
  *
  * These functions do not require MPI to be initialized: everything they
  * branch on is a compile-time constant or file-static state, so they can be
- * exercised directly.  The logic under test is the power-of-two / bit-index
- * argument guard (which previously carried an off-by-one, inverted-guard bug)
+ * exercised directly.  The logic under test is the power-of-two argument guard
  * and the "call set at most once" contract mandated by MPI-5.0.
  */
 
@@ -44,17 +43,13 @@ int main(int argc, char *argv[])
      * (opal_int128_t) any build could store, so a get/set for a valid size
      * never overruns regardless of Fortran support or platform logical
      * sizes.  The implementation reads and writes these through
-     * int8_t..int64_t (and opal_int128_t) pointers, so the storage must be
-     * suitably aligned -- a plain char array would rely on lucky stack
-     * alignment on strict-alignment platforms. */
-    union abi_logical_scratch {
-        unsigned char bytes[16];
-        int64_t align8[2];
-    };
-    union abi_logical_scratch true_storage = { {0} };
-    union abi_logical_scratch false_storage = { {0} };
-    unsigned char *logical_true = true_storage.bytes;
-    unsigned char *logical_false = false_storage.bytes;
+     * memcpy, so the storage does not require to be suitably aligned.
+     * A plain char array is enough, even on strict-alignment platforms. */
+    enum { max_storage_size = 16 };
+    unsigned char true_storage[max_storage_size];
+    unsigned char false_storage[max_storage_size];
+    unsigned char *logical_true = true_storage;
+    unsigned char *logical_false = false_storage;
     char msg[128];
     size_t i;
 
@@ -85,10 +80,10 @@ int main(int argc, char *argv[])
     }
 
     /*
-     * Powers of two in the representable index range (1, 2, 4, 8, 16 map to
-     * indices 0..4) must NOT be rejected as bad arguments.  Depending on the
-     * build (Fortran support and the platform's logical sizes) *is_set may be
-     * 0 or 1, but the return code must never be MPI_ERR_ARG.
+     * Powers of two in the supported size range (1, 2, 4, 8, 16) must
+     * NOT be rejected as bad arguments.  Depending on the build
+     * (Fortran support and the platform's logical sizes) is_set may
+     * be 0 or 1, but the return code must never be MPI_ERR_ARG.
      */
     {
         const int pow2_ok[] = { 1, 2, 4, 8, 16 };
@@ -133,6 +128,7 @@ int main(int argc, char *argv[])
                      "MPI_ERR_ABI, got %d", rc);
             test_failure(msg);
         }
+
 #else
         /* A non-power-of-two size is rejected and must not trip the latch. */
         int rc = MPI_Abi_set_fortran_booleans(3, logical_true, logical_false);
@@ -142,6 +138,30 @@ int main(int argc, char *argv[])
             snprintf(msg, sizeof(msg),
                      "MPI_Abi_set_fortran_booleans(3) expected MPI_ERR_ARG, got %d", rc);
             test_failure(msg);
+        }
+
+        /* After the invalid call, logicals should not be set */
+        int is_set = -1;
+        rc = MPI_Abi_get_fortran_booleans(4, logical_true, logical_false, &is_set);
+        if (MPI_SUCCESS == rc && 0 == is_set) {
+            test_success();
+        } else if (MPI_SUCCESS != rc) {
+            snprintf(msg, sizeof(msg),
+                     "after invalid set, MPI_Abi_get_fortran_booleans(4) expected MPI_SUCCESS, got %d",
+                     rc);
+            test_failure(msg);
+        } else if (0 != is_set) {
+            snprintf(msg, sizeof(msg),
+                     "after invalid set, MPI_Abi_get_fortran_booleans(4) expected is_set=0, got %d",
+                     is_set);
+            test_failure(msg);
+        }
+
+
+        /* Initialise storage buffers with .TRUE. = -1 and .FALSE. = 0 */
+        for (i = 0; i < max_storage_size; i++) {
+            true_storage[i]  = 0xFF;  /* -1 */
+            false_storage[i] = 0x00;  /*  0 */
         }
 
         /* The first valid call configures the logicals and succeeds. */
@@ -166,6 +186,62 @@ int main(int argc, char *argv[])
             test_failure(msg);
         }
 #endif
+    }
+
+    /* Fortran logicals are available for query at this point.
+     * Depending on the build (Fortran support and the platform's
+     * logical sizes) is_set may be 0 or 1 for any power of two size.
+     */
+    {
+#if HAVE_OPAL_INT128_T
+        enum { max_logical_size = 16 };
+#else
+        enum { max_logical_size = 8 };
+#endif
+        const int pow2[] = { 1, 2, 4, 8, 16, 32, 64 };
+        for (i = 0; i < sizeof(pow2) / sizeof(pow2[0]); i++) {
+            const int size = pow2[i];
+            const int expected_set = (size <= max_logical_size) ? 1 : 0;
+            unsigned char true_bytes[max_logical_size] = { 0 };
+            unsigned char false_bytes[max_logical_size] = { 1 };
+            int is_set = -1;
+            int rc = MPI_Abi_get_fortran_booleans(size, true_bytes,
+                                                  false_bytes, &is_set);
+            if (MPI_SUCCESS == rc && expected_set == is_set) {
+#if OMPI_HAVE_FORTRAN_LOGICAL
+                /* We did not set TRUE/FALSE values, cannot check them */
+                test_success();
+#else
+                /* We set the TRUE/FALSE values, then check that they match */
+                bool tok = (0 == memcmp(true_bytes, true_storage, (size_t) size));
+                bool fok = (0 == memcmp(false_bytes, false_storage, (size_t) size));
+                if (0 == is_set || (tok && fok)) {
+                    test_success();
+                } else if (!tok || !fok) {
+                    const char *name  = fok ? "logical_true" : "logical_false";
+                    const unsigned char *bytes  = fok ? true_bytes : false_bytes;
+                    char hex[2 + 2 * max_storage_size + 1 ] = "0x";
+                    for (int p = 0; p < size; p++) {
+                        snprintf(hex + 2 + (2 * p), 3, "%02X", (unsigned) bytes[p]);
+                    }
+                    snprintf(msg, sizeof(msg),
+                             "MPI_Abi_get_fortran_booleans(%d) unexpected %s=%s",
+                             size, name, hex);
+                    test_failure(msg);
+                }
+#endif
+            } else if (MPI_SUCCESS != rc) {
+                snprintf(msg, sizeof(msg),
+                         "MPI_Abi_get_fortran_booleans(%d) expected MPI_SUCCESS, got %d",
+                         size, rc);
+                test_failure(msg);
+            } else if (expected_set != is_set) {
+                snprintf(msg, sizeof(msg),
+                         "MPI_Abi_get_fortran_booleans(%d) expected is_set=%d, got %d",
+                         size, expected_set, is_set);
+                test_failure(msg);
+            }
+        }
     }
 
     MPI_Finalize();

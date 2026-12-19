@@ -33,6 +33,11 @@ check if the logical values are already set using :ref:`MPI_Abi_get_fortran_bool
 otherwise ``MPI_ERR_ARG`` is returned.  This routine may be called at most once; a
 subsequent call returns ``MPI_ERR_ABI``.
 
+It is expected that the first and only call to this routine sets the size and values
+corresponding to the default-kind LOGICAL. Values for other logical sizes are implicitly
+derived from the first call, assuming a matching integral representation for TRUE and FALSE
+across different LOGICAL kinds supported by a Fortran compiler.
+
 When Open MPI is built with Fortran logical support, the values returned
 by :ref:`MPI_Abi_get_fortran_booleans` come from Open MPI's configured
 Fortran support.  User-supplied values from
