@@ -38,8 +38,8 @@ AC_DEFUN([OMPI_FORTRAN_CHECK_PRIVATE],[
 end module test_for_private]])],
              [AS_VAR_SET(private_var, yes)],
              [AS_VAR_SET(private_var, no)])
-        touch conftest_foo.mod
-        rm -rf *.mod 2>/dev/null
+        touch conftest_foo.$FC_MODEXT
+        rm -rf *.$FC_MODEXT 2>/dev/null
         AC_LANG_POP([Fortran])
        ])
 

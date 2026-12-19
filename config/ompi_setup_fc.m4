@@ -255,6 +255,17 @@ AC_DEFUN([OMPI_SETUP_FC],[
           [OPAL_CHECK_COMPILER_WORKS([Fortran], [], [], [],
               [AC_MSG_ERROR([Could not run a simple Fortran program.  Aborting.])])])
 
+    # Detect Fortran module file extension early (e.g., .mod or .MOD)
+    # This must be done before any other macros that use $FC_MODEXT
+    # for cleanup (e.g., OMPI_FORTRAN_GET_ALIGNMENT called from
+    # OMPI_SETUP_MPI_FORTRAN).  The Makefile.am files also use
+    # $(FC_MODEXT) to clean and install module files, so fall back to
+    # "mod" if the extension can't be determined (or there is no
+    # Fortran compiler).  AC_FC_MODULE_EXTENSION does the AC_SUBST.
+    AS_IF([test $ompi_fc_happy -eq 1],
+          [AC_FC_MODULE_EXTENSION])
+    AS_IF([test -z "$FC_MODEXT"], [FC_MODEXT="mod"])
+
     # OS X before 10.3 (deployment target) does not allow undefined common
     # symbols in shared libraries.  Because we can't figure out how to
     # implement MPI_STATUSES_IGNORE and friends without common symbols, on
@@ -315,10 +326,26 @@ AC_DEFUN([OMPI_SETUP_FC],[
            [AC_FC_SRCEXT(f)
             AC_FC_SRCEXT(f90)])
 
-    # Check to see if we need additional compiler flags for
-    # preprocessing .F90 files.
+    # Use the Autoconf 2.69 macro to detect .F90 preprocessing support.
+    # This tests if the compiler can preprocess .F90 files and sets
+    # FCFLAGS_F90 with the required flag.  We also copy the flag to
+    # FCFLAGS so that it is always available (as the old
+    # OMPI_FORTRAN_CHECK_PREPROCESS_F90 did).
+    #
+    # AC_FC_PP_SRCEXT leaves ac_fc_srcext / ac_fcflags_srcext pointing
+    # at .F90 and $FCFLAGS_F90.  Save and restore them so that later
+    # Fortran tests keep using the .f90 extension and the $FCFLAGS_f90
+    # flag (if any) selected by AC_FC_SRCEXT(f90) above.
     AS_IF([test $ompi_fc_happy -eq 1],
-          [OMPI_FORTRAN_CHECK_PREPROCESS_F90])
+          [ompi_ac_fc_srcext_save=$ac_fc_srcext
+           ompi_ac_fcflags_srcext_save=$ac_fcflags_srcext
+           AC_FC_PP_SRCEXT([F90],
+                 [AS_IF([test "$ac_cv_fc_pp_srcext_F90" != "none"],
+                        [FCFLAGS="$FCFLAGS $ac_cv_fc_pp_srcext_F90"])],
+                 [AC_MSG_WARN([Fortran compiler cannot preprocess .F90 files])
+                  AC_MSG_ERROR([Cannot continue])])
+           ac_fc_srcext=$ompi_ac_fc_srcext_save
+           ac_fcflags_srcext=$ompi_ac_fcflags_srcext_save])
 
     # Per trac #1982, on OS X, we may need some esoteric linker flags
     # in the wrapper compilers.  However, per
