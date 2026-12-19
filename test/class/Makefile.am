@@ -41,6 +41,7 @@ check_PROGRAMS = \
 	opal_cstring \
 	opal_interval_tree \
 	opal_ring_buffer \
+	opal_allocator \
 	opal_hotel \
 	opal_graph
 
@@ -98,6 +99,10 @@ opal_interval_tree_DEPENDENCIES = $(opal_test_ldadd)
 opal_ring_buffer_SOURCES = opal_ring_buffer.c
 opal_ring_buffer_LDADD = $(opal_test_ldadd)
 opal_ring_buffer_DEPENDENCIES = $(opal_test_ldadd)
+
+opal_allocator_SOURCES = opal_allocator.c
+opal_allocator_LDADD = $(opal_test_ldadd)
+opal_allocator_DEPENDENCIES = $(opal_test_ldadd)
 
 opal_hotel_SOURCES = opal_hotel.c
 opal_hotel_LDADD = $(opal_test_ldadd)
