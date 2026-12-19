@@ -35,7 +35,8 @@ include $(top_srcdir)/Makefile.mca-dso-check
 check_PROGRAMS = \
 	opal_thread \
 	opal_condition \
-	opal_atomic_thread_bench
+	opal_atomic_thread_bench \
+	opal_tsd_tracked_key
 
 TESTS = $(check_PROGRAMS)
 
@@ -56,6 +57,12 @@ opal_atomic_thread_bench_LDADD = \
         $(top_builddir)/test/support/libsupport.a \
         $(top_builddir)/opal/lib@OPAL_LIB_NAME@.la
 opal_atomic_thread_bench_DEPENDENCIES = $(opal_atomic_thread_bench_LDADD)
+
+opal_tsd_tracked_key_SOURCES = opal_tsd_tracked_key.c
+opal_tsd_tracked_key_LDADD = \
+        $(top_builddir)/test/support/libsupport.a \
+        $(top_builddir)/opal/lib@OPAL_LIB_NAME@.la
+opal_tsd_tracked_key_DEPENDENCIES = $(opal_tsd_tracked_key_LDADD)
 
 distclean-local:
 	rm -rf *.dSYM .deps .libs *.log *.o *.trs $(check_PROGRAMS) Makefile

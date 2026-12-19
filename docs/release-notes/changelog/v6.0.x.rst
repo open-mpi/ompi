@@ -130,6 +130,9 @@ Open MPI version v6.0.0
   value, and gives the empty string a defined meaning for the
   ``mpi_memory_alloc_kinds`` info key.  Empty *keys* remain invalid.
 
+- ``osc/ucx`` no longer fails with ``Failed to set ctx_rec tls key`` once a
+  few hundred windows exist on Linux.
+
 - Partitioned communication fixes:
 
   - ``MPI_Parrived`` now returns ``flag = true`` for a null request
