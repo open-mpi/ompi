@@ -50,6 +50,8 @@ SPHINX_ENV = \
 # However, it is necessary to list $(srcdir) when using wildcards.
 TEXT_SOURCE_FILES  = \
         $(srcdir)/license/*.txt
+TEMPLATE_SOURCE_FILES = \
+        $(srcdir)/_templates/*.html
 MARKDOWN_SOURCE_FILES = \
         $(top_srcdir)/.github/CODE_OF_CONDUCT.md
 IMAGE_SOURCE_FILES = \
@@ -95,6 +97,7 @@ EXTRA_DIST         = \
         man \
         $(SPHINX_CONFIG) \
         $(TEXT_SOURCE_FILES) \
+        $(TEMPLATE_SOURCE_FILES) \
         $(MARKDOWN_SOURCE_FILES) \
         $(IMAGE_SOURCE_FILES) \
         $(RST_SOURCE_FILES)
@@ -1138,6 +1141,7 @@ $(ALL_MAN_BUILT): $(builddir)/prrte-rst-content
 $(ALL_MAN_BUILT): $(builddir)/schizo-ompi-rst-content/schizo-ompi-cli.rstxt
 $(ALL_MAN_BUILT): $(RST_SOURCE_FILES) $(IMAGE_SOURCE_FILES)
 $(ALL_MAN_BUILT): $(TEXT_SOURCE_FILES) $(SPHINX_CONFIG)
+$(ALL_MAN_BUILT): $(TEMPLATE_SOURCE_FILES)
 $(ALL_MAN_BUILT): $(CODE_OF_CONDUCT_RST)
 $(ALL_MAN_BUILT): $(SENTINEL_OMPI_MAN3_BINDING)
 $(ALL_MAN_BUILT): $(SENTINEL_OMPI_LLM)
@@ -1182,7 +1186,7 @@ $(ALL_MAN_BUILT): $(SENTINEL_OMPI_LLM)
 $(ALL_MAN_BUILT):
 	$(OMPI_V_SPHINX_COPYRST) if test "$(srcdir)" != "$(builddir)"; then \
 	    len=`echo "$(srcdir)/" | wc -c`; \
-	    for file in $(RST_SOURCE_FILES) $(IMAGE_SOURCE_FILES) $(TEXT_SOURCE_FILES) $(SPHINX_CONFIG); do \
+	    for file in $(RST_SOURCE_FILES) $(IMAGE_SOURCE_FILES) $(TEXT_SOURCE_FILES) $(TEMPLATE_SOURCE_FILES) $(SPHINX_CONFIG); do \
 	        dir=`dirname $$file | cut -c$$len-`; \
 	        if test -z "$$dir"; then \
 	            dir=.; \
@@ -1253,7 +1257,7 @@ clean-local:
 	rm -rf ompi-prrte-objects.inv opal-pmix-objects.inv
 	if test "$(srcdir)" != "$(builddir)"; then \
 	    len=`echo "$(srcdir)/" | wc -c`; \
-	    for file in $(RST_SOURCE_FILES) $(IMAGE_SOURCE_FILES) $(TEXT_SOURCE_FILES) $(SPHINX_CONFIG); do \
+	    for file in $(RST_SOURCE_FILES) $(IMAGE_SOURCE_FILES) $(TEXT_SOURCE_FILES) $(TEMPLATE_SOURCE_FILES) $(SPHINX_CONFIG); do \
 	        dir=`dirname $$file | cut -c$$len-`; \
 	        if test -z "$$dir"; then \
 	            rm -rf `basename $$file`; \
