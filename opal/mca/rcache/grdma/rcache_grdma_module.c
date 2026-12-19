@@ -581,7 +581,9 @@ static int gc_add(mca_rcache_base_registration_t *grdma_reg, void *ctx)
         return OPAL_SUCCESS;
     }
 
-    if (grdma_reg->ref_count && grdma_reg->base == args->base) {
+    /* args is NULL when the walked range is known to have been freed and
+     * allocated again: a registration of it is stale even while in use */
+    if (NULL != args && grdma_reg->ref_count && grdma_reg->base == args->base) {
         /* attempted to remove an active registration. to handle cases where part of
          * an active registration has been unmapped we check if the bases match. this
          * *hopefully* will suppress erroneously emitted errors. if we can't suppress
@@ -625,6 +627,17 @@ static bool mca_rcache_accelerator_previously_freed_memory(mca_rcache_base_regis
     }
 }
 
+static int find_valid(mca_rcache_base_registration_t *grdma_reg, void *ctx)
+{
+    if (grdma_reg->flags & MCA_RCACHE_FLAGS_INVALID) {
+        return OPAL_SUCCESS;
+    }
+
+    *(mca_rcache_base_registration_t **) ctx = grdma_reg;
+    /* stop at the first one */
+    return 1;
+}
+
 /* Make sure this registration request is not stale.  In other words, ensure
  * that we do not have a cuMemAlloc, cuMemFree, cuMemAlloc state.  If we do
  * kick out the regisrations and deregister.  This function needs to be called
@@ -635,6 +648,13 @@ static int check_for_accelerator_freed_memory(mca_rcache_base_module_t *rcache, 
     mca_rcache_base_registration_t *reg;
 
     mca_rcache_base_vma_find(rcache_grdma->cache->vma_module, addr, size, &reg);
+    if (NULL != reg && (reg->flags & MCA_RCACHE_FLAGS_INVALID)) {
+        /* a registration retired while in use stays in the tree until it is
+         * released and still describes the previous allocation. If a live one
+         * contains the range too, let that one decide */
+        (void) mca_rcache_base_vma_iterate(rcache_grdma->cache->vma_module, addr, size, false,
+                                           find_valid, (void *) &reg);
+    }
     if (NULL == reg) {
         return OPAL_SUCCESS;
     }

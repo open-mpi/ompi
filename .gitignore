@@ -582,6 +582,7 @@ test/event/event-test
 test/event/time-test
 
 test/mpool/mpool_memkind
+test/rcache/rcache_grdma_adjacent
 
 test/runtime/parse_context
 test/runtime/sigchld
