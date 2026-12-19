@@ -20,7 +20,8 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from _abi_common import (
     MPI_REMOVED_LEGACY_C_NAMES, SKIP_CROSS_PROBES_NOT_PASSED,
     SKIP_FORTRAN_BINDINGS_DISABLED, _append_check, _check_counts,
-    _env_positive_int, _extend_checks, _fail, _pass, _skip, _write_text, _xfail)
+    _env_positive_int, _extend_checks, _fail, _pass, _runtime_loader_var,
+    _skip, _write_text, _xfail)
 from _abi_tables import (
     INSTALLED_C_ABI_PROBES, INSTALLED_C_CALLBACK_PROBES,
     INSTALLED_C_RUNTIME_API_PROBES)
@@ -192,16 +193,6 @@ def _symbol_diagnostics():
         "platform": system,
         "tools": tools,
     }
-
-
-def _runtime_loader_var():
-    """Return the runtime library-path environment variable for the host."""
-    system = platform.system()
-    if system == "Darwin":
-        return "DYLD_LIBRARY_PATH"
-    if system == "Linux":
-        return "LD_LIBRARY_PATH"
-    return None
 
 
 def _tool_discovery_record(name, path, override_env, dirs, probes):

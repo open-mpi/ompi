@@ -31,9 +31,8 @@ ABI_INTERNAL = consts.ABI_INTERNAL_SUFFIX
 # Types whose names get an "_ABI_INTERNAL" suffix appended in the mangled
 # header.  The opaque C handle types are shared with the main bindings
 # generator via consts.C_HANDLES so the two generators cannot drift; the
-# remaining entries (MPI_Status, the callback typedefs, the MPI_T types, and
-# the two deprecated attribute-function typedefs) are specific to this
-# header-mangling pass.
+# remaining entries (MPI_Status, the callback typedefs, and the MPI_T types)
+# are specific to this header-mangling pass.
 INTERNAL_DATATYPES = list(consts.C_HANDLES) + [
     "MPI_Status",
     "MPI_Comm_copy_attr_function",
@@ -57,9 +56,6 @@ INTERNAL_DATATYPES = list(consts.C_HANDLES) + [
     "MPI_T_event_registration",
     "MPI_T_cb_safety",
     "MPI_T_source_order",
-    # TODO: these two are deprecated, get rid of them
-    "MPI_Copy_function",
-    "MPI_Delete_function",
 ]
 
 # The MPI Forum has deprecated or removed these, so they are absent from the
@@ -67,6 +63,7 @@ INTERNAL_DATATYPES = list(consts.C_HANDLES) + [
 # their use, below).  Shared with the main binding generator via consts so that
 # the two cannot drift apart.
 DEPRECATED_FUNCTIONS = consts.DEPRECATED_FUNCTIONS
+DEPRECATED_CALLBACK_TYPEDEFS = consts.DEPRECATED_CALLBACK_TYPEDEFS
 
 ENUM_CATEGORIES = [
     "ERROR_CLASSES",
@@ -330,7 +327,8 @@ def main():
         # TODO: need to enhance pympistandard to be able to prune out deprecated functions
         # This stands in as a workaround
         comment_out = False
-        comment_out = any(i in line for i in DEPRECATED_FUNCTIONS)
+        comment_out = any(i in line for i in
+                          DEPRECATED_FUNCTIONS + DEPRECATED_CALLBACK_TYPEDEFS)
 
         # function is not in the ABI standard (things in MPI 5.1 chapter 19 sections 19.3.4 and 19.3.5
         # TODO: need to enhance pympistandard to have field in json to indicate a

@@ -191,14 +191,21 @@ runner defaults local MPICH launch jobs to `UCX_TLS=self,sm` so local
 one- and two-rank tests do not require selecting an Ethernet interface.
 
 For each launched cross-direction executable, the runner sanitizes the
-platform runtime library path.  On Linux this means replacing
-`LD_LIBRARY_PATH`; on macOS it means replacing `DYLD_LIBRARY_PATH` and
+platform runtime library path.  On Linux and other POSIX systems this
+means replacing `LD_LIBRARY_PATH`; on macOS it means replacing `DYLD_LIBRARY_PATH` and
 rewriting the generated executable's ABI dylib load commands when the
 compile-side wrapper embedded absolute install names.  The replacement
 contains only the selected run-side MPI library directory unless an
 explicit library-path override is supplied.  This avoids accidentally
 compiling with one MPI implementation and then loading a stale `libmpi`
 from the user's shell environment at run time.
+
+Similarly, when the runner executes an installation's tools to identify
+it, that installation's own library directories are searched first.  It is
+therefore safe to have either implementation in `LD_LIBRARY_PATH` when
+invoking `make check-abi-mpich`.  If no usable MPICH is found, the
+`failure_guidance` line of the report lists any overrides in effect, why
+each candidate was rejected, or the directories that were searched.
 
 The cross runner treats `libmpi_abi` as the MPI Forum ABI library.
 MPI-5.0 section 21.2.1 says ABI application binaries must not require
@@ -242,7 +249,8 @@ Useful variables:
   The default is `tcp`; `sockets` is also useful on local macOS hosts.
   Set to `system` to leave `FI_PROVIDER` unchanged.
 * `MPICH_ABI_TEST_OFI_IFACE`: interface name for MPICH OFI `tcp` or
-  `sockets` provider runs.  If unset, the runner tries to select a
+  `sockets` provider runs.  If unset, the runner uses `ip`, or
+  `ifconfig` if `ip` finds no interfaces, to try to select a
   non-loopback, non-tunnel IPv4 interface.
 * `MPICH_ABI_TEST_UCX_TLS`: UCX transports for MPICH UCX runs.  The
   default is `self,sm`; set to `system` to leave `UCX_TLS` unchanged.
