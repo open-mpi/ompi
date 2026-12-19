@@ -570,6 +570,7 @@ test/class/opal_hotel
 test/class/opal_interval_tree
 test/class/opal_ring_buffer
 test/class/opal_allocator
+test/class/opal_allocator_basic_realloc
 
 test/datatype/opal_datatype_test
 test/datatype/opal_datatype_bigcount
