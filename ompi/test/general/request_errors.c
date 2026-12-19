@@ -1,11 +1,13 @@
-/* SPDX-License-Identifier: BSD-3-Clause-Open-MPI */
 /*
  * Copyright (c) 2026      NVIDIA Corporation.  All rights reserved.
+ * Copyright (c) 2026      Triad National Security, LLC. All rights
+ *                         reserved.
  * $COPYRIGHT$
  *
  * Additional copyrights may follow
  *
  * $HEADER$
+ * SPDX-License-Identifier: BSD-3-Clause-Open-MPI
  */
 
 /*
@@ -30,28 +32,28 @@
  *  - the free_fn error is reported once, free_fn is called once, and the
  *    request is released.
  *
- * usage: request_errors
- *
- * Runs on any number of processes, each of them only talks to itself.  The
- * exit status is non-zero if any check failed.
+ * Runs on a single process, which only talks to itself (MPI_COMM_SELF).
+ * The exit status is non-zero if any check failed.
  */
 
-#include <stdio.h>
-#include <stdlib.h>
+#include "ompi_config.h"
+
+#include "support.h"
 
 #include <mpi.h>
 
 #define MAX_REQS 3
 
-static int failures = 0;
-
-static void expect(const char *what, int got, int want)
-{
-    if (got != want) {
-        fprintf(stderr, "FAIL: %s: got %d, expected %d\n", what, got, want);
-        ++failures;
-    }
-}
+/* A macro, so that test_verify reports the line of the caller, with the
+   values in the message */
+#define expect(what, got, want)                                              \
+    do {                                                                     \
+        int expect_got_ = (got), expect_want_ = (want);                      \
+        char expect_msg_[256];                                               \
+        snprintf(expect_msg_, sizeof(expect_msg_), "%s: got %d, expected %d", \
+                 (what), expect_got_, expect_want_);                         \
+        test_verify(expect_msg_, expect_got_ == expect_want_);               \
+    } while (0)
 
 /* All the requests of an array are MPI_REQUEST_NULL */
 static int all_null(int count, const MPI_Request *requests)
@@ -574,9 +576,15 @@ static void test_handler_codes(void)
 
 int main(int argc, char *argv[])
 {
-    MPI_Init(&argc, &argv);
-    MPI_Comm_set_errhandler(MPI_COMM_WORLD, MPI_ERRORS_RETURN);
-    MPI_Comm_set_errhandler(MPI_COMM_SELF, MPI_ERRORS_RETURN);
+    test_init("request_errors");
+
+    int rc = MPI_Init(&argc, &argv);
+    test_verify("MPI_Init succeeds", MPI_SUCCESS == rc);
+
+    rc = MPI_Comm_set_errhandler(MPI_COMM_WORLD, MPI_ERRORS_RETURN);
+    test_verify("set WORLD errhandler to MPI_ERRORS_RETURN", MPI_SUCCESS == rc);
+    rc = MPI_Comm_set_errhandler(MPI_COMM_SELF, MPI_ERRORS_RETURN);
+    test_verify("set SELF errhandler to MPI_ERRORS_RETURN", MPI_SUCCESS == rc);
 
     test_truncated_completion();
     test_truncated_get_status();
@@ -584,11 +592,8 @@ int main(int argc, char *argv[])
     test_greq_error_handler();
     test_handler_codes();
 
-    MPI_Finalize();
-    if (0 != failures) {
-        fprintf(stderr, "request_errors: %d check(s) failed\n", failures);
-        return EXIT_FAILURE;
-    }
-    printf("request_errors: all checks passed\n");
-    return EXIT_SUCCESS;
+    rc = MPI_Finalize();
+    test_verify("MPI_Finalize succeeds", MPI_SUCCESS == rc);
+
+    return test_finalize();
 }
