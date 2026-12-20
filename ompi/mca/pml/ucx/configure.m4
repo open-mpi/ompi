@@ -24,19 +24,8 @@ AC_DEFUN([MCA_ompi_pml_ucx_CONFIG], [
     AS_IF([test "${pml_ucx_happy}" = "yes"],
           [OPAL_MCA_CHECK_DEPENDENCY([ompi], [pml], [ucx], [opal], [common], [ucx])])
 
-    # The optional import detector reads the main executable via /proc/self/exe.
-    pml_ucx_have_libelf=0
     pml_ucx_have_config_parser=0
     AS_IF([test "$pml_ucx_happy" = "yes"], [
-        AS_CASE([$host_os], [linux*], [
-            AC_CHECK_HEADER([gelf.h], [
-                AC_CHECK_LIB([elf], [elf_getshdrnum], [
-                    pml_ucx_have_libelf=1
-                    pml_ucx_LIBS="$pml_ucx_LIBS -lelf"
-                ])
-            ])
-        ])
-
         # Probe the installed UCS parser API used to respect ucx.conf.
         OPAL_VAR_SCOPE_PUSH([pml_ucx_save_cppflags pml_ucx_save_libs pml_ucx_save_ldflags])
         pml_ucx_save_cppflags=$CPPFLAGS
@@ -61,10 +50,6 @@ AC_DEFUN([MCA_ompi_pml_ucx_CONFIG], [
     ])
     AC_DEFINE_UNQUOTED([OMPI_PML_UCX_HAVE_CONFIG_PARSER], [$pml_ucx_have_config_parser],
                        [Whether PML UCX can check UCX configuration file overrides])
-    AC_DEFINE_UNQUOTED([OMPI_PML_UCX_HAVE_LIBELF], [$pml_ucx_have_libelf],
-                       [Whether PML UCX can inspect ELF imports])
-    AM_CONDITIONAL([OMPI_PML_UCX_TEST_IMPORTS],
-                   [test "$pml_ucx_have_libelf" = 1 && test "$enable_shared" = yes])
 
     AS_IF([test "$pml_ucx_happy" = "yes"],
           [$1],

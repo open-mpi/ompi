@@ -28,10 +28,9 @@
 #include "ompi/mca/pml/base/pml_base_bsend.h"
 #include "opal/mca/common/ucx/common_ucx.h"
 #include "pml_ucx_request.h"
-#include "pml_ucx_detect.h"
 
 #include <inttypes.h>
-#if OMPI_PML_UCX_HAVE_LIBELF && OMPI_PML_UCX_HAVE_CONFIG_PARSER
+#if OMPI_PML_UCX_HAVE_CONFIG_PARSER
 #include <ucs/config/parser.h>
 #endif
 
@@ -200,7 +199,7 @@ static int mca_pml_ucx_recv_worker_address(ompi_proc_t *proc,
     return ret;
 }
 
-#if OMPI_PML_UCX_HAVE_LIBELF && OMPI_PML_UCX_HAVE_CONFIG_PARSER
+#if OMPI_PML_UCX_HAVE_CONFIG_PARSER
 /* A UCT option set through ucp_config_modify takes precedence over ucx.conf
  * and the environment. Check both the transport and inherited DC names first. */
 #define PML_UCX_FHS_LATENCY "DC_MLX5_FULL_HANDSHAKE_LATENCY"
@@ -212,7 +211,7 @@ static int mca_pml_ucx_mark_configured(const char *value __opal_attribute_unused
     return 1;
 }
 
-static bool mca_pml_ucx_fhs_is_default(void)
+static bool mca_pml_ucx_fhs_is_default(unsigned major, unsigned minor)
 {
     /* Two aliases for a single presence flag. No default is parsed. */
     bool configured = false;
@@ -225,43 +224,10 @@ static bool mca_pml_ucx_fhs_is_default(void)
     };
     ucs_config_global_list_entry_t entry = {.table = fields, .size = sizeof(configured)};
 
-    return UCS_OK == ucs_config_parser_fill_opts(&configured, &entry, "MPI_UCX_", 0)
-           && !configured;
-}
-
-static void mca_pml_ucx_configure_reuse(ucp_config_t *config, unsigned major, unsigned minor)
-{
-    static const char *const descriptions[] = {
-        [PML_UCX_REUSE_UNKNOWN]   = "unknown",
-        [PML_UCX_REUSE_ALLTOALL]  = "all-to-all",
-        [PML_UCX_REUSE_CANDIDATE] = "point-to-point candidate",
-        [PML_UCX_REUSE_MIXED]     = "mixed"
-    };
-    mca_pml_ucx_reuse_result_t result;
-    ucs_status_t status;
-
     /* UCS parser structures can change between UCX releases. */
-    if (major != UCP_API_MAJOR || minor != UCP_API_MINOR) {
-        return;
-    }
-
-    result = mca_pml_ucx_detect_reuse_dest();
-    PML_UCX_VERBOSE(1, "MPI imports suggest %s", descriptions[result]);
-    if (PML_UCX_REUSE_CANDIDATE != result) {
-        return;
-    }
-
-    if (!mca_pml_ucx_fhs_is_default()) {
-        PML_UCX_VERBOSE(1, "Preserving explicit or unknown UCX DC full-handshake latency");
-        return;
-    }
-
-    status = ucp_config_modify(config, PML_UCX_FHS_LATENCY, "0ns");
-    if (UCS_OK != status) {
-        PML_UCX_VERBOSE(1, "Could not set " PML_UCX_FHS_LATENCY ": %s", ucs_status_string(status));
-        return;
-    }
-    PML_UCX_VERBOSE(1, "Requested " PML_UCX_FHS_LATENCY "=0ns for the PML context");
+    return UCP_API_MAJOR == major && UCP_API_MINOR == minor
+           && UCS_OK == ucs_config_parser_fill_opts(&configured, &entry, "MPI_UCX_", 0)
+           && !configured;
 }
 #endif
 
@@ -297,8 +263,13 @@ int mca_pml_ucx_open(void)
         return OMPI_ERROR;
     }
 
-#if OMPI_PML_UCX_HAVE_LIBELF && OMPI_PML_UCX_HAVE_CONFIG_PARSER
-    mca_pml_ucx_configure_reuse(config, major_version, minor_version);
+#if OMPI_PML_UCX_HAVE_CONFIG_PARSER
+    /* Assume destination reuse for PML traffic. UCC has its own UCP context. */
+    if (mca_pml_ucx_fhs_is_default(major_version, minor_version)) {
+        status = ucp_config_modify(config, PML_UCX_FHS_LATENCY, "0ns");
+        PML_UCX_VERBOSE(1, "Requested " PML_UCX_FHS_LATENCY "=0ns for the PML context: %s",
+                        ucs_status_string(status));
+    }
 #endif
 
     /* Initialize UCX context */

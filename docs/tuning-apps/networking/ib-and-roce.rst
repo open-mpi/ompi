@@ -50,22 +50,21 @@ for remote memory access and atomic memory operations:
 
    shell$ mpirun --mca pml ucx --mca osc ucx --mca scoll ucx --mca atomic ucx ...
 
-Estimating DC latency for repeated destinations
------------------------------------------------
+DC latency estimation in the UCX PML
+------------------------------------
 
 When a process repeatedly sends to the same peer, charging the full
 handshake latency for each send can make UCX overestimate the cost of
-dynamic connection (DC) transport.  On Linux builds with libelf, the
-UCX PML checks the main executable's dynamic C imports during
-initialization.  If it finds ``MPI_Isend``, ``MPI_Irecv``, and
-``MPI_Waitall`` or their PMPI equivalents and no all-to-all routine,
-the PML requests a zero full-handshake latency estimate for its UCX
-context.  The handshake protocol stays the same.
+dynamic connection (DC) transport.  The UCX PML therefore requests a
+zero full-handshake latency estimate for its own UCP context.  This
+changes transport selection without changing the handshake protocol.
 
-A loop that sends to many peers can match the same pattern.  To supply
-an explicit estimate, set ``UCX_DC_MLX5_FULL_HANDSHAKE_LATENCY``.
-The PML preserves explicit settings and leaves UCX unchanged if it
-cannot check the imports or the UCX configuration.
+UCC uses a separate UCP context.  Collectives that send through the
+PML use the PML estimate, even when UCC is enabled.  Workloads that
+frequently switch peers can supply an explicit estimate with
+``UCX_DC_MLX5_FULL_HANDSHAKE_LATENCY``.  The PML preserves explicit
+settings and skips the adjustment if it cannot check the UCX
+configuration.
 
 RDMA over Converged Ethernet (RoCE)
 -----------------------------------

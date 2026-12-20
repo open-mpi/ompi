@@ -205,10 +205,6 @@ ompi/mca/coll/sm/coll-sm-version.h*
 
 ompi/mca/osc/monitoring/osc_monitoring_template_gen.h
 
-ompi/mca/pml/ucx/test_alltoall
-ompi/mca/pml/ucx/test_mixed
-ompi/mca/pml/ucx/test_p2p
-ompi/mca/pml/ucx/test_unknown
 ompi/mca/pml/v/autogen.vprotocols
 ompi/mca/pml/v/mca_vprotocol_config_output
 

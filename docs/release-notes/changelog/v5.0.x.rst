@@ -7,9 +7,9 @@ series, in reverse chronological order.
 HPC-X changes (unreleased)
 --------------------------
 
-- The UCX PML now adjusts the DC full-handshake latency estimate
-  automatically for applications that appear to reuse a destination.
-  Explicit UCX latency settings take precedence.
+- The UCX PML now defaults the DC full-handshake latency estimate to
+  zero for its own UCP context.  Explicit UCX settings take precedence.
+  UCC retains its own transport settings.
 
 Open MPI Version v5.0.12rc1
 ------------------------------
