@@ -10,6 +10,7 @@
  * Copyright (c) 2022      Amazon.com, Inc. or its affiliates.
  *                         All Rights reserved.
  * Copyright (c) 2026      Triad National Security, LLC. All rights reserved.
+ * Copyright (c) 2026      NVIDIA CORPORATION & AFFILIATES. All rights reserved.
  * $COPYRIGHT$
  *
  * Additional copyrights may follow
@@ -27,8 +28,12 @@
 #include "ompi/mca/pml/base/pml_base_bsend.h"
 #include "opal/mca/common/ucx/common_ucx.h"
 #include "pml_ucx_request.h"
+#include "pml_ucx_detect.h"
 
 #include <inttypes.h>
+#if OMPI_PML_UCX_HAVE_CONFIG_PARSER
+#include <ucs/config/parser.h>
+#endif
 
 /*
  * Maximum number of transport entries that we can expect from UCX
@@ -195,6 +200,82 @@ static int mca_pml_ucx_recv_worker_address(ompi_proc_t *proc,
     return ret;
 }
 
+/* A UCT option set through ucp_config_modify takes precedence over ucx.conf
+ * and the environment. Check both the transport and inherited DC names first. */
+#define PML_UCX_FHS_LATENCY "DC_MLX5_FULL_HANDSHAKE_LATENCY"
+
+#if OMPI_PML_UCX_HAVE_CONFIG_PARSER
+static int mca_pml_ucx_mark_configured(const char *value __opal_attribute_unused__, void *dest,
+                                       const void *arg __opal_attribute_unused__)
+{
+    *(bool *) dest = true;
+    return 1;
+}
+#endif
+
+static bool mca_pml_ucx_fhs_is_default(unsigned major, unsigned minor)
+{
+#if OMPI_PML_UCX_HAVE_CONFIG_PARSER
+    /* Two aliases for a single presence flag. No default is parsed. */
+    bool configured = false;
+    ucs_config_parser_t parser = {.read = mca_pml_ucx_mark_configured,
+                                  .release = ucs_config_release_nop};
+    ucs_config_field_t fields[] = {
+        {.name = PML_UCX_FHS_LATENCY, .parser = parser},
+        {.name = "DC_FULL_HANDSHAKE_LATENCY", .parser = parser},
+        {0}
+    };
+    ucs_config_global_list_entry_t entry = {.table = fields, .size = sizeof(configured)};
+
+    /* UCS parser structures can change between UCX releases. */
+    return major == UCP_API_MAJOR && minor == UCP_API_MINOR &&
+           UCS_OK == ucs_config_parser_fill_opts(&configured, &entry, "MPI_UCX_", 0) &&
+           !configured;
+#else
+    (void) major;
+    (void) minor;
+    return false;
+#endif
+}
+
+static void mca_pml_ucx_configure_reuse(ucp_config_t *config, unsigned major, unsigned minor)
+{
+    static const char *const descriptions[] = {
+        [PML_UCX_REUSE_UNKNOWN]   = "unknown",
+        [PML_UCX_REUSE_ALLTOALL]  = "all-to-all",
+        [PML_UCX_REUSE_CANDIDATE] = "point-to-point candidate",
+        [PML_UCX_REUSE_MIXED]     = "mixed"
+    };
+    ucs_status_t status;
+
+    if (PML_UCX_REUSE_ON != ompi_pml_ucx.reuse_dest) {
+        mca_pml_ucx_reuse_result_t result = mca_pml_ucx_detect_reuse_dest();
+        if (PML_UCX_REUSE_DETECT == ompi_pml_ucx.reuse_dest) {
+            if (0 == OMPI_PROC_MY_NAME->vpid) {
+                opal_output(0, "pml_ucx_reuse_dest: MPI imports suggest %s (UCX unchanged)",
+                            descriptions[result]);
+            }
+            return;
+        }
+        PML_UCX_VERBOSE(1, "MPI imports suggest %s", descriptions[result]);
+        if (PML_UCX_REUSE_CANDIDATE != result) {
+            return;
+        }
+    }
+
+    if (!mca_pml_ucx_fhs_is_default(major, minor)) {
+        PML_UCX_VERBOSE(1, "Preserving explicit or unknown UCX DC full-handshake latency");
+        return;
+    }
+
+    status = ucp_config_modify(config, PML_UCX_FHS_LATENCY, "0ns");
+    if (UCS_OK != status) {
+        PML_UCX_VERBOSE(1, "Could not set " PML_UCX_FHS_LATENCY ": %s", ucs_status_string(status));
+        return;
+    }
+    PML_UCX_VERBOSE(1, "Requested " PML_UCX_FHS_LATENCY "=0ns for the PML context");
+}
+
 int mca_pml_ucx_open(void)
 {
     unsigned major_version, minor_version, release_number;
@@ -225,6 +306,10 @@ int mca_pml_ucx_open(void)
     status = ucp_config_read("MPI", NULL, &config);
     if (UCS_OK != status) {
         return OMPI_ERROR;
+    }
+
+    if (PML_UCX_REUSE_OFF != ompi_pml_ucx.reuse_dest) {
+        mca_pml_ucx_configure_reuse(config, major_version, minor_version);
     }
 
     /* Initialize UCX context */

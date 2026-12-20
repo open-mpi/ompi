@@ -1,5 +1,6 @@
 /*
  * Copyright (C) Mellanox Technologies Ltd. 2001-2011.  ALL RIGHTS RESERVED.
+ * Copyright (c) 2026      NVIDIA CORPORATION & AFFILIATES. All rights reserved.
  * $COPYRIGHT$
  *
  * Additional copyrights may follow
@@ -49,6 +50,15 @@ mca_pml_base_component_2_1_0_t mca_pml_ucx_component = {
 
 static int mca_pml_ucx_component_register(void)
 {
+    static const mca_base_var_enum_value_t reuse_modes[] = {
+        {PML_UCX_REUSE_OFF, "off"},
+        {PML_UCX_REUSE_DETECT, "detect"},
+        {PML_UCX_REUSE_AUTO, "auto"},
+        {PML_UCX_REUSE_ON, "on"},
+        {0, NULL}
+    };
+    mca_base_var_enum_t *reuse_enum;
+    int rc;
 #if HAVE_DECL_UCP_OP_ATTR_FLAG_MULTI_SEND
     int multi_send_op_attr_enable;
 #endif
@@ -96,6 +106,25 @@ static int mca_pml_ucx_component_register(void)
         ompi_pml_ucx.op_attr_nonblocking = UCP_OP_ATTR_FLAG_MULTI_SEND;
     }
 #endif
+
+    ompi_pml_ucx.reuse_dest = PML_UCX_REUSE_OFF;
+    rc = mca_base_var_enum_create("pml_ucx_reuse_dest", reuse_modes, &reuse_enum);
+    if (OPAL_SUCCESS != rc) {
+        return rc;
+    }
+    rc = mca_base_component_var_register(
+        &mca_pml_ucx_component.pmlm_version, "reuse_dest",
+        "DC full-handshake latency estimate for the PML context. "
+        "off keeps UCX defaults, detect reports MPI imports on rank 0, "
+        "auto requests 0ns for likely point-to-point traffic "
+        "(experimental, imports cannot establish peer reuse), "
+        "on requests 0ns without detection. Explicit UCX latency settings take priority.",
+        MCA_BASE_VAR_TYPE_INT, reuse_enum, 0, 0, OPAL_INFO_LVL_6,
+        MCA_BASE_VAR_SCOPE_LOCAL, &ompi_pml_ucx.reuse_dest);
+    OBJ_RELEASE(reuse_enum);
+    if (rc < 0) {
+        return rc;
+    }
 
     opal_common_ucx_mca_var_register(&mca_pml_ucx_component.pmlm_version);
     return 0;

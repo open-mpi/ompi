@@ -1,5 +1,6 @@
 /*
  * Copyright (C) Mellanox Technologies Ltd. 2001-2011.  ALL RIGHTS RESERVED.
+ * Copyright (c) 2026      NVIDIA CORPORATION & AFFILIATES. All rights reserved.
  * $COPYRIGHT$
  *
  * Additional copyrights may follow
@@ -32,6 +33,13 @@ typedef struct mca_pml_ucx_module           mca_pml_ucx_module_t;
 typedef struct pml_ucx_persistent_request   mca_pml_ucx_persistent_request_t;
 typedef struct pml_ucx_convertor            mca_pml_ucx_convertor_t;
 
+enum {
+    PML_UCX_REUSE_OFF,
+    PML_UCX_REUSE_DETECT,
+    PML_UCX_REUSE_AUTO,
+    PML_UCX_REUSE_ON
+};
+
 /*
  * TODO version check
  */
@@ -57,6 +65,7 @@ struct mca_pml_ucx_module {
     mca_pml_ucx_freelist_t    convs;
 
     int                       priority;
+    int                       reuse_dest;
     bool                      request_leak_check;
     uint32_t                  op_attr_nonblocking;
 };

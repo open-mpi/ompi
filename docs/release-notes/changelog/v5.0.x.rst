@@ -4,6 +4,13 @@ Open MPI v5.0.x series
 This file contains all the NEWS updates for the Open MPI v5.0.x
 series, in reverse chronological order.
 
+HPC-X changes (unreleased)
+--------------------------
+
+- Added the experimental ``pml_ucx_reuse_dest`` MCA parameter to adjust
+  the DC full-handshake latency estimate for applications that repeatedly
+  send to the same peer.  The default is ``off``.
+
 Open MPI Version v5.0.12rc1
 ------------------------------
 :Date: November 2026
