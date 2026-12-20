@@ -7,9 +7,9 @@ series, in reverse chronological order.
 HPC-X changes (unreleased)
 --------------------------
 
-- Added the experimental ``pml_ucx_reuse_dest`` MCA parameter to adjust
-  the DC full-handshake latency estimate for applications that repeatedly
-  send to the same peer.  The default is ``off``.
+- The UCX PML now adjusts the DC full-handshake latency estimate
+  automatically for applications that appear to reuse a destination.
+  Explicit UCX latency settings take precedence.
 
 Open MPI Version v5.0.12rc1
 ------------------------------
