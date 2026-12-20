@@ -118,6 +118,168 @@ done
 eval set -- "$PARAMS"
 
 #
+# Emit information about the build node itself (CPUs, memory, disk, OS,
+# EC2 instance type, etc.), so that failures that depend on the node
+# (e.g., running out of memory) can be diagnosed from the job log.
+#
+# This runs in a subshell with tracing and error checking disabled:
+# nothing here may fail the build, and not every command exists on
+# every platform.
+#
+print_node_info() (
+    set +x +e +u +o pipefail
+
+    # Run a command, labeling its output; skip it if it does not exist.
+    show() {
+        if command -v "$1" > /dev/null 2>&1 ; then
+            echo "--- $*"
+            "$@" 2>&1
+        fi
+    }
+    # Print a file, labeling its output; skip it if it is not readable.
+    show_file() {
+        if test -r "$1" ; then
+            echo "--- $1"
+            cat "$1"
+        fi
+    }
+
+    echo "=================== Build node information ==================="
+    echo "--- date: `date -u`"
+    echo "--- hostname: `hostname 2>/dev/null || uname -n`"
+    show uname -a
+    show_file /etc/os-release
+    show uptime
+
+    echo
+    echo "=== CPUs"
+    case `uname -s` in
+        Linux)
+            show nproc
+            if command -v lscpu > /dev/null 2>&1 ; then
+                echo "--- lscpu (excerpt)"
+                lscpu | grep -E '^(Architecture|CPU\(s\)|Model name|Vendor ID|Thread\(s\) per core|Core\(s\) per socket|Socket\(s\)|NUMA node\(s\)):'
+            fi
+            ;;
+        *)
+            show sysctl hw.ncpu hw.model hw.machine
+            ;;
+    esac
+
+    echo
+    echo "=== Memory"
+    # The page size affects how much memory each process uses (e.g.,
+    # RHEL 8 on aarch64 uses 64 KiB pages; most others use 4 KiB).
+    echo "--- page size: `getconf PAGESIZE 2>/dev/null`"
+    case `uname -s` in
+        Linux)
+            if test -r /proc/meminfo ; then
+                echo "--- /proc/meminfo (excerpt)"
+                grep -E '^(MemTotal|MemFree|MemAvailable|SwapTotal|SwapFree|CommitLimit|Committed_AS):' /proc/meminfo
+            fi
+            show free -m
+            show_file /proc/sys/vm/overcommit_memory
+            # cgroup limits, in case the build is running in a container
+            show_file /sys/fs/cgroup/memory.max
+            show_file /sys/fs/cgroup/cpu.max
+            show_file /sys/fs/cgroup/memory/memory.limit_in_bytes
+            ;;
+        *)
+            show sysctl hw.physmem hw.usermem
+            show swapinfo -h
+            ;;
+    esac
+
+    echo
+    echo "=== Disk"
+    show df -h "${WORKSPACE}" /tmp "${HOME}"
+
+    echo
+    echo "=== Limits"
+    echo "--- ulimit -a"
+    ulimit -a
+
+    echo
+    echo "=== EC2 instance"
+    # The instance metadata service (IMDS) is only reachable on EC2 (and
+    # may be disabled there).  Try IMDSv2 first, then IMDSv1, with short
+    # timeouts so that this never stalls the build elsewhere.
+    imds=http://169.254.169.254/latest
+    if command -v curl > /dev/null 2>&1 ; then
+        curl_opts="-sf --connect-timeout 1 --max-time 2"
+        token=`curl $curl_opts -X PUT -H "X-aws-ec2-metadata-token-ttl-seconds: 60" $imds/api/token`
+        if test -n "$token" ; then
+            curl_opts="$curl_opts -H X-aws-ec2-metadata-token:$token"
+        fi
+        for item in instance-type instance-id placement/availability-zone ami-id ; do
+            value=`curl $curl_opts $imds/meta-data/$item`
+            echo "--- $item: ${value:-(unavailable)}"
+            # If IMDS did not answer at all, do not wait on it again.
+            if test -z "$token" && test -z "$value" ; then
+                break
+            fi
+        done
+    else
+        echo "--- curl not found; cannot query the EC2 instance metadata service"
+    fi
+    # On Nitro-based instances, the DMI/SMBIOS product name is the
+    # instance type, even when IMDS is not reachable.
+    show_file /sys/devices/virtual/dmi/id/product_name
+    show_file /sys/devices/virtual/dmi/id/sys_vendor
+    if test "`uname -s`" = "FreeBSD" ; then
+        show kenv -q smbios.system.product
+    fi
+    echo "=============================================================="
+)
+
+#
+# On Linux, emit the end of the kernel log, which shows whether the
+# kernel killed a process (e.g., the OOM killer) or a process crashed
+# (e.g., a segfault).  Reading the kernel log may require privileges,
+# so try sudo (without prompting for a password) and journalctl, too.
+#
+# Like print_node_info, nothing here may fail the build.
+#
+print_kernel_log() (
+    set +x +e +u +o pipefail
+
+    if test "`uname -s`" != "Linux" ; then
+        return 0
+    fi
+
+    echo "=================== Kernel log (most recent) ==================="
+    log=`dmesg -T 2>/dev/null`
+    if test -z "$log" && command -v sudo > /dev/null 2>&1 ; then
+        log=`sudo -n dmesg -T 2>/dev/null`
+    fi
+    if test -z "$log" && command -v journalctl > /dev/null 2>&1 ; then
+        log=`journalctl -k -b --no-pager 2>/dev/null`
+    fi
+    if test -z "$log" ; then
+        echo "--- Kernel log is not available to this user"
+    else
+        echo "--- Processes killed or crashed (if any):"
+        echo "$log" | grep -iE 'out of memory|killed process|segfault at|traps:' | tail -n 20
+        echo "--- Last 30 lines:"
+        echo "$log" | tail -n 30
+    fi
+    echo "================================================================"
+)
+
+# If this script fails (e.g., a build step fails and "set -e" exits),
+# emit the kernel log before exiting with the same status.
+on_exit() {
+    status=$?
+    if test $status -ne 0 ; then
+        print_kernel_log
+    fi
+    exit $status
+}
+trap on_exit EXIT
+
+print_node_info
+
+#
 # Start by figuring out what we are...
 #
 os=`uname -s`
