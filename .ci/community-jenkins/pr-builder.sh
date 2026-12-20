@@ -381,7 +381,7 @@ echo "--> Configure arguments: $CONFIGURE_ARGS"
 sha1=`git rev-parse HEAD`
 echo "--> Building commit ${sha1}"
 
-if test "${HOME}/ompi-setup-python.sh" ; then
+if test -r "${HOME}/ompi-setup-python.sh" ; then
     echo "--> Initializing Python environment"
     . ${HOME}/ompi-setup-python.sh
     find . -name "requirements.txt" -exec ${PIP_CMD} install -r {} \;
