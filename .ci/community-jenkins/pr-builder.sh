@@ -280,6 +280,24 @@ trap on_exit EXIT
 print_node_info
 
 #
+# Each Sphinx worker process needs a few hundred MB of memory while
+# building the docs.  If the build node has little memory available
+# (e.g., some CI nodes start the build with less than 1 GiB available),
+# run Sphinx serially, without forking any worker processes.  Base this
+# on the memory actually available rather than on the platform or
+# instance type.
+#
+SPHINX_MIN_MEM_KB=1048576
+if test -r /proc/meminfo ; then
+    mem_avail_kb=`sed -n 's/^MemAvailable: *\([0-9][0-9]*\) kB$/\1/p' /proc/meminfo`
+    if test -n "${mem_avail_kb}" && test "${mem_avail_kb}" -lt ${SPHINX_MIN_MEM_KB} ; then
+        echo "--> Only ${mem_avail_kb} kB of memory available (less than ${SPHINX_MIN_MEM_KB} kB): running Sphinx serially"
+        SPHINX_JOBS="-j 1"
+    fi
+fi
+echo "--> Sphinx parallelism: SPHINX_JOBS=\"${SPHINX_JOBS}\""
+
+#
 # Start by figuring out what we are...
 #
 os=`uname -s`
