@@ -20,6 +20,11 @@ AUTOGEN_ARGS=
 CONFIGURE_ARGS=
 MAKE_ARGS="VERBOSE=1"
 MAKE_J="-j 2"
+# Sphinx runs its own worker processes when building the docs (by
+# default, "-j auto": one per CPU), which make's -j does not limit.
+# Give Sphinx the same parallelism as make.  Exported so that it also
+# reaches the nested make in "make distcheck".
+export SPHINX_JOBS="${MAKE_J}"
 PREFIX="${WORKSPACE}/install"
 MPIRUN_MODE=${MPIRUN_MODE:-runall}
 
