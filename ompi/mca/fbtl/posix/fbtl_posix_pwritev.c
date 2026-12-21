@@ -198,8 +198,9 @@ ssize_t mca_fbtl_posix_pwritev_datasieving (ompio_file_t *fh, struct flock *lock
             return OMPI_ERROR;
         }
         
+        total_bytes = 0;
         while ( total_bytes < len ) {
-            ret_code = pread (fh->fd, temp_buf, len, start);
+            ret_code = pread (fh->fd, temp_buf+total_bytes, len-total_bytes, start+total_bytes);
             if ( ret_code == -1 ) {
                 opal_output(1, "mca_fbtl_posix_pwritev_datasieving: error in pread:%s", strerror(errno));
                 mca_fbtl_posix_unlock ( lock, fh, lock_counter);
@@ -211,6 +212,11 @@ ssize_t mca_fbtl_posix_pwritev_datasieving (ompio_file_t *fh, struct flock *lock
 		break;
             }
             total_bytes += ret_code;
+        }
+        if ( total_bytes < len ) {
+            // The range past the end of the file was not read: its holes must
+            // be written as zeros, not as whatever the temporary buffer held.
+            memset (temp_buf + total_bytes, 0, len - total_bytes);
         }
         
         // Copy the elements to write into temporary buffer.
