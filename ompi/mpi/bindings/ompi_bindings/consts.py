@@ -69,6 +69,17 @@ DEPRECATED_FUNCTIONS = [
     "MPI_COMBINER_STRUCT_INTEGER",
 ]
 
+# Callback function typedefs that are likewise deprecated, and therefore
+# absent from the MPI Forum ABI: MPI-5.0 section 20.2.1 says that the
+# standard ABI mpi.h does not include features that were deprecated in
+# MPI-3.1 or earlier, and table 2.1 lists these as deprecated since
+# MPI-2.0.  These are separate from DEPRECATED_FUNCTIONS because
+# mpi.h.in does not mark these typedefs with a deprecation attribute.
+DEPRECATED_CALLBACK_TYPEDEFS = [
+    "MPI_Copy_function",
+    "MPI_Delete_function",
+]
+
 #
 # C and ABI constants
 #

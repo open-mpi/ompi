@@ -23,15 +23,20 @@ import contextlib
 import os
 import re
 from pathlib import Path
+import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from _abi_common import (
-    _check_counts, _count_by, _env_positive_int, _language_counts)
+    _check_counts, _count_by, _env_positive_int, _language_counts,
+    _runtime_loader_var)
 from _abi_cross import _cross_direction_selection, _cross_direction_summary
-from _abi_discovery import _env_bool
+from _abi_discovery import (
+    _env_bool, _mpich_candidate, _mpich_report_candidates,
+    _mpich_unavailable_details, _quick_command_output)
 from _abi_manifest import (
     _api_family, _detect_optional_features, _feature_requirement,
     _is_collective_op, _rank_requirement)
@@ -43,12 +48,16 @@ from _abi_probes import (
 from _abi_installed import (
     _abi_library_basename_matches,
     _abi_library_preference_key,
+    _cross_wrapper_intent_check,
     _darwin_otool_install_name,
     _defined_nm_symbols,
+    _expected_abi_typedef_names,
+    _host_ipv4_interfaces,
     _linux_library_line,
     _linux_resolved_library,
     _parse_c_header_typedef_names,
     _parse_c_signature,
+    _wrapper_selects_abi_header,
 )
 from _abi_report import _result_totals, _summary_text
 from _abi_tables import (
@@ -434,6 +443,155 @@ class EnvKnobTests(unittest.TestCase):
                 _env_bool("OMPI_ABI_TEST_KNOB")
 
 
+class RuntimeLoaderVarTests(unittest.TestCase):
+    def test_platforms(self):
+        for system, expected in (
+                ("Linux", "LD_LIBRARY_PATH"),
+                ("FreeBSD", "LD_LIBRARY_PATH"),
+                ("SunOS", "LD_LIBRARY_PATH"),
+                ("Darwin", "DYLD_LIBRARY_PATH"),
+                ("Windows", None),
+                ("CYGWIN_NT-10.0-19045", None),
+                ("MSYS_NT-10.0-19045", None)):
+            with self.subTest(system=system), \
+                    mock.patch("_abi_common.platform.system",
+                               return_value=system):
+                self.assertEqual(_runtime_loader_var(), expected)
+
+
+class DiscoveryCommandTests(unittest.TestCase):
+    """Discovery must identify each tool using that tool's own libraries."""
+
+    def setUp(self):
+        self.loader_var = _runtime_loader_var()
+        if self.loader_var is None:
+            self.skipTest("no runtime loader variable on this platform")
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.prefix = Path(tmp.name) / "mpich"
+        for name in ("lib", "custom"):
+            (self.prefix / name).mkdir(parents=True)
+        self.tool = self.prefix / "bin" / "mpichversion"
+
+    def search_path(self, inherited, library_dirs=()):
+        """Return the library search path that the tool would run with.
+
+        Do not run a real program: whether it could start with a modified
+        library search path, and whether it would see it, depends on the
+        host.
+        """
+        with _environ(self.loader_var, inherited), \
+                mock.patch("_abi_discovery.subprocess.run") as run:
+            run.return_value = subprocess.CompletedProcess(
+                [], 0, stdout="output", stderr="")
+            self.assertEqual(
+                _quick_command_output([str(self.tool)], library_dirs),
+                "output")
+        self.assertEqual(run.call_count, 1)
+        return run.call_args[1]["env"][self.loader_var].split(os.pathsep)
+
+    def test_own_library_dir_precedes_inherited_path(self):
+        self.assertEqual(self.search_path("/opt/openmpi/lib"),
+                         [str(self.prefix / "lib"), "/opt/openmpi/lib"])
+
+    def test_inherited_path_unset(self):
+        self.assertEqual(self.search_path(None), [str(self.prefix / "lib")])
+
+    def test_wrapper_library_dirs_come_first(self):
+        custom = str(self.prefix / "custom")
+        self.assertEqual(
+            self.search_path("/opt/openmpi/lib", [custom, "/does/not/exist"]),
+            [custom, str(self.prefix / "lib"), "/opt/openmpi/lib"])
+
+
+class MpichUnavailableDetailsTests(unittest.TestCase):
+    """The report must say why MPICH was not selected."""
+
+    def details(self, candidates=(), mpicc=None, mpirun=None,
+                include_path=None, library_path=None):
+        tools = {"discovery": {"mpich": list(candidates)}}
+        with _environ("MPICH_ABI_TEST_MPICC", mpicc), \
+                _environ("MPICH_ABI_TEST_MPIRUN", mpirun), \
+                _environ("MPICH_ABI_TEST_INCLUDE_PATH", include_path), \
+                _environ("MPICH_ABI_TEST_LIBRARY_PATH", library_path), \
+                _environ("PATH", os.pathsep.join(["/opt/a/bin", "/opt/b/bin"])):
+            return " ".join(_mpich_unavailable_details(tools))
+
+    def test_nothing_found_lists_searched_directories(self):
+        self.assertIn("in: /opt/a/bin, /opt/b/bin.", self.details())
+
+    def test_bad_override_is_named(self):
+        text = self.details(mpicc="/does/not/exist/mpicc_abi")
+        self.assertIn("MPICH_ABI_TEST_MPICC is set to "
+                      "/does/not/exist/mpicc_abi, which is not", text)
+        # PATH is not searched when the compiler is overridden
+        self.assertNotIn("Searched", text)
+
+    def test_mpirun_override_is_named(self):
+        # An MPIRUN override restricts discovery to its own directory
+        text = self.details(mpirun=sys.executable)
+        self.assertIn("MPICH_ABI_TEST_MPIRUN is set to " + sys.executable,
+                      text)
+        self.assertIn("in that same directory", text)
+        self.assertNotIn("Searched", text)
+
+    def test_rejected_candidate_gives_reasons(self):
+        text = self.details([{
+            "tools": {"mpicc": "/opt/mpich/bin/mpicc_abi", "mpirun": None},
+            "evidence": {
+                "unsuitable_reasons": ["candidate_identified_as_open_mpi"]},
+        }])
+        self.assertIn("Rejected /opt/mpich/bin/mpicc_abi: "
+                      "candidate_identified_as_open_mpi, missing_mpirun.",
+                      text)
+        self.assertNotIn("Searched", text)
+
+    def test_path_overrides_are_named(self):
+        directory = os.path.dirname(os.path.abspath(__file__))
+        text = self.details(include_path="/does/not/exist",
+                            library_path=directory)
+        self.assertIn("MPICH_ABI_TEST_INCLUDE_PATH is set to "
+                      "/does/not/exist, which is not a directory.", text)
+        self.assertIn("MPICH_ABI_TEST_LIBRARY_PATH is set to " + directory +
+                      ".", text)
+        # They do not affect which directories are searched for MPICH
+        self.assertIn("Searched", text)
+
+    def test_conflicting_evidence_is_still_reported(self):
+        candidate = {
+            "candidate_kind": "mpich", "implementation": "unknown",
+            "valid": False, "tools": {"mpicc": "/opt/mpich/bin/mpicc_abi"},
+            "evidence": {"has_own_mpich_header": True},
+        }
+        self.assertEqual(
+            _mpich_report_candidates([candidate], include_invalid=True),
+            [candidate])
+
+    def test_include_override_does_not_make_open_mpi_look_like_mpich(self):
+        # Both candidates identify themselves as Open MPI.  Only the one that
+        # has its own MPICH header is worth reporting as a rejected MPICH.
+        with tempfile.TemporaryDirectory() as tmp:
+            candidates = []
+            for name, macro in (("mpich", "MPICH_VERSION"),
+                                ("openmpi", "OMPI_MPI_H")):
+                prefix = Path(tmp) / name
+                for directory in ("bin", "include"):
+                    (prefix / directory).mkdir(parents=True)
+                (prefix / "include" / "mpi.h").write_text(
+                    "#define {0}\n".format(macro), encoding="utf-8")
+                wrapper = prefix / "bin" / "mpicc_abi"
+                wrapper.write_text("", encoding="utf-8")
+                wrapper.chmod(0o755)
+                with mock.patch("_abi_discovery._quick_command_output",
+                                return_value="Open MPI"):
+                    candidates.append(_mpich_candidate(
+                        str(wrapper),
+                        include_override=str(Path(tmp) / "mpich" / "include")))
+            self.assertEqual(
+                _mpich_report_candidates(candidates, include_invalid=True),
+                candidates[:1])
+
+
 class CrossDirectionSelectionTests(unittest.TestCase):
     def test_default_both(self):
         result = _cross_direction_selection("both")
@@ -599,6 +757,177 @@ typedef int not_an_mpi_name;
         self.assertIn("MPI_Comm_copy_attr_function", names)
         self.assertIn("MPI_Status", names)
         self.assertNotIn("not_an_mpi_name", names)
+
+    def test_expected_abi_typedefs_skip_deprecated(self):
+        manifest = {"constants": [
+            {"name": "MPI_COMM_WORLD", "c_type": "MPI_Comm",
+             "category": "RESERVED_COMMUNICATORS"},
+            {"name": "MPI_COMM_DUP_FN",
+             "c_type": "MPI_Comm_copy_attr_function *",
+             "category": "FUNCTIONS"},
+            {"name": "MPI_DUP_FN", "c_type": "MPI_Copy_function *",
+             "category": "DEPRECATED_FUNCS"},
+            {"name": "MPI_NULL_DELETE_FN", "c_type": "MPI_Delete_function *",
+             "category": "DEPRECATED_FUNCS"},
+            {"name": "MPI_TAG_UB", "c_type": "int", "category": "KEYS"},
+            {"name": "MPI_NO_C_TYPE", "c_type": None, "category": "KEYS"},
+        ]}
+        self.assertEqual(_expected_abi_typedef_names(manifest), {
+            "MPI_Aint", "MPI_Count", "MPI_Offset", "MPI_Comm",
+            "MPI_Comm_copy_attr_function"})
+
+
+class WrapperIntentTests(unittest.TestCase):
+    def test_wrapper_selects_abi_header(self):
+        root = "/opt/ompi/include"
+        header = Path(root) / "standard_abi" / "mpi.h"
+        cases = (
+            # The ABI header's directory is directly on the include path
+            (["-I" + root + "/standard_abi"], True),
+            # MPI_ABI makes the normal mpi.h include the ABI header
+            (["-DMPI_ABI", "-I" + root], True),
+            # Without MPI_ABI, the normal mpi.h is Open MPI's own ABI
+            (["-I" + root], False),
+            (["-DMPI_ABI"], False),
+            (["-DMPI_ABI", "-I/opt/other/include"], False),
+        )
+        for words, expected in cases:
+            with self.subTest(words=words):
+                self.assertEqual(
+                    _wrapper_selects_abi_header(words, header), expected)
+
+    def test_macro_does_not_excuse_other_layouts(self):
+        # Only the standard_abi subdirectory is reached through MPI_ABI.
+        header = Path("/opt/mpich/include/mpi_abi.h")
+        self.assertFalse(_wrapper_selects_abi_header(
+            ["-DMPI_ABI", "-I/opt/mpich"], header))
+        self.assertTrue(_wrapper_selects_abi_header(
+            ["-DMPI_ABI", "-I/opt/mpich/include"], header))
+
+    def test_default_include_dir_needs_no_flag(self):
+        # Open MPI's wrappers omit -I/usr/include
+        header = Path("/usr/include/standard_abi/mpi.h")
+        self.assertTrue(_wrapper_selects_abi_header(["-DMPI_ABI"], header))
+        self.assertFalse(_wrapper_selects_abi_header([], header))
+
+    def intent_check(self, compile_flags, include_override=None):
+        """Run the Open MPI intent check on a wrapper with these flags."""
+        with tempfile.TemporaryDirectory() as tmp:
+            include = Path(tmp) / "include"
+            (include / "standard_abi").mkdir(parents=True)
+            (include / "standard_abi" / "mpi.h").write_text(
+                "#define MPI_H_ABI\n", encoding="utf-8")
+            outputs = {
+                "--showme:compile": compile_flags.format(include=include),
+                "--showme:link": "-L/opt/ompi/lib -lmpi_abi",
+            }
+
+            def command_result(name, command, *_args, **_kwargs):
+                return {"command": command, "returncode": 0, "log": None,
+                        "stdout": outputs[command[-1]]}
+
+            # Discovery falls back to <prefix>/include if the wrapper does
+            # not report an include directory.
+            tools = {"cross": {"open_mpi_paths": {
+                "include": str(include), "library": "/opt/harness/lib"}}}
+            if include_override is not None:
+                include_override = include_override.format(include=include)
+            with _environ("OMPI_ABI_TEST_INCLUDE_PATH", include_override), \
+                    _environ("OMPI_ABI_TEST_LIBRARY_PATH", None), \
+                    mock.patch("_abi_installed._command_result",
+                               command_result):
+                return _cross_wrapper_intent_check(
+                    tools, {"base": Path(tmp), "logs": Path(tmp)},
+                    "open_mpi", {"compile_wrapper": "mpicc_abi"})
+
+    def test_intent_uses_the_flags_of_the_wrapper(self):
+        # The directories that the test harness adds must not hide a wrapper
+        # that does not report the right include directory.
+        for flags, expected in (
+                ("-DMPI_ABI -I{include}", "PASS"),
+                ("-I{include}/standard_abi", "PASS"),
+                ("-I{include}", "FAIL"),
+                ("-DMPI_ABI", "FAIL"),
+                ("-DMPI_ABI -I/opt/other/include", "FAIL")):
+            with self.subTest(flags=flags):
+                self.assertEqual(self.intent_check(flags)["result"], expected)
+
+    def test_intent_reports_the_directories_of_the_wrapper(self):
+        # Do not list directories that only the test harness added, such as
+        # the one that the check says is missing.
+        details = self.intent_check(
+            "-DMPI_ABI -I/opt/other/include")["details"]
+        self.assertEqual(details["missing"], ["standard_abi_include_path"])
+        self.assertEqual(details["include_dirs"], ["/opt/other/include"])
+        self.assertEqual(details["library_dirs"], ["/opt/ompi/lib"])
+
+    def test_intent_honors_an_explicit_include_override(self):
+        result = self.intent_check("-DMPI_ABI", "{include}")
+        self.assertEqual(result["result"], "PASS")
+
+
+class HostInterfaceTests(unittest.TestCase):
+    """Finding the IPv4 interfaces with whichever tool the host has."""
+
+    IFCONFIG = (
+        "lo0: flags=8049<UP,LOOPBACK,RUNNING,MULTICAST> mtu 16384\n"
+        "\tinet 127.0.0.1 netmask 0xff000000\n"
+        "en0: flags=8863<UP,BROADCAST,SMART,RUNNING> mtu 1500\n"
+        "\tinet6 fe80::1%en0 prefixlen 64 secured scopeid 0xb\n"
+        "\tinet 192.0.2.1 netmask 0xffffff00 broadcast 192.0.2.255\n"
+        "en1: flags=8863<UP,BROADCAST,SMART,RUNNING> mtu 1500\n"
+        "\tether 00:00:5e:00:53:01\n")
+    IP = (
+        "1: lo    inet 127.0.0.1/8 scope host lo\\       "
+        "valid_lft forever preferred_lft forever\n"
+        "2: enp6s0    inet 192.0.2.1/24 brd 192.0.2.255 scope global "
+        "enp6s0\\       valid_lft forever preferred_lft forever\n"
+        "4: docker0    inet 198.51.100.1/24 brd 198.51.100.255 scope "
+        "global docker0\\       valid_lft forever preferred_lft forever\n")
+
+    def interfaces(self, outputs):
+        """Find the interfaces on a host that only has these tools."""
+        def run(command, **_kwargs):
+            if command[0] not in outputs:
+                raise FileNotFoundError(command[0])
+            returncode, stdout = outputs[command[0]]
+            return subprocess.CompletedProcess(
+                command, returncode, stdout, "")
+
+        with mock.patch("_abi_installed.subprocess.run", run):
+            return _host_ipv4_interfaces()
+
+    def test_ifconfig(self):
+        self.assertEqual(
+            self.interfaces({"ifconfig": (0, self.IFCONFIG)}),
+            ["lo0", "en0"])
+
+    def test_ip(self):
+        expected = ["lo", "enp6s0", "docker0"]
+        self.assertEqual(
+            self.interfaces({"ip": (0, self.IP)}), expected)
+        self.assertEqual(
+            self.interfaces({"ifconfig": (1, ""), "ip": (0, self.IP)}),
+            expected)
+
+    def test_ip_takes_precedence(self):
+        self.assertEqual(
+            self.interfaces({"ifconfig": (0, self.IFCONFIG),
+                             "ip": (0, self.IP)}),
+            ["lo", "enp6s0", "docker0"])
+
+    def test_ifconfig_is_the_fallback(self):
+        # E.g., an ip whose output has a different format
+        for ip in ((1, ""), (0, "unexpected output\n")):
+            with self.subTest(ip=ip):
+                self.assertEqual(
+                    self.interfaces({"ifconfig": (0, self.IFCONFIG),
+                                     "ip": ip}),
+                    ["lo0", "en0"])
+
+    def test_no_usable_tool(self):
+        self.assertEqual(self.interfaces({}), [])
+        self.assertEqual(self.interfaces({"ip": (1, "")}), [])
 
 
 class FortranProbeContractTests(unittest.TestCase):

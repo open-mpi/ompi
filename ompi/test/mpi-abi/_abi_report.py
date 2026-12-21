@@ -25,7 +25,8 @@ from _abi_common import (
     SKIP_STANDARD_ABI_DISABLED, _Colors, _append_check, _check_counts,
     _count_by, _fail, _language_counts, _write_json, _write_text)
 from _abi_discovery import (
-    _mpich_tools_available, _open_mpi_tool_override_requested,
+    _mpich_tools_available, _mpich_unavailable_details,
+    _open_mpi_tool_override_requested,
     _open_mpi_tools_available, _open_mpi_tools_present)
 from _abi_installed import (
     run_installed_checks)
@@ -40,7 +41,7 @@ from _abi_fast import (
 # is fixed in one place but not the other.
 _CROSS_MODE_GUIDANCE = {
     SKIP_MPICH_TOOLS_UNAVAILABLE: (
-        "MPICH MPI Forum ABI tools were not found.  Build MPICH "
+        "No usable MPICH MPI Forum ABI tools were found.  Build MPICH "
         "with MPI Forum ABI support, ensure mpicc_abi, mpi_abi.h, "
         "and libmpi_abi are installed, put MPICH on PATH, or set "
         "MPICH_ABI_TEST_MPICC and "
@@ -103,9 +104,17 @@ def _mode_failure_guidance(mode, failure_reason):
     return _CROSS_MODE_GUIDANCE.get(failure_reason)
 
 
-def _append_mode_failure(checks, progress, name, reason, message, **details):
-    """Append a FAIL check for an explicit mode prerequisite failure."""
+def _append_mode_failure(checks, progress, name, reason, message,
+                         specifics=(), **details):
+    """Append a FAIL check for an explicit mode prerequisite failure.
+
+    specifics are sentences describing what went wrong in this
+    particular run; they are appended to the general guidance.
+    """
     guidance = _mode_failure_guidance("check-abi-mpich", reason)
+    if specifics:
+        guidance = "  ".join(
+            ([guidance] if guidance else []) + list(specifics))
     if guidance is not None:
         details["guidance"] = guidance
     _append_check(checks, _fail(name, message, reason=reason, **details),
@@ -231,7 +240,9 @@ def build_report(manifest, mode, srcdir, builddir, outdir, progress=None):
                 SKIP_MPICH_TOOLS_UNAVAILABLE,
                 "MPICH MPI Forum ABI tools are required for "
                 "check-abi-mpich",
-                mpich_tools=tools["mpich"])
+                specifics=_mpich_unavailable_details(tools),
+                mpich_tools=tools["mpich"],
+                discovery=tools.get("discovery", {}))
         else:
             cross_checks, cross_environment = run_cross_checks(
                 manifest, srcdir, tools, outdir, progress)
