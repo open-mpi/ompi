@@ -290,10 +290,6 @@ struct mca_coll_xhc_module_t {
         mca_smsc_endpoint_t *smsc_ep;
     } *peer_info;
 
-    // temporary (private) internal buffer, for methods like Reduce
-    void *rbuf;
-    size_t rbuf_size;
-
     // ---
 
     // Cache to avoid multiple calls to hierarchy_make for the same spec

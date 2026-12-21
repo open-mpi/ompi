@@ -123,9 +123,6 @@ static void xhc_module_clear(xhc_module_t *module) {
 
     module->peer_info = NULL;
 
-    module->rbuf = NULL;
-    module->rbuf_size = 0;
-
     memset(&module->op_config, 0, sizeof(module->op_config));
     memset(&module->op_data, 0, sizeof(module->op_data));
 

@@ -344,8 +344,6 @@ void mca_coll_xhc_fini(xhc_module_t *module) {
 
         free(module->op_data[t]);
     }
-
-    free(module->rbuf);
 }
 
 // ------------------------------------------------
