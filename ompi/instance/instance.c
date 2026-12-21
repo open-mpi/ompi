@@ -226,6 +226,7 @@ static char  **ompi_mpi_instance_pmix_psets;
  * don't show Open MPI as leaking memory.
  */
 opal_list_t ompi_registered_datareps = {{0}};
+opal_mutex_t ompi_registered_datareps_lock = OPAL_MUTEX_STATIC_INIT;
 
 opal_pointer_array_t ompi_instance_f_to_c_table = {{0}};
 
