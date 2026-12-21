@@ -102,7 +102,7 @@ both variants of each procedure with choice buffers, selected by ``#if
 OMPI_FORTRAN_HAVE_TS`` (from ``configure-fortran-output.h``): the TS 29113
 one (e.g. ``MPI_Send_f08ts``) and the ignore-TKR one (``MPI_Send_f08``).
 The C wrappers take such buffers as ``OMPI_CFI_BUFFER *``, which
-``ompi/mpi/fortran/use-mpi-f08/base/ts.h`` defines for either case.
+``ompi/mpi/fortran/base/ts.h`` defines for either case.
 
 .. _Fortran 2018: https://fortranwiki.org/fortran/show/Fortran+2018
 

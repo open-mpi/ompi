@@ -34,7 +34,6 @@ if OMPI_BUILD_FORTRAN_USEMPIF08_BINDINGS
 noinst_LTLIBRARIES = libusempif08_ccode.la
 
 libusempif08_ccode_la_SOURCES = \
-        ts.h \
         bigcount.h \
         cart_sub_f08.c \
         datarep_f08.h \
@@ -44,10 +43,6 @@ libusempif08_ccode_la_SOURCES = \
 	ompi_type_get_envelope_f_c.c \
         ompi_type_get_contents_f_c.c
 
-if OMPI_FORTRAN_HAVE_TS
-libusempif08_ccode_la_SOURCES += \
-        ts.c
-endif
 #
 # api_f08_generated.c should work with all compilers, supporting CFI or TS 29113 support
 # through macros in ts.h and ts.c.
