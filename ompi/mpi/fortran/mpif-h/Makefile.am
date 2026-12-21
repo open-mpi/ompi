@@ -497,6 +497,11 @@ lib@OMPI_LIBMPI_NAME@_mpifh_la_SOURCES = \
         win_flush_local_f.c \
         win_flush_local_all_f.c
 
+# Dynamic Processes with Process Sets (DPP): Open MPI extensions, no
+# profiling interface
+lib@OMPI_LIBMPI_NAME@_mpifh_la_SOURCES += \
+        dpp_f.c
+
 # The following functions were removed from the MPI standard, but are
 # retained for ABI compliance reasons.  They are listed independently
 # of the other MPI functions in case we one day change behavior around

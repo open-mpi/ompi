@@ -421,9 +421,14 @@ PN2(void, MPI_Session_get_nth_pset, mpi_session_get_nth_pset, MPI_SESSION_GET_NT
 PN2(void, MPI_Session_get_num_psets, mpi_session_get_num_psets, MPI_SESSION_GET_NUM_PSETS, (MPI_Fint *session, MPI_Fint *info, MPI_Fint *npset_names, MPI_Fint *ierr));
 PN2(void, MPI_Session_get_pset_info, mpi_session_get_pset_info, MPI_SESSION_GET_PSET_INFO, (MPI_Fint *session, char *pset_name, MPI_Fint *info, MPI_Fint *ierr, int name_len));
 PN2(void, MPI_Session_init, mpi_session_init, MPI_SESSION_INIT, (MPI_Fint *info, MPI_Fint *errhandler, MPI_Fint *session, MPI_Fint *ierr));
-PN2(void, MPI_Session_finalize, mpi_session_finalize, MPI_SESSION_FINALIZE, (MPI_Fint *session, MPI_Fint *ierr));
-PN2(void, MPI_Session_iflush_buffer, mpi_session_iflush_buffer, MPI_SESSION_IFLUSH_BUFFER, (MPI_Fint *session, MPI_Fint *request, MPI_Fint *ierr));
-PN2(void, MPI_Session_set_errhandler, mpi_session_set_errhandler, MPI_SESSION_SET_ERRHANDLER, (MPI_Fint *session, MPI_Fint *erhandler, MPI_Fint *ierr));
+/* Dynamic Processes with Process Sets (DPP): proposed extensions */
+PN2(void, MPI_Session_Ipsetop, mpi_session_ipsetop, MPI_SESSION_IPSETOP, (MPI_Fint *session, MPI_Fint *pset_op, char *input_psets, MPI_Fint *col_info, char *output_psets, MPI_Fint *output_size, MPI_Fint *request, MPI_Fint *ierr, int input_len, int output_len));
+PN2(void, MPI_Dict_create, mpi_dict_create, MPI_DICT_CREATE, (char *dictname, MPI_Fint *info, MPI_Fint *ierr, int name_len));
+PN2(void, MPI_Dict_remove, mpi_dict_remove, MPI_DICT_REMOVE, (char *dictname, MPI_Fint *ierr, int name_len));
+PN2(void, MPI_Dict_data_publish, mpi_dict_data_publish, MPI_DICT_DATA_PUBLISH, (char *dictname, MPI_Fint *keys_values, MPI_Fint *info, MPI_Fint *ierr, int name_len));
+PN2(void, MPI_Dict_data_lookup, mpi_dict_data_lookup, MPI_DICT_DATA_LOOKUP, (char *dictname, MPI_Fint *keys_values, MPI_Fint *info, MPI_Fint *ierr, int name_len));
+PN2(void, MPI_Idict_data_lookup, mpi_idict_data_lookup, MPI_IDICT_DATA_LOOKUP, (char *dictname, MPI_Fint *keys_values, MPI_Fint *request, MPI_Fint *ierr, int name_len));
+PN2(void, MPI_Dict_data_unpublish, mpi_dict_data_unpublish, MPI_DICT_DATA_UNPUBLISH, (char *dictname, MPI_Fint *keys, MPI_Fint *ierr, int name_len));
 PN2(void, MPI_Ssend_init, mpi_ssend_init, MPI_SSEND_INIT, (char *buf, MPI_Fint *count, MPI_Fint *datatype, MPI_Fint *dest, MPI_Fint *tag, MPI_Fint *comm, MPI_Fint *request, MPI_Fint *ierr));
 PN2(void, MPI_Ssend, mpi_ssend, MPI_SSEND, (char *buf, MPI_Fint *count, MPI_Fint *datatype, MPI_Fint *dest, MPI_Fint *tag, MPI_Fint *comm, MPI_Fint *ierr));
 PN2(void, MPI_Start, mpi_start, MPI_START, (MPI_Fint *request, MPI_Fint *ierr));

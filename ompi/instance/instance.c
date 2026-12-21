@@ -21,6 +21,7 @@
 
 #include "ompi_config.h"
 #include "instance.h"
+#include "instance_dpp.h"
 
 #include <assert.h>
 
@@ -583,6 +584,11 @@ static int ompi_mpi_instance_init_common (int argc, char **argv)
     if (PMIX_SUCCESS != rc) {
         ret = opal_pmix_convert_status(rc);
         return ret;
+    }
+
+    /* set operations on process sets */
+    if (OMPI_SUCCESS != (ret = ompi_instance_dpp_init ())) {
+        return ompi_instance_print_error ("ompi_instance_dpp_init() failed", ret);
     }
 
     /* initialize MPI_INFO_ENV */
@@ -1203,6 +1209,7 @@ static int ompi_mpi_instance_finalize_common (void)
         ompi_mpi_main_thread = NULL;
     }
 
+    ompi_instance_dpp_finalize ();
     deregister_evhandler(&ompi_default_pmix_err_handler);
     deregister_evhandler(&ompi_ulfm_pmix_err_handler);
 
@@ -1298,59 +1305,38 @@ int ompi_mpi_instance_finalize (ompi_instance_t **instance)
     return ret;
 }
 
-static void ompi_instance_get_num_psets_complete (pmix_status_t status, 
-		                                  pmix_info_t *info,
-		                                  size_t ninfo,
-                                                  void *cbdata, 
+static void ompi_instance_get_num_psets_complete (pmix_status_t status,
+                                                  pmix_info_t *info,
+                                                  size_t ninfo,
+                                                  void *cbdata,
                                                   pmix_release_cbfunc_t release_fn,
                                                   void *release_cbdata)
 {
-    pmix_info_t *found;
-    pmix_status_t rc;
-    size_t sz;
-    size_t num_pmix_psets = 0, *num_pmix_psets_ptr;
-    char *pset_names = NULL;
-
+    pmix_info_t *num = ompi_instance_query_find (info, ninfo, PMIX_QUERY_NUM_PSETS);
+    pmix_info_t *names = ompi_instance_query_find (info, ninfo, PMIX_QUERY_PSET_NAMES);
+    size_t num_pmix_psets = 0, *num_pmix_psets_ptr = &num_pmix_psets, sz;
     opal_pmix_lock_t *lock = (opal_pmix_lock_t *) cbdata;
+    char *pset_names = NULL;
+    pmix_status_t rc;
 
-    num_pmix_psets_ptr = &num_pmix_psets;
-
-    if (NULL != (found = ompi_instance_query_find (info, ninfo, PMIX_QUERY_NUM_PSETS))) {
-        PMIX_VALUE_UNLOAD(rc,
-                          &found->value,
-                          (void **)&num_pmix_psets_ptr,
-                          &sz);
-        if (PMIX_SUCCESS != rc) {
-            opal_argv_free (ompi_mpi_instance_pmix_psets);
-            ompi_mpi_instance_pmix_psets = NULL;
-            goto done;
+    if (NULL != names) {
+        PMIX_VALUE_UNLOAD(rc, &names->value, (void **)&pset_names, &sz);
+        opal_argv_free (ompi_mpi_instance_pmix_psets);
+        ompi_mpi_instance_pmix_psets = NULL;
+        if (PMIX_SUCCESS == rc && NULL != pset_names) {
+            ompi_mpi_instance_pmix_psets = opal_argv_split (pset_names, ',');
         }
-        if (num_pmix_psets != ompi_mpi_instance_num_pmix_psets) {
-            opal_argv_free (ompi_mpi_instance_pmix_psets);
-            ompi_mpi_instance_pmix_psets = NULL;
-        }
-        ompi_mpi_instance_num_pmix_psets = num_pmix_psets;
-    }
-    if (NULL != (found = ompi_instance_query_find (info, ninfo, PMIX_QUERY_PSET_NAMES))) {
-        if (ompi_mpi_instance_pmix_psets) {
-            opal_argv_free (ompi_mpi_instance_pmix_psets);
-        }
-        PMIX_VALUE_UNLOAD(rc,
-                          &found->value,
-                          (void **)&pset_names,
-                          &sz);
-        if (PMIX_SUCCESS != rc) {
-            opal_argv_free (ompi_mpi_instance_pmix_psets);
-            ompi_mpi_instance_pmix_psets = NULL;
-            goto done;
-        }
-        ompi_mpi_instance_pmix_psets = opal_argv_split (pset_names, ',');
         ompi_mpi_instance_num_pmix_psets = opal_argv_count (ompi_mpi_instance_pmix_psets);
-    }
-
-done:
-    if (NULL != pset_names) {
-        free(pset_names);
+        free (pset_names);
+    } else if (NULL != num) {
+        PMIX_VALUE_UNLOAD(rc, &num->value, (void **)&num_pmix_psets_ptr, &sz);
+        if (PMIX_SUCCESS != rc || num_pmix_psets != ompi_mpi_instance_num_pmix_psets) {
+            opal_argv_free (ompi_mpi_instance_pmix_psets);
+            ompi_mpi_instance_pmix_psets = NULL;
+        }
+        if (PMIX_SUCCESS == rc) {
+            ompi_mpi_instance_num_pmix_psets = num_pmix_psets;
+        }
     }
 
     if (NULL != release_fn) {
@@ -1395,7 +1381,8 @@ static void ompi_instance_refresh_pmix_psets (const char *key)
 
 int ompi_instance_get_num_psets (ompi_instance_t *instance, int *npset_names)
 {
-    ompi_instance_refresh_pmix_psets (PMIX_QUERY_NUM_PSETS);
+    /* the names, not just their number: process sets come and go */
+    ompi_instance_refresh_pmix_psets (PMIX_QUERY_PSET_NAMES);
     *npset_names = ompi_instance_builtin_count + ompi_mpi_instance_num_pmix_psets;
 
     return OMPI_SUCCESS;
@@ -1563,42 +1550,70 @@ pmix_info_t *ompi_instance_query_find (pmix_info_t *info, size_t ninfo, const ch
     return NULL;
 }
 
+pmix_status_t ompi_instance_pset_members (const char *pset_name, pmix_proc_t **members, size_t *nmembers)
+{
+    pmix_info_t *info = NULL, *found;
+    pmix_data_array_t *darray;
+    pmix_query_t query;
+    pmix_status_t rc;
+    size_t ninfo = 0;
+    bool refresh = true;
+
+    *members = NULL;
+    *nmembers = 0;
+
+    /* first look in the local PMIx cache, then ask the server: a set that
+     * another process just created reaches it after a delay */
+    for (int ms = -10 ; ms <= ompi_mpi_pset_timeout ; ms += 10) {
+        PMIX_QUERY_CONSTRUCT(&query);
+        PMIX_ARGV_APPEND(rc, query.keys, PMIX_QUERY_PSET_MEMBERSHIP);
+        query.nqual = (0 > ms) ? 1 : 2;
+        PMIX_INFO_CREATE(query.qualifiers, query.nqual);
+        PMIX_INFO_LOAD(&query.qualifiers[0], PMIX_PSET_NAME, pset_name, PMIX_STRING);
+        if (0 <= ms) {
+            PMIX_INFO_LOAD(&query.qualifiers[1], PMIX_QUERY_REFRESH_CACHE, &refresh, PMIX_BOOL);
+        }
+        rc = PMIx_Query_info(&query, 1, &info, &ninfo);
+        PMIX_QUERY_DESTRUCT(&query);
+
+        if ((PMIX_SUCCESS == rc || PMIX_ERR_PARTIAL_SUCCESS == rc) &&
+            NULL != (found = ompi_instance_query_find (info, ninfo, PMIX_QUERY_PSET_MEMBERSHIP)) &&
+            PMIX_DATA_ARRAY == found->value.type && NULL != found->value.data.darray) {
+            darray = found->value.data.darray;
+            if (0 < darray->size) {
+                PMIX_PROC_CREATE(*members, darray->size);
+                memcpy (*members, darray->array, darray->size * sizeof (pmix_proc_t));
+            }
+            *nmembers = darray->size;
+            PMIX_INFO_FREE(info, ninfo);
+            return PMIX_SUCCESS;
+        }
+        if (NULL != info) {
+            PMIX_INFO_FREE(info, ninfo);
+            info = NULL;
+        }
+        if (PMIX_SUCCESS != rc && PMIX_ERR_NOT_FOUND != rc && PMIX_ERR_PARTIAL_SUCCESS != rc) {
+            return rc;
+        }
+        if (0 <= ms) {
+            usleep (10000);
+        }
+    }
+
+    return PMIX_ERR_NOT_FOUND;
+}
+
 static int ompi_instance_group_pmix_pset (ompi_instance_t *instance, const char *pset_name, ompi_group_t **group_out)
 {
     int ret = OMPI_SUCCESS;
-    size_t i;
-    bool isnew, try_again = false, refresh = true;
+    bool isnew;
     pmix_status_t rc;
-    ompi_group_t *group = NULL;
-    pmix_query_t query;
-    pmix_info_t *info = NULL, *found;
-    size_t ninfo;
+    ompi_group_t *group;
+    pmix_proc_t *members;
+    size_t nmembers;
     opal_process_name_t pname;
 
-    PMIX_QUERY_CONSTRUCT(&query);
-    PMIX_ARGV_APPEND(rc, query.keys, PMIX_QUERY_PSET_MEMBERSHIP);
-    PMIX_INFO_CREATE(query.qualifiers, 1);
-    query.nqual = 1;
-    PMIX_INFO_LOAD(&query.qualifiers[0], PMIX_PSET_NAME, pset_name, PMIX_STRING);
-
-    /*
-     * First try finding in the local PMIx cache, if not found, try a refresh
-     */
-fn_try_again:
-    if (PMIX_SUCCESS != (rc = PMIx_Query_info(&query, 1, &info, &ninfo)) || 0 == ninfo) {
-        if ((PMIX_ERR_NOT_FOUND == rc) && (false == try_again)) {
-            try_again = true;
-            PMIX_QUERY_DESTRUCT(&query);
-            PMIX_QUERY_CONSTRUCT(&query);
-            PMIX_ARGV_APPEND(rc, query.keys, PMIX_QUERY_PSET_MEMBERSHIP);
-            PMIX_INFO_CREATE(query.qualifiers, 2);
-            PMIX_INFO_LOAD(&query.qualifiers[0], PMIX_PSET_NAME, pset_name, PMIX_STRING);
-            PMIX_INFO_LOAD(&query.qualifiers[1], PMIX_QUERY_REFRESH_CACHE, &refresh, PMIX_BOOL);
-            query.nqual = 2;
-            goto fn_try_again;
-        }	    
-    }
-
+    rc = ompi_instance_pset_members (pset_name, &members, &nmembers);
     if (PMIX_SUCCESS != rc) {
         char msg_string[1024];
         switch (rc) {
@@ -1627,77 +1642,48 @@ fn_try_again:
             ret = opal_pmix_convert_status(rc);
             break;
         }
-        goto fn_w_query;
+        return ret;
     }
 
-    if (NULL != (found = ompi_instance_query_find (info, ninfo, PMIX_QUERY_PSET_MEMBERSHIP))) {
-        pmix_data_array_t *data_array = found->value.data.darray;
-        pmix_proc_t *members_array = (pmix_proc_t*) data_array->array;
-
-        group = ompi_group_allocate (NULL, data_array->size);
-        if (OPAL_UNLIKELY(NULL == group)) {
-            ret = OMPI_ERR_OUT_OF_RESOURCE;
-            goto fn_w_info;
+    group = ompi_group_allocate (NULL, nmembers);
+    if (OPAL_UNLIKELY(NULL == group)) {
+        PMIX_PROC_FREE(members, nmembers);
+        return OMPI_ERR_OUT_OF_RESOURCE;
+    }
+    for (size_t i = 0 ; i < nmembers ; ++i) {
+        OPAL_PMIX_CONVERT_PROCT(ret, &pname, &members[i]);
+        if (OPAL_SUCCESS != ret) {
+            ompi_group_free(&group);
+            PMIX_PROC_FREE(members, nmembers);
+            return ret;
         }
-
-        for(i = 0; i < data_array->size; i++){
-            OPAL_PMIX_CONVERT_PROCT(ret, &pname, &members_array[i]);
-            if (OPAL_SUCCESS == rc) {
-                group->grp_proc_pointers[i] = ompi_proc_find_and_add(&pname,&isnew);
-            } else {
-                ompi_group_free(&group);
-                goto fn_w_info;
-            }
-        }
+        group->grp_proc_pointers[i] = ompi_proc_find_and_add(&pname,&isnew);
     }
+    PMIX_PROC_FREE(members, nmembers);
 
-    if (NULL != group) {
-        ompi_set_group_rank (group, ompi_proc_local());
-        group->grp_instance = instance;
-        *group_out = group;
-    } else {
-        ret = OMPI_ERR_NOT_FOUND;
-    }
+    ompi_set_group_rank (group, ompi_proc_local());
+    group->grp_instance = instance;
+    *group_out = group;
 
-fn_w_info:
-    PMIX_INFO_DESTRUCT(info);
-fn_w_query:
-    PMIX_QUERY_DESTRUCT(&query);
-
-    return ret;
+    return OMPI_SUCCESS;
 }
 
+/* the size of a PMIx process set is the number of its members */
 static int ompi_instance_get_pmix_pset_size (ompi_instance_t *instance, const char *pset_name, size_t *size_out)
 {
+    pmix_proc_t *members;
+    size_t nmembers;
     pmix_status_t rc;
-    pmix_proc_t p;
-    pmix_value_t *pval = NULL;
-    size_t size = 0;
-    char *stmp = NULL;
 
-    for (size_t i = 0 ; i < ompi_process_info.num_procs ; ++i) {
-        opal_process_name_t name = {.vpid = i, .jobid = OMPI_PROC_MY_NAME->jobid};
-
-        OPAL_PMIX_CONVERT_NAME(&p, &name);
-        rc = PMIx_Get(&p, PMIX_PSET_NAME, NULL, 0, &pval);
-        if (OPAL_UNLIKELY(PMIX_SUCCESS != rc)) {
-            return opal_pmix_convert_status(rc);
-        }
-
-        PMIX_VALUE_UNLOAD(rc,
-                          pval,
-                          (void **)&stmp,
-                          &size);
-
-        size += (0 == strcmp (pset_name, stmp));
-        PMIX_VALUE_RELEASE(pval);
-        free(stmp);
-        stmp = NULL;
-
-        ++size;
+    (void) instance;
+    rc = ompi_instance_pset_members (pset_name, &members, &nmembers);
+    if (PMIX_SUCCESS != rc) {
+        return (PMIX_ERR_NOT_FOUND == rc) ? OMPI_ERR_NOT_FOUND : opal_pmix_convert_status(rc);
     }
-
-    *size_out = size;
+    if (NULL != members) {
+        PMIX_PROC_FREE(members, nmembers);
+    }
+    *size_out = nmembers;
 
     return OMPI_SUCCESS;
 }
@@ -1731,6 +1717,7 @@ int ompi_group_from_pset (ompi_instance_t *instance, const char *pset_name, ompi
 int ompi_instance_get_pset_info (ompi_instance_t *instance, const char *pset_name, opal_info_t **info_used)
 {
     ompi_info_t *info = ompi_info_allocate ();
+    const char *name = pset_name;
     char tmp[16];
     size_t size = 0UL;
     int ret = OMPI_SUCCESS ;
@@ -1761,6 +1748,12 @@ int ompi_instance_get_pset_info (ompi_instance_t *instance, const char *pset_nam
         snprintf (tmp, 16, "%" PRIsize_t, size);
         ret = opal_info_set (&info->super, MPI_INFO_KEY_SESSION_PSET_SIZE, tmp);
         if (OPAL_UNLIKELY(OPAL_SUCCESS != ret)) {
+            ompi_info_free (&info);
+            return ret;
+        }
+        /* how the process set relates to set operations */
+        ret = ompi_instance_dpp_pset_info (name, &info->super);
+        if (OPAL_UNLIKELY(OMPI_SUCCESS != ret)) {
             ompi_info_free (&info);
             return ret;
         }

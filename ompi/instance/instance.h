@@ -189,6 +189,13 @@ OMPI_DECLSPEC int ompi_instance_get_pset_info (ompi_instance_t *instance, const 
 pmix_info_t *ompi_instance_query_find (pmix_info_t *info, size_t ninfo, const char *key);
 
 /**
+ * @brief Get the members of a PMIx process set, waiting up to
+ * ompi_mpi_pset_timeout ms for a set that the runtime does not know yet.
+ * The caller frees the array with PMIX_PROC_FREE.
+ */
+pmix_status_t ompi_instance_pset_members (const char *pset_name, pmix_proc_t **members, size_t *nmembers);
+
+/**
  * @brief current number of active instances
  */
 extern opal_atomic_int32_t ompi_instance_count;

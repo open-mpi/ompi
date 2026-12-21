@@ -203,6 +203,12 @@ OMPI_DECLSPEC extern char * ompi_mpi_pmi_slurm_types;
 OMPI_DECLSPEC extern bool ompi_enable_timing;
 
 OMPI_DECLSPEC extern int ompi_mpi_event_tick_rate;
+
+/**
+ * How long to wait for a process set that the runtime does not know (yet),
+ * in milliseconds
+ */
+OMPI_DECLSPEC extern int ompi_mpi_pset_timeout;
 OMPI_DECLSPEC extern bool ompi_mpi_yield_when_idle;
 
  /**

@@ -546,7 +546,8 @@ EXTRA_DIST = $(prototype_sources) \
 libmpi_c_la_SOURCES = \
         ompi_isendrecv.c \
         ompi_sendrecv.c \
-        ompi_abi_fortran.c
+        ompi_abi_fortran.c \
+        dpp.c
 
 libmpi_c_la_LIBADD = libmpi_c_profile.la
 

@@ -76,6 +76,7 @@ bool ompi_use_sparse_group_storage = OPAL_INT_TO_BOOL(OMPI_GROUP_SPARSE);
 /* if the threads module requires yielding we use that as default but allow it to be overridden */
 bool ompi_mpi_yield_when_idle = OPAL_THREAD_YIELD_WHEN_IDLE_DEFAULT;
 int ompi_mpi_event_tick_rate = -1;
+int ompi_mpi_pset_timeout = 5000;
 char *ompi_mpi_show_mca_params_string = NULL;
 bool ompi_mpi_have_sparse_group_storage = !!(OMPI_GROUP_SPARSE);
 bool ompi_mpi_preconnect_mpi = false;
@@ -186,6 +187,15 @@ int ompi_mpi_register_params(void)
                                  OPAL_INFO_LVL_9,
                                  MCA_BASE_VAR_SCOPE_READONLY,
                                  &ompi_mpi_event_tick_rate);
+
+    ompi_mpi_pset_timeout = 5000;
+    (void) mca_base_var_register("ompi", "mpi", NULL, "pset_timeout",
+                                 "How long to wait for a process set the runtime does not know (yet), in milliseconds: "
+                                 "sets that other processes create reach our PMIx server after a delay",
+                                 MCA_BASE_VAR_TYPE_INT, NULL, 0, 0,
+                                 OPAL_INFO_LVL_9,
+                                 MCA_BASE_VAR_SCOPE_READONLY,
+                                 &ompi_mpi_pset_timeout);
 
     /* Whether or not to show MPI handle leaks */
     ompi_debug_show_handle_leaks = false;

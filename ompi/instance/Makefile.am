@@ -22,6 +22,8 @@
 
 # This makefile.am does not stand on its own - it is included from ompi/Makefile.am
 
-headers += instance/instance.h
+headers += instance/instance.h \
+        instance/instance_dpp.h
 
-libopen_mpi_la_SOURCES += instance/instance.c
+libopen_mpi_la_SOURCES += instance/instance.c \
+        instance/instance_dpp.c

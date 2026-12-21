@@ -484,6 +484,9 @@ typedef struct ompi_instance_t *MPI_Session;
 typedef unsigned long *MPI_T_event_instance;
 typedef unsigned long *MPI_T_event_registration;
 
+/* the type of an operation on process sets (DPP) */
+typedef int MPI_PSetOp;
+
 /*
  * MPI_Status
  */
@@ -788,6 +791,25 @@ enum {
    MPI_ERR_<foo> code. Set the last code to allow some room for adding
    error codes without breaking ABI. */
 #define MPI_ERR_LASTCODE              92
+
+/*
+ * Operations on process sets (DPP). Don't change the order of these: they
+ * are part of the ABI.
+ */
+enum {
+    MPI_PSETOP_NULL,
+    MPI_PSETOP_ADD,
+    MPI_PSETOP_SUB,
+    MPI_PSETOP_GROW,
+    MPI_PSETOP_SHRINK,
+    MPI_PSETOP_GROINK,
+    MPI_PSETOP_UNION,
+    MPI_PSETOP_DIFFERENCE,
+    MPI_PSETOP_INTERSECTION,
+    MPI_PSETOP_SPLIT,
+    MPI_PSETOP_CANCEL,
+    MPI_PSETOP_UPDATE
+};
 
 /*
  * Comparison results.  Don't change the order of these, the group
@@ -2397,6 +2419,18 @@ OMPI_DECLSPEC  int MPI_Session_get_info (MPI_Session session, MPI_Info *info_use
 OMPI_DECLSPEC  int MPI_Session_get_num_psets (MPI_Session session, MPI_Info info, int *npset_names);
 OMPI_DECLSPEC  int MPI_Session_get_nth_pset (MPI_Session session, MPI_Info info, int n, int *len, char *pset_name);
 OMPI_DECLSPEC  int MPI_Session_get_pset_info (MPI_Session session, const char *pset_name, MPI_Info *info_used);
+
+/* Dynamic Processes with Process Sets (DPP): operations on process sets and
+ * dictionaries. Lists of process sets are comma separated. */
+OMPI_DECLSPEC  int MPI_Session_Ipsetop(MPI_Session session, MPI_PSetOp *pset_op, const char *input_psets,
+                                       MPI_Info col_info, char *output_psets, int output_size,
+                                       MPI_Request *request);
+OMPI_DECLSPEC  int MPI_Dict_create(const char *dictname, MPI_Info info);
+OMPI_DECLSPEC  int MPI_Dict_remove(const char *dictname);
+OMPI_DECLSPEC  int MPI_Dict_data_publish(const char *dictname, MPI_Info keys_values, MPI_Info info);
+OMPI_DECLSPEC  int MPI_Dict_data_lookup(const char *dictname, MPI_Info *keys_values, MPI_Info info);
+OMPI_DECLSPEC  int MPI_Idict_data_lookup(const char *dictname, MPI_Info *keys_values, MPI_Request *request);
+OMPI_DECLSPEC  int MPI_Dict_data_unpublish(const char *dictname, MPI_Info keys);
 OMPI_DECLSPEC  int MPI_Session_iflush_buffer(MPI_Session session, MPI_Request *request);
 OMPI_DECLSPEC  int MPI_Session_init (MPI_Info info, MPI_Errhandler errhandler,
                                      MPI_Session *session);
