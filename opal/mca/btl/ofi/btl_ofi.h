@@ -131,6 +131,8 @@ struct mca_btl_ofi_module_t {
     bool use_virt_addr;
     bool is_scalable_ep;
     bool use_fi_mr_bind;
+    /** send contiguous device buffers in place (see mca_btl_ofi_prepare_src) */
+    bool device_send_inplace;
 
     opal_atomic_int64_t outstanding_rdma;
     opal_atomic_int64_t outstanding_send;
@@ -176,6 +178,9 @@ struct mca_btl_ofi_component_t {
     bool disable_inject;
 
     bool disable_hmem;
+    /* send contiguous device buffers from device memory: -1 when the provider is known to
+     * handle it, 0 never, 1 always (see mca_btl_ofi_device_send_inplace) */
+    int device_send_inplace;
 
     /** btl_ofi_modules_per_proc: how many NICs (one module each) the user asked each process to
      * open; 0 = divide the node's NICs among its local processes. The number actually opened is
@@ -225,6 +230,8 @@ struct mca_btl_ofi_base_frag_t {
      * provider accepts it (see mca_btl_ofi_send): one by the sender, one by the provider's
      * completion. Whichever drops the last one returns the fragment. 0 otherwise. */
     opal_atomic_int32_t send_refs;
+    /* registration of the user's buffer when it is sent in place (prepare_src) */
+    mca_rcache_base_registration_t *user_reg;
     mca_btl_ofi_header_t hdr;
 };
 
