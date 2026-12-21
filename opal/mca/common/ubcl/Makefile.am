@@ -1,5 +1,6 @@
 #
 # Copyright (c) 2020-2024 Bull SAS.  All rights reserved.
+# Copyright (c) 2026      Jeffrey M. Squyres.  All rights reserved.
 # $COPYRIGHT$
 #
 # Additional copyrights may follow
@@ -89,9 +90,8 @@ endif
 # compiling this component statically (case 2), described above).
 
 # See Makefile.ompi-rules for an explanation of the "V" macros, below
-V=0
 OMPI_V_LN_SCOMP = $(ompi__v_LN_SCOMP_$V)
-ompi__v_LN_SCOMP_ = $(ompi__v_LN_SCOMP_$AM_DEFAULT_VERBOSITY)
+ompi__v_LN_SCOMP_ = $(ompi__v_LN_SCOMP_$(AM_DEFAULT_VERBOSITY))
 ompi__v_LN_SCOMP_0 = @echo "  LN_S    " `basename $(comp_inst)`;
 
 all-local:

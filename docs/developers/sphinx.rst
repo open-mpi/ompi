@@ -189,6 +189,23 @@ they rendered in HTML).
                 shell$ rm -rf _build
                 shell$ make
 
+Sphinx parallelism
+^^^^^^^^^^^^^^^^^^
+
+The ``docs/`` Makefile disables ``make``'s own parallelism (i.e.,
+``make -j N`` has no effect on it), but by default invokes Sphinx with
+``-j auto``, which runs one Sphinx process per CPU.  Each additional
+Sphinx process uses additional memory.
+
+To change Sphinx's parallelism, set ``SPHINX_JOBS`` to the ``-j``
+option to pass to Sphinx, either on the ``make`` command line or in
+the environment.  For example, to run Sphinx serially on a
+memory-constrained build host:
+
+.. code:: sh
+
+   shell$ make SPHINX_JOBS="-j 1"
+
 Checking Sphinx HTML links
 ^^^^^^^^^^^^^^^^^^^^^^^^^^
 
