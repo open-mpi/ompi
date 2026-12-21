@@ -206,6 +206,8 @@ struct ompio_file_t {
        Note: Neither f_sharedfp nor f_sharedfp_component seemed appropriate for this.
     */
     void                  *f_sharedfp_data;
+    /* Place for the selected fbtl module to hang per-file private data. */
+    void                  *f_fbtl_data;
 
     /* File View parameters */
     struct ompio_fview_t   f_fview;
