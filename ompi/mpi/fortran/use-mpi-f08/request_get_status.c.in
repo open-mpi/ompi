@@ -22,6 +22,12 @@
  * SPDX-License-Identifier: BSD-3-Clause-Open-MPI
  */
 
+/*
+ * LOGICAL arguments reach this C code as integers, converted by the
+ * generated Fortran: flag (LOGICAL_OUT) is an MPI_Fint * to set to nonzero
+ * or 0.  See "LOGICAL Arguments in use mpi_f08 Templates" in
+ * docs/developers/bindings.rst.
+ */
 PROTOTYPE VOID request_get_status(REQUEST request, LOGICAL_OUT flag,
                                   STATUS_OUT status)
 {

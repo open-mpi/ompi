@@ -1,0 +1,61 @@
+/*
+ * Copyright (c) 2004-2005 The Trustees of Indiana University and Indiana
+ *                         University Research and Technology
+ *                         Corporation.  All rights reserved.
+ * Copyright (c) 2004-2005 The University of Tennessee and The University
+ *                         of Tennessee Research Foundation.  All rights
+ *                         reserved.
+ * Copyright (c) 2004-2005 High Performance Computing Center Stuttgart,
+ *                         University of Stuttgart.  All rights reserved.
+ * Copyright (c) 2004-2005 The Regents of the University of California.
+ *                         All rights reserved.
+ * Copyright (c) 2011-2012 Cisco Systems, Inc.  All rights reserved.
+ * Copyright (c) 2015-2017 Research Organization for Information Science
+ *                         and Technology (RIST). All rights reserved.
+ * Copyright (c) 2026      Triad National Security, LLC. All rights
+ *                         reserved.
+ * $COPYRIGHT$
+ *
+ * Additional copyrights may follow
+ *
+ * $HEADER$
+ */
+
+PROTOTYPE VOID comm_set_attr(COMM comm, INT comm_keyval,
+                             AINT attribute_val)
+{
+    int c_ierr;
+    MPI_Comm c_comm = PMPI_Comm_f2c(*comm);
+
+    /* Check the arguments as the C MPI_Comm_set_attr does:
+       the call below dereferences c_comm, and PMPI_Comm_f2c() returns NULL
+       for an invalid handle. */
+    if (MPI_PARAM_CHECK) {
+        if (ompi_comm_invalid(c_comm)) {
+            c_ierr = OMPI_ERRHANDLER_NOHANDLE_INVOKE(MPI_ERR_COMM, FUNC_NAME);
+            if (NULL != ierr) *ierr = OMPI_INT_2_FINT(c_ierr);
+            return;
+        }
+    }
+
+    /* This stuff is very confusing.  Be sure to see the comment at
+       the top of ompi/attribute/attribute.c. */
+
+    c_ierr = ompi_attr_set_aint(COMM_ATTR,
+                                c_comm,
+                                &c_comm->c_keyhash,
+                                OMPI_FINT_2_INT(*comm_keyval),
+                                *attribute_val,
+                                false);
+    if (MPI_SUCCESS != c_ierr) {
+        /* ompi_attr_set_aint() returns OMPI_ERR_BAD_PARAM for a keyval
+           that does not exist, is for another kind of object, or is
+           predefined.  Other codes, such as the one returned by a delete
+           callback that failed, are passed on. */
+        if (OMPI_ERR_BAD_PARAM == c_ierr) {
+            c_ierr = MPI_ERR_KEYVAL;
+        }
+        c_ierr = OMPI_ERRHANDLER_INVOKE(c_comm, c_ierr, FUNC_NAME);
+    }
+    if (NULL != ierr) *ierr = OMPI_INT_2_FINT(c_ierr);
+}

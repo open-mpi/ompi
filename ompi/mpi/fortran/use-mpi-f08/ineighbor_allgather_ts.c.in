@@ -67,7 +67,7 @@ PROTOTYPE VOID ineighbor_allgather(BUFFER_ASYNC x1, COUNT sendcount, DATATYPE se
                           c_recvcount,
                           c_recvtype, c_comm, &c_req);
     if (c_senddatatype != c_sendtype) {
-        ompi_datatype_destroy(&c_senddatatype);
+        PMPI_Type_free(&c_senddatatype);
     }
 
     if (NULL != ierr) *ierr = OMPI_INT_2_FINT(c_ierr);
