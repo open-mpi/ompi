@@ -98,7 +98,8 @@ class FortranBinding:
         for param in self.template.prototype.params:
             self.parameters.append(param.construct(fn_name=self.fn_name,
                                                    bigcount=bigcount,
-                                                   gen_f90=gen_f90))
+                                                   gen_f90=gen_f90,
+                                                   needs_ts=needs_ts))
         # Link each parameter to the one its count_param names, so that it
         # can refer to it (e.g. its argument() expression) and so that the
         # reference follows the renaming below.
@@ -169,6 +170,10 @@ class FortranBinding:
                     use[mod] = set()
                 use[mod].add(name)
         return use
+
+    def uses_module(self, mod):
+        """Do the dummy arguments of the procedure need module mod?"""
+        return mod in self._use()
 
     def _use_stmts(self, kind=None):
         """Return a list of required use statments; kind is passed to _use()."""
@@ -340,7 +345,7 @@ class FortranBinding:
         # Append the integer error, if the procedure has one
         if self.has_ierror:
             parameters.append(f'MPI_Fint *{consts.C_ERROR_NAME}')
-        parameters = ', '.join(parameters)
+        parameters = ', '.join(parameters) or 'void'
         # Just put the signature here to silence `-Wmissing-prototypes`
         c_func = self.c_func_name
         c_return_type = 'void' if self.result is None else self.result.c_return_type()
@@ -430,9 +435,8 @@ def profiling_names(template, gen_f90, needs_ts):
 def print_profiling_rename_macros(templates, out, gen_f90, needs_ts=None):
     """Print macros for renaming functions for the profiling interface.
 
-    Previously hardcoded in mpi-f08-rename.h.  needs_ts=None prints both
-    the TS and the non-TS names (see print_ts_variants()); True or False
-    prints just those.
+    needs_ts=None prints both the TS and the non-TS names (see
+    print_ts_variants()); True or False prints just those.
     """
     out.dump('#if OMPI_BUILD_MPI_PROFILING')
     # The nbc and obc templates of a procedure share its generic name
@@ -462,6 +466,7 @@ def print_c_source_header(out):
     out.dump('#include "ompi/mpi/fortran/base/fint_2_int.h"')
     out.dump('#include "ompi/mpi/fortran/base/fortran_base_strings.h"')
     out.dump('#include "ompi/mpi/fortran/base/fortran_base_topo_neighbors.h"')
+    out.dump('#include "ompi/mpi/fortran/base/ts.h"')
     out.dump('#include "ompi/request/request.h"')
     out.dump('#include "ompi/request/grequest.h"')
     out.dump('#include "ompi/communicator/communicator.h"')
@@ -471,7 +476,6 @@ def print_c_source_header(out):
     out.dump('#include "ompi/datatype/ompi_datatype.h"')
     out.dump('#include "ompi/attribute/attribute.h"')
     out.dump('#include "ompi/mca/coll/base/coll_base_util.h"')
-    out.dump('#include "ompi/mpi/fortran/use-mpi-f08/base/ts.h"')
     out.dump('#include "ompi/mpi/fortran/use-mpi-f08/base/bigcount.h"')
     out.dump('#include "ompi/mpi/fortran/use-mpi-f08/base/datarep_f08.h"')
 
@@ -530,6 +534,33 @@ def template_has_bigcount(template):
     return util.prototype_has_bigcount(template.prototype)
 
 
+def template_generic_name(template):
+    """Return the name of the generic interface the procedure belongs to.
+
+    A procedure whose name ends in _cptr is a specific procedure of the
+    generic interface named without the suffix (MPI_Alloc_mem_cptr is a
+    specific procedure of MPI_Alloc_mem).
+    """
+    name = template_fn_name(template)
+    return name[:-len('_cptr')] if name.endswith('_cptr') else name
+
+
+def is_cptr_specific(template):
+    """Is the procedure a _cptr specific of its generic interface?"""
+    return template_generic_name(template) != template_fn_name(template)
+
+
+def omit_cptr_specifics_for_f08(templates, gen_f90):
+    """Drop the _cptr procedures from mpi_f08, which has none.
+
+    The standard's mpi_f08 MPI_Alloc_mem already takes a TYPE(C_PTR) baseptr,
+    so a second TYPE(C_PTR) specific could not share its generic.
+    """
+    if gen_f90:
+        return templates
+    return [template for template in templates if not is_cptr_specific(template)]
+
+
 def generate_code(args, out):
     """Generate binding code based on arguments."""
     templates = load_function_templates(args.prototype_files)
@@ -538,12 +569,16 @@ def generate_code(args, out):
         gen_f90 = False
     else:
         gen_f90 = True
+    templates = omit_cptr_specifics_for_f08(templates, gen_f90)
 
     # Standard dummy-argument names are only applied to the Fortran
     # interfaces, never to the C back-end (whose body refers to the template's
     # internal names)
     std_names = standard_parameter_names(args.pympistd_dir, use_f90=gen_f90) if (args.lang == 'fortran') else {}
 
+    # use mpi needs generated procedures only for the TS 29113 (_FTS) ones,
+    # which only TS builds compile; mpif-h covers the rest.
+    # TODO: will need to change if mpif-h is removed or significantly refactored
     if args.lang == 'fortran':
         print_f_source_header(out)
         # Only TS builds compile the use mpi procedures (see below), so they
@@ -579,15 +614,13 @@ def generate_code(args, out):
 
     for template in templates:
         if gen_f90:
-            # use mpi needs generated procedures only for the TS 29113 (_FTS)
-            # ones, which only TS builds compile; mpif-h covers the rest.
             if util.prototype_has_buffers(template.prototype):
                 print_template(out, True, template)
         elif args.lang == 'fortran':
             print_ts_variants(out, lambda out, ts, template=template: print_template(out, ts, template))
         else:
             # The C wrappers take their buffers as OMPI_CFI_BUFFER, which
-            # use-mpi-f08/base/ts.h defines for either case.
+            # fortran/base/ts.h defines for either case.
             print_template(out, False, template)
 
 
@@ -601,6 +634,7 @@ def generate_interface(args, out):
         gen_f90 = False
     else:
         gen_f90 = True
+    templates = omit_cptr_specifics_for_f08(templates, gen_f90)
 
     print_ts_guard_check(out)
     print_profiling_rename_macros(templates, out, gen_f90)
@@ -608,6 +642,11 @@ def generate_interface(args, out):
     # The interface specifications are part of the user-visible use mpi(_f08)
     # modules, so they use the standard MPI dummy-argument names too.
     std_names = standard_parameter_names(args.pympistd_dir, use_f90=gen_f90)
+
+    specifics = {}
+    for template in templates:
+        if is_cptr_specific(template):
+            specifics.setdefault(template_generic_name(template), []).append(template)
 
     def print_template(out, ts, template):
         ext_name = util.ext_api_func_name(template_fn_name(template))
@@ -641,10 +680,28 @@ def generate_interface(args, out):
             binding_c.print_interface()
             if guard:
                 out.dump('#endif')
+        for specific in specifics.get(template_fn_name(template), []):
+            specific_param_names = std_names.get('mpi_' + specific.prototype.name.lower())
+            specific_needs_ts = ts and util.prototype_has_buffers(specific.prototype)
+            binding = FortranBinding(specific.prototype, template=specific, needs_ts=specific_needs_ts,
+                                     gen_f90=gen_f90, out=out, param_names=specific_param_names)
+            binding.print_interface()
         out.dump(f'end interface {ext_name}')
 
     for template in templates:
+        if is_cptr_specific(template):
+            continue
         # use mpi has no large count versions
         if gen_f90 and not template_has_regular(template):
             continue
+        # The use mpi interfaces that take a TYPE(MPI_Status) (e.g.
+        # MPI_Status_f082f) need the mpi_types module, which is only built
+        # if the compiler supports BIND(C) derived types.
+        guard = (gen_f90 and
+                 FortranBinding(template.prototype, template=template, gen_f90=gen_f90,
+                                out=out).uses_module('mpi_types'))
+        if guard:
+            out.dump(f'#if {util.HAVE_MPI_TYPES_MODULE}')
         print_ts_variants(out, lambda out, ts, template=template: print_template(out, ts, template))
+        if guard:
+            out.dump('#endif')

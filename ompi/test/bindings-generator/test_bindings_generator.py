@@ -654,14 +654,18 @@ class TestTsVariants(unittest.TestCase):
         skipped: the profiling rename macros are checked by name, and use
         mpi's TS variant renames the generic name as well as the _FTS one.
         Whitespace is collapsed, as the continuation lines are aligned
-        with the name.
+        with the name.  The TS variant declares a choice buffer
+        TYPE(*), DIMENSION(..), and the other one with the ignore-TKR
+        macros, so those declarations are made the same too.
         """
         for ts_name, name in names.items():
             ts = re.sub(r'\b%s\b' % re.escape(ts_name), name, ts)
+        ts = ts.replace('TYPE(*),DIMENSION(..)', 'OMPI_F08_IGNORE_TKR_TYPE')
 
         def normalize(text):
             return [' '.join(line.split()) for line in text.splitlines()
-                    if not line.startswith('#define ')]
+                    if not line.startswith('#define ')
+                    and not line.lstrip().startswith('!OMPI_F08_IGNORE_TKR_PREDECL ')]
 
         self.assertEqual(normalize(ts), normalize(no_ts))
 
@@ -672,6 +676,8 @@ class TestTsVariants(unittest.TestCase):
             with self.subTest(fort_std=fort_std):
                 text = self.generate(fortran.generate_interface, 'send_ts.c.in', fort_std)
                 ts, no_ts = self.branches(text)
+                self.assertIn('TYPE(*),DIMENSION(..)', ts)
+                self.assertIn('OMPI_F08_IGNORE_TKR_TYPE', no_ts)
                 for ts_name, name in names.items():
                     self.assertIn(f'subroutine {ts_name}(', ts)
                     self.assertIn(f'subroutine {name}(', no_ts)
