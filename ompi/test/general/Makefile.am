@@ -55,7 +55,8 @@ check_PROGRAMS = \
 	instance \
 	file \
 	message \
-	hw_resource_info
+	hw_resource_info \
+	coll_self
 
 # Compile against the MPI Forum ABI header, as the mpicc_abi wrapper
 # does.  -DMPI_ABI makes <mpi.h> short-circuit to "standard_abi/mpi.h";
@@ -82,7 +83,8 @@ check_PROGRAMS = \
 	file \
 	message \
 	abi_fortran \
-	hw_resource_info
+	hw_resource_info \
+	coll_self
 endif
 
 TESTS = $(check_PROGRAMS)
@@ -188,6 +190,10 @@ abi_fortran_DEPENDENCIES = $(ompi_test_ldadd)
 hw_resource_info_SOURCES = hw_resource_info.c
 hw_resource_info_LDADD = $(ompi_test_ldadd)
 hw_resource_info_DEPENDENCIES = $(ompi_test_ldadd)
+
+coll_self_SOURCES = coll_self.c
+coll_self_LDADD = $(ompi_test_ldadd)
+coll_self_DEPENDENCIES = $(ompi_test_ldadd)
 
 # The Fortran attribute test drives the Fortran attribute back-end
 # (ompi_attr_create_keyval_fint / set_fint / get_fint), which is only
