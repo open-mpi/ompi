@@ -23,12 +23,16 @@
 #
 # Note that even though we explicitly disable make's parallelism,
 # we'll use Sphinx's internal parallelism via "-j auto" -- see
-# SPHINX_OPTS.
+# SPHINX_JOBS.
 .NOTPARALLEL:
 
 OUTDIR             = _build
 SPHINX_CONFIG      = $(srcdir)/conf.py
-SPHINX_OPTS       ?= -W --keep-going -j auto
+# Sphinx's parallelism.  Override it (e.g., "make SPHINX_JOBS='-j 2'",
+# or set it in the environment) to limit how many processes Sphinx
+# runs, such as on a memory-constrained build host.
+SPHINX_JOBS       ?= -j auto
+SPHINX_OPTS       ?= -W --keep-going $(SPHINX_JOBS)
 
 # Note: it is significantly more convenient to list all the source
 # files here using wildcards (vs. listing every single .rst file).

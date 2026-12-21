@@ -6,6 +6,7 @@
 # Copyright (c) 2017      Research Organization for Information Science
 #                         and Technology (RIST). All rights reserved.
 # Copyright (c) 2018-2020 Cisco Systems, Inc.  All rights reserved.
+# Copyright (c) 2026      Jeffrey M. Squyres.  All rights reserved.
 # $COPYRIGHT$
 #
 # Additional copyrights may follow
@@ -56,9 +57,8 @@ libmca_common_monitoring_noinst_la_SOURCES = $(headers) $(sources)
 # These two rules will sym link the "noinst" libtool library filename
 # to the installable libtool library filename in the case where we are
 # compiling this component statically (case 2), described above).
-V=0
 OMPI_V_LN_SCOMP = $(ompi__v_LN_SCOMP_$V)
-ompi__v_LN_SCOMP_ = $(ompi__v_LN_SCOMP_$AM_DEFAULT_VERBOSITY)
+ompi__v_LN_SCOMP_ = $(ompi__v_LN_SCOMP_$(AM_DEFAULT_VERBOSITY))
 ompi__v_LN_SCOMP_0 = @echo "  LN_S    " `basename $(component_install)`;
 
 all-local:
