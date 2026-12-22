@@ -39,6 +39,11 @@ int opal_util_keyval_parse_lineno = 0;
 
 static const char *keyval_filename;
 static opal_keyval_parse_fn_t keyval_callback;
+/* The callbacks of the extended format (NULL for the classic one) */
+static const opal_keyval_parse_ext_t *keyval_ext = NULL;
+static void *keyval_ext_context = NULL;
+/* The last token that was read */
+static int keyval_last_token = OPAL_UTIL_KEYVAL_PARSE_NEWLINE;
 static char *key_buffer = NULL;
 static size_t key_buffer_len = 0;
 static opal_mutex_t keyval_mutex;
@@ -46,6 +51,8 @@ static opal_mutex_t keyval_mutex;
 static int parse_line(void);
 static int parse_line_new(opal_keyval_parse_state_t first_val);
 static void parse_error(int num);
+static int next_token(void);
+static void emit_keyval(const char *key, const char *value);
 
 static char *env_str = NULL;
 static int envsize = 1024;
@@ -68,16 +75,19 @@ int opal_util_keyval_parse_init(void)
     return OPAL_SUCCESS;
 }
 
-int opal_util_keyval_parse(const char *filename, opal_keyval_parse_fn_t callback)
+static int keyval_parse_file(const char *filename, opal_keyval_parse_fn_t callback,
+                             const opal_keyval_parse_ext_t *ext, void *context)
 {
     int val;
     int ret = OPAL_SUCCESS;
-    ;
 
     OPAL_THREAD_LOCK(&keyval_mutex);
 
     keyval_filename = filename;
     keyval_callback = callback;
+    keyval_ext = ext;
+    keyval_ext_context = context;
+    keyval_last_token = OPAL_UTIL_KEYVAL_PARSE_NEWLINE;
 
     /* Open the opal */
     opal_util_keyval_yyin = fopen(keyval_filename, "r");
@@ -90,7 +100,7 @@ int opal_util_keyval_parse(const char *filename, opal_keyval_parse_fn_t callback
     opal_util_keyval_yynewlines = 1;
     opal_util_keyval_init_buffer(opal_util_keyval_yyin);
     while (!opal_util_keyval_parse_done) {
-        val = opal_util_keyval_yylex();
+        val = next_token();
         switch (val) {
         case OPAL_UTIL_KEYVAL_PARSE_DONE:
             /* This will also set opal_util_keyval_parse_done to true, so just
@@ -111,6 +121,16 @@ int opal_util_keyval_parse(const char *filename, opal_keyval_parse_fn_t callback
             parse_line_new(val);
             break;
 
+        case OPAL_UTIL_KEYVAL_PARSE_SECTION:
+            if (NULL != keyval_ext && NULL != keyval_ext->section) {
+                opal_util_keyval_parse_lineno = opal_util_keyval_yylineno;
+                keyval_ext->section(opal_util_keyval_yytext, opal_util_keyval_parse_lineno,
+                                    keyval_ext_context);
+            } else {
+                parse_error(1);
+            }
+            break;
+
         default:
             /* anything else is an error */
             parse_error(1);
@@ -121,8 +141,39 @@ int opal_util_keyval_parse(const char *filename, opal_keyval_parse_fn_t callback
     opal_util_keyval_yylex_destroy();
 
 cleanup:
+    keyval_ext = NULL;
+    keyval_ext_context = NULL;
     OPAL_THREAD_UNLOCK(&keyval_mutex);
     return ret;
+}
+
+int opal_util_keyval_parse(const char *filename, opal_keyval_parse_fn_t callback)
+{
+    return keyval_parse_file(filename, callback, NULL, NULL);
+}
+
+int opal_util_keyval_parse_ext(const char *filename, const opal_keyval_parse_ext_t *callbacks,
+                               void *context)
+{
+    if (NULL == callbacks || NULL == callbacks->keyval) {
+        return OPAL_ERR_BAD_PARAM;
+    }
+    return keyval_parse_file(filename, NULL, callbacks, context);
+}
+
+static int next_token(void)
+{
+    keyval_last_token = opal_util_keyval_yylex();
+    return keyval_last_token;
+}
+
+static void emit_keyval(const char *key, const char *value)
+{
+    if (NULL != keyval_ext) {
+        keyval_ext->keyval(key, value, opal_util_keyval_parse_lineno, keyval_ext_context);
+    } else {
+        keyval_callback(key, value);
+    }
 }
 
 static int parse_line(void)
@@ -149,7 +200,7 @@ static int parse_line(void)
 
     /* The first thing we have to see is an "=" */
 
-    val = opal_util_keyval_yylex();
+    val = next_token();
     if (opal_util_keyval_parse_done || OPAL_UTIL_KEYVAL_PARSE_EQUAL != val) {
         parse_error(2);
         return OPAL_ERROR;
@@ -157,13 +208,13 @@ static int parse_line(void)
 
     /* Next we get the value */
 
-    val = opal_util_keyval_yylex();
+    val = next_token();
     if (OPAL_UTIL_KEYVAL_PARSE_SINGLE_WORD == val || OPAL_UTIL_KEYVAL_PARSE_VALUE == val) {
-        keyval_callback(key_buffer, opal_util_keyval_yytext);
+        emit_keyval(key_buffer, opal_util_keyval_yytext);
 
         /* Now we need to see the newline */
 
-        val = opal_util_keyval_yylex();
+        val = next_token();
         if (OPAL_UTIL_KEYVAL_PARSE_NEWLINE == val || OPAL_UTIL_KEYVAL_PARSE_DONE == val) {
             return OPAL_SUCCESS;
         }
@@ -172,7 +223,7 @@ static int parse_line(void)
     /* Did we get an EOL or EOF? */
 
     else if (OPAL_UTIL_KEYVAL_PARSE_DONE == val || OPAL_UTIL_KEYVAL_PARSE_NEWLINE == val) {
-        keyval_callback(key_buffer, NULL);
+        emit_keyval(key_buffer, NULL);
         return OPAL_SUCCESS;
     }
 
@@ -183,6 +234,21 @@ static int parse_line(void)
 
 static void parse_error(int num)
 {
+    if (NULL != keyval_ext) {
+        const char *reason = "expected \"name = value\", \"-mca name value\" or a \"[section]\" header";
+
+        if (NULL != keyval_ext->error) {
+            keyval_ext->error(reason, opal_util_keyval_yytext, opal_util_keyval_yylineno,
+                              keyval_ext_context);
+        }
+        /* Resume at the next line, unless the line was fully read */
+        while (!opal_util_keyval_parse_done && OPAL_UTIL_KEYVAL_PARSE_NEWLINE != keyval_last_token
+               && OPAL_UTIL_KEYVAL_PARSE_DONE != keyval_last_token) {
+            (void) next_token();
+        }
+        return;
+    }
+
     /* JMS need better error/warning message here */
     opal_output(0, "keyval parser: error %d reading file %s at line %d:\n  %s\n", num,
                 keyval_filename, opal_util_keyval_yynewlines, opal_util_keyval_yytext);
@@ -349,7 +415,7 @@ static int parse_line_new(opal_keyval_parse_state_t first_val)
             trim_name(key_buffer, "-mca", NULL);
             trim_name(key_buffer, "--mca", NULL);
 
-            val = opal_util_keyval_yylex();
+            val = next_token();
             if (OPAL_UTIL_KEYVAL_PARSE_VALUE == val) {
                 if (NULL != opal_util_keyval_yytext) {
                     tmp = strdup(opal_util_keyval_yytext);
@@ -357,18 +423,24 @@ static int parse_line_new(opal_keyval_parse_state_t first_val)
                         trim_name(tmp, "\'", "\'");
                         trim_name(tmp, "\"", "\"");
                     }
-                    keyval_callback(key_buffer, tmp);
+                    emit_keyval(key_buffer, tmp);
                     free(tmp);
                 }
             } else {
                 parse_error(4);
                 return OPAL_ERROR;
             }
+        } else if (NULL != keyval_ext
+                   && (OPAL_UTIL_KEYVAL_PARSE_ENVEQL == val
+                       || OPAL_UTIL_KEYVAL_PARSE_ENVVAR == val)) {
+            /* Not meaningful in files whose sections are conditional */
+            parse_error(7);
+            return OPAL_ERROR;
         } else if (OPAL_UTIL_KEYVAL_PARSE_ENVEQL == val) {
             trim_name(key_buffer, "-x", "=");
             trim_name(key_buffer, "--x", NULL);
 
-            val = opal_util_keyval_yylex();
+            val = next_token();
             if (OPAL_UTIL_KEYVAL_PARSE_VALUE == val) {
                 add_to_env_str(key_buffer, opal_util_keyval_yytext);
             } else {
@@ -385,7 +457,7 @@ static int parse_line_new(opal_keyval_parse_state_t first_val)
             return OPAL_ERROR;
         }
 
-        val = opal_util_keyval_yylex();
+        val = next_token();
     }
 
     return OPAL_SUCCESS;

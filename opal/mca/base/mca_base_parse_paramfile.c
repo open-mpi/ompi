@@ -63,6 +63,12 @@ static void save_value(const char *name, const char *value)
             if (NULL != fv->mbvfv_value) {
                 free(fv->mbvfv_value);
             }
+            /* The value may have come from a section of an INI file */
+            free(fv->mbvfv_section);
+            fv->mbvfv_section = NULL;
+            fv->mbvfv_section_lineno = 0;
+            free(fv->mbvfv_included_from);
+            fv->mbvfv_included_from = NULL;
             found = true;
             break;
         }

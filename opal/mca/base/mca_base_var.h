@@ -540,6 +540,26 @@ OPAL_DECLSPEC int mca_base_var_get_value(int vari, const void *value, mca_base_v
                                          const char **source_file);
 
 /**
+ * Get the file and line from which the current value of an MCA
+ * variable was read.
+ *
+ * @param[in] vari Index of variable
+ * @param[out] source_file Source file for the current value if it was
+ * set from a file (NULL otherwise). Can be NULL.
+ * @param[out] source_lineno Line of the source file on which the value
+ * was set, or 0 if it was not set from a file or if the line is not
+ * known. Can be NULL.
+ *
+ * @return OPAL_ERR_BAD_PARAM if the variable index is invalid.
+ * @return OPAL_ERR_NOT_FOUND if the variable is not valid.
+ * @return OPAL_SUCCESS otherwise.
+ *
+ * The returned file name is owned by the MCA variable system.
+ */
+OPAL_DECLSPEC int mca_base_var_get_source_location(int vari, const char **source_file,
+                                                   int *source_lineno);
+
+/**
  * Sets an "override" value for an integer MCA variable.
  *
  * @param[in] vari Index of MCA variable to set

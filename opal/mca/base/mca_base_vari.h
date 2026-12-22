@@ -95,6 +95,14 @@ struct mca_base_var_file_value_t {
     char *mbvfv_file;
     /** Line it came from */
     int mbvfv_lineno;
+    /** Header of the INI section it came from, e.g. "[machine == x86_64]"
+        (NULL if it did not come from a conditional section of an INI file) */
+    char *mbvfv_section;
+    /** Line of the header of that section */
+    int mbvfv_section_lineno;
+    /** If it came from an included INI file: where it was included from
+        ("<file>:<line>[, included from <file>:<line>...]"), else NULL */
+    char *mbvfv_included_from;
 };
 
 /**
@@ -127,6 +135,18 @@ OPAL_DECLSPEC int mca_base_var_group_get_internal(const int group_index,
  * Parse a parameter file.
  */
 OPAL_DECLSPEC int mca_base_parse_paramfile(const char *paramfile, opal_list_t *list);
+
+/**
+ * \internal
+ *
+ * Return a pointer to a copy of a file name that stays valid until
+ * the MCA variable system is finalized, so that it can be stored in
+ * mca_base_var_file_value_t::mbvfv_file.  The copy is shared by all
+ * callers passing the same name.
+ *
+ * @returns NULL on out of memory.
+ */
+OPAL_DECLSPEC const char *mca_base_var_intern_filename(const char *filename);
 
 /*
  * The *_locked functions below are for callers that already hold the MCA

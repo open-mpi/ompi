@@ -36,6 +36,7 @@ headers = \
         base.h \
         mca_base_alias.h \
         mca_base_component_repository.h \
+        mca_base_ini.h \
         mca_base_var.h \
         mca_base_pvar.h \
         mca_base_event.h \
@@ -60,6 +61,9 @@ libmca_base_la_SOURCES = \
         mca_base_list.c \
         mca_base_open.c \
         mca_base_var.c \
+        mca_base_ini.c \
+        mca_base_ini_keys.c \
+        mca_base_ini_probes.c \
         mca_base_pvar.c \
         mca_base_event.c \
         mca_base_event_dispatch.c \

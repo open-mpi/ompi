@@ -144,6 +144,20 @@ btl = tcp,self,sm
 btl_tcp_if_include = 192.168.1.0/24
 ```
 
+Files in INI format, named by the `mca_base_param_ini_files` MCA parameter, can
+apply values only when conditions on the machine or the job hold, using
+sections such as `[machine == x86_64]`, `[cpu_model == 0x8f]`, `[host == node*]` or
+`[ppn >= 32]`, and can include other files. `ompi_info --all` reports the file,
+line, section, and include chain that each value came from. Conditions can also
+use the GPUs and network adapters present in the node (`gpu`, `nic`; both are
+lists: `[nic == mlx5]` means "includes"), and
+information that is registered later in startup (`accelerator`,
+`accelerator_model`, `nnodes`, `sockets`, ...); a condition on a key that does
+not exist is false, and sections that use the latter are applied only to the
+parameters registered after the key is registered, so `ompi_info` (which never
+gets it) does not show them. See the "Conditional configuration files (INI
+format)" section of the Open MPI MCA documentation.
+
 > **Note:** PMIx and PRRTE (Open MPI's run-time dependencies) have their own
 > MCA systems. Their parameters use the `--pmixmca` / `--prtemca` command-line
 > options and the `PMIX_MCA_` / `PRTE_MCA_` environment-variable prefixes

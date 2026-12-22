@@ -8,6 +8,39 @@ Open MPI version v6.1.0
 --------------------------
 :Date: ...fill me in...
 
+- MCA parameters can now be set from files in INI format, whose
+  sections are applied only if conditions on the machine or the job
+  hold (for example ``[machine == x86_64]``, ``[cpu_model == 0x8f]``,
+  ``[host == node*]`` or ``[ppn >= 32]``).  A section can also include
+  other files (``[include]``).  The files are named by the new
+  ``mca_base_param_ini_files`` MCA parameter.  ``ompi_info`` reports,
+  for each value read from such a file, the file, line, section and
+  include chain it came from; the new ``mca_base_ini_verbose`` MCA
+  parameter makes each process report how it used the files.  See
+  :ref:`label-mca-ini-files` for details.
+
+- Conditions in the INI files can also use information that only
+  exists later in the startup of a process: the ``gpu`` and ``nic``
+  present in the node (known immediately), and the selected
+  ``accelerator`` and its model, the number of
+  nodes, and the number of sockets, NUMA nodes and cores (known once
+  the corresponding part of Open MPI has started).  The keys are
+  registered by the code that learns them, and a condition on a key
+  that does not exist is false.  Sections that depend on them are
+  applied when the key is registered, to the parameters that are
+  registered after that point; a section that tries to set a parameter
+  that was registered earlier is reported with its file and line.  See
+  :ref:`label-mca-ini-late-keys`.
+
+- The keys of the conditions of the INI files can have several
+  values: ``nic`` is the list of the kinds of network adapters of the
+  node (for example ``mlx5,eth``) and ``gpu`` the list of the vendors
+  of its GPUs (for example ``nvidia,amd``).  ``[nic == mlx5]`` is true
+  if there is an adapter of that kind and ``[nic != mlx5]`` if there
+  is none.
+  A key can also be registered with its own function to evaluate the conditions on
+  it.
+
 - Parameters set with ``-mca name value`` in an MCA parameter file now
   report the correct line number as their source; they reported a
   stale one.

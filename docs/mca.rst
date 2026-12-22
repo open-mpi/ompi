@@ -404,6 +404,353 @@ precedence.
           a single file.  Values already set in the environment take
           precedence and are not overwritten.
 
+.. _label-mca-ini-files:
+
+Conditional configuration files (INI format)
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+MCA parameter files in *INI format* can apply parameter values only
+when the machine (or the job) running the process satisfies some
+conditions.  This makes it possible to share one set of files between
+different kinds of nodes, for example to tune a parameter differently
+on x86_64 and on Arm nodes, or on a specific CPU model.
+
+These files are not searched for by default: name them with the
+``mca_base_param_ini_files`` MCA parameter, a comma-delimited list of
+files.  As for ``mca_base_param_files``, files to the left have
+*higher* precedence.  The parameter can be set on the command line, in
+the environment or in one of the files read through
+``mca_base_param_files``:
+
+.. code-block:: sh
+
+   shell$ mpirun --mca mca_base_param_ini_files /etc/openmpi/site.ini ...
+
+An INI file is a list of ``name = value`` lines, grouped in
+*sections*.  The files are read by the same parser as the other
+configuration files, so the syntax is the same: comments are lines
+that start with ``#`` or ``//`` (or are enclosed in ``/*`` and ``*/``),
+quotes around a value are part of the value, and ``-mca name value``
+lines can be used instead of ``name = value`` (``-x`` lines cannot).
+The only addition is the section header.  The lines before the first
+section always apply.
+Every other line applies only if the conditions in the header of its
+section are true:
+
+.. code-block:: ini
+
+   # Always applies
+   coll_base_verbose = 0
+
+   [machine == x86_64]
+   btl_sm_eager_limit = 4096
+
+   [cpu_vendor == amd && cpu_family == 0x19 && ppn >= 64]
+   coll_han_priority = 100
+
+   [host == vera-*]
+   mpi_show_mca_params = 0
+
+A section ends at the next section header or at the end of the file.
+When a parameter is set several times, the last value wins, including
+across sections and included files, and the leftmost file of
+``mca_base_param_ini_files`` wins over the others.  The values of the
+INI files take precedence over the ones of the ``mca_base_param_files``
+files, and the values set in the environment or on the command line
+take precedence over both.
+
+Conditions
+++++++++++
+
+A section header contains one or more conditions separated by ``&&``,
+all of which have to be true.  A condition is ``key OPERATOR value``:
+
+* ``==`` and ``!=`` can be used with every key.  The value can be a
+  comma-delimited list, in which case ``==`` is true if the key
+  matches *any* of them and ``!=`` if it matches *none*.  The values
+  that are compared to a text key are *shell-style patterns* (``*``,
+  ``?``, ``[...]``) and the comparison is case sensitive.
+* Some keys have *several* values, such as ``nic``, which lists the
+  kinds of network adapters of the node.  For them ``==`` means
+  "includes" and ``!=`` means "does not include": ``nic == mlx5`` is
+  true if one of the values of ``nic`` matches ``mlx5``, so it is true
+  when ``nic`` is ``tcp,mlx5,sm``, and ``nic != mlx5`` is false.  With a
+  list of patterns, ``==`` is true if *any* of them matches *any* value
+  and ``!=`` if *none* does; use ``nic == mlx5 && nic == efa`` to
+  require both.
+* ``<``, ``<=``, ``>`` and ``>=`` can only be used with numeric keys,
+  and with a single value.
+
+The value of a key never changes during the life of a process, so a
+condition is decided as soon as its key exists.  A condition that uses
+a key that has no value on the machine (for example ``cpu_model`` on a
+CPU that does not tell it) is false, whatever the operator, and it stays
+so.  A condition that uses a key that does not exist yet (nobody
+registered it, see below) cannot be decided: it is *pending*, and false
+for as long as the key is not registered.  This is not an error and
+nothing is reported, except by ``mca_base_ini_verbose``, which shows
+``<unknown key>`` or ``<not known yet>``.  An operator that cannot be
+used with a key, or a syntax error, is reported as a warning (with the
+file and line), and the section is ignored.
+
+A section is false as soon as one of its conditions is false, whatever
+the other ones are; it is true if all of them are; otherwise it is
+pending.
+
+The keys are registered by the parts of Open MPI that know the
+information.  Most of the keys can be determined at the very beginning
+of the execution of a process, before the MCA system and the runtime
+are initialized.  These are described first.  A few others (the
+selected accelerator, the number of nodes, ...) are registered later:
+see :ref:`label-mca-ini-late-keys`.
+
+.. list-table::
+   :header-rows: 1
+   :widths: 20 12 68
+
+   * - Key
+     - Type
+     - Value
+   * - ``machine``
+     - text
+     - The instruction set of the machine, as reported by ``uname -m``,
+       such as ``x86_64``, ``aarch64`` or ``ppc64le`` (``amd64`` and
+       ``arm64`` are reported as ``x86_64`` and ``aarch64``).
+   * - ``os``
+     - text
+     - The operating system, as reported by ``uname -s``
+       (e.g., ``Linux`` or ``Darwin``).
+   * - ``host``
+     - text
+     - The name of the host, a pattern such as ``vera-*`` is typically
+       used with it.
+   * - ``launcher``
+     - text
+     - The job scheduler that started the process, detected from the
+       environment: ``slurm``, ``pbs``, ``lsf``, ``flux``, ``sge`` or
+       ``none``.
+   * - ``ppn``
+     - number
+     - The number of processes of the job that run on this node.
+       Known at the beginning of the execution of the processes
+       started by ``mpirun``.  Otherwise it is not known yet, and it
+       is registered after the process connected to the runtime
+       (PMIx), see :ref:`label-mca-ini-late-keys`.
+   * - ``job_size``
+     - number
+     - The number of processes in the job.  Known in the same way as
+       ``ppn``.
+   * - ``gpu``
+     - list
+     - The vendors of the GPUs (or other accelerators) that are
+       installed in the node, as a comma-separated list of ``nvidia``,
+       ``amd`` and ``intel``, or ``none``.  It has several values on a
+       node with several vendors: ``gpu == nvidia`` is true if there
+       is an NVIDIA GPU.  See the note below.
+   * - ``nic``
+     - list
+     - The kinds of network adapters that are installed in the node,
+       as a comma-separated list of ``cxi`` (Slingshot), ``efa``,
+       ``mlx5`` (NVIDIA / Mellanox InfiniBand or RoCE), ``ib`` (other
+       InfiniBand or Omni-Path adapters) and ``eth`` (other Ethernet
+       adapters on a bus), or ``none``.  It has several values:
+       ``nic == mlx5`` is true if there is an ``mlx5`` adapter.
+   * - ``cpu_vendor``
+     - text
+     - The vendor of the CPU.  On x86 it is ``intel`` or ``amd``.  On
+       Arm it is the implementer from the ``MIDR_EL1`` register, as a
+       hexadecimal number written as text (``0x41`` for Arm Ltd.,
+       ``0x4e`` for NVIDIA, ...).  ``unknown`` if it is not known.
+   * - ``cpu_family``
+     - number
+     - The family of an x86 CPU, as reported by ``cpuid`` (the
+       *display* family, i.e., including the extended field).  Not
+       available on other processors.
+   * - ``cpu_model``
+     - number
+     - The model of an x86 CPU (the *display* model, i.e., including
+       the extended field), or the part number of an Arm CPU (from
+       ``MIDR_EL1``).  There is no name for the CPU generations: use
+       these numbers together with the vendor, for example
+       ``[cpu_vendor == intel && cpu_family == 6 && cpu_model == 0x8f]``
+       for Sapphire Rapids, or
+       ``[cpu_vendor == 0x41 && cpu_model == 0xd4f]`` for the Arm
+       Neoverse V2.
+   * - ``env.NAME``
+     - text
+     - The value of the environment variable ``NAME`` (the condition
+       is false if it is not set).
+
+Numbers can be written in decimal or hexadecimal (``0x...``).
+
+.. note:: ``gpu`` and ``nic`` only look at the hardware that is
+          present, as shown by the PCI devices and the network device
+          classes of ``/sys`` (or, if the PCI information is not
+          available, the device nodes of the NVIDIA and AMD drivers).
+          Nothing is loaded and no device is opened, which is why they
+          can be used for any parameter.  They can differ from what
+          Open MPI ends up using: for example, ``gpu == nvidia`` is
+          true on a node with NVIDIA GPUs even if the job runs with
+          ``--mca accelerator null``.  Use the ``accelerator`` key
+          (see below) to test what was selected.
+
+.. note:: The conditions are evaluated by each process, on the node
+          where it runs.  On a heterogeneous system, processes can
+          therefore end up with different values.  Take care with the
+          MCA parameters that need to be the same in all the processes
+          of a job.
+
+.. _label-mca-ini-late-keys:
+
+Keys that are learned later
++++++++++++++++++++++++++++
+
+Some information only exists once part of Open MPI has started: for
+instance, which accelerator component was selected can only be known
+after the accelerator components have been loaded.  The code that
+learns it registers it as a key (a name, a type, text or number, and a
+value), and conditions can use it from then on.  The keys below are
+registered this way:
+
+.. list-table::
+   :header-rows: 1
+   :widths: 24 10 66
+
+   * - Key
+     - Type
+     - Value
+   * - ``accelerator``
+     - text
+     - The accelerator component that was selected: ``cuda``,
+       ``rocm``, ``ze`` or ``null`` (no accelerator).  Registered after
+       the selection of the accelerator component.
+   * - ``accelerator_pci_vendor``, ``accelerator_pci_device``
+     - number
+     - The PCI vendor and device identifiers of the first device
+       (known at the same time, only on systems where sysfs shows
+       them).
+   * - ``accelerator_model``
+     - text
+     - The name of the accelerator model, for instance ``a100``,
+       ``h100``, ``h200``, ``gh200``, ``b200``, ``gb200``, ``mi250x``,
+       ``mi300a`` or ``mi300x``.  Devices that are not in Open MPI's
+       table have no model: use the PCI identifiers for them.
+   * - ``nnodes``
+     - number
+     - The number of nodes of the job.  Registered after the process
+       connected to the runtime (PMIx).
+   * - ``ppn``, ``job_size``
+     - number
+     - If they are not known from the environment at the beginning of
+       the execution, they are registered at the same time as
+       ``nnodes``.  The value that the environment gives is not
+       replaced.
+   * - ``sockets``, ``numa_nodes``, ``cores``
+     - number
+     - The number of CPU packages, of NUMA nodes and of cores of the
+       node.  Registered after the topology of the node was loaded, which
+       is done after the connection to the runtime.
+
+The files are read once, at the beginning of the execution of the
+process, when these keys do not exist yet.  A section that is false
+then is dropped: its lines are not even kept, and it is never looked
+at again, because its keys cannot change.  A section that is true
+is applied.  A pending section keeps its lines until the keys it waits
+for are registered.  Each time such keys are registered, only the
+pending sections are evaluated: the ones that become true add their
+parameters, at their place in the files, and the ones that become false
+are dropped.  Because the sections are applied in the order of the
+files, the rule that the last value wins is the same as if all the keys
+had existed from the start: a section that became true later does not
+win against a line that is further down in the files.  Once no section
+is pending, nothing is kept.
+
+The code that registers a key only does the work (loading the hardware
+topology, querying the accelerator devices) if a condition refers to
+the key, so the files cost nothing to the processes that do not use
+them.  Components that learn something useful for the conditions can
+register their own keys.
+
+What can be changed this way is limited by when MCA parameters are
+registered.  A parameter takes its value from the files at the moment
+it is registered, and keeps it.  The parameters of the MPI layer (the
+``mpi_*`` parameters) and the ones of the accelerator components are
+registered *before* the accelerator is selected; most of the others
+(the ones of the pml, btl, coll, ... components) are registered after
+all the keys above exist.  If a section that became true because of a
+new key sets a parameter that was registered already, the value is not
+applied, and a warning with the file and the line of the section is
+shown, unless the user gave the parameter a value on the command line
+or in the environment: that value always wins over the INI files, as it
+does over the other parameter files, and nothing is reported.  Use only the keys that exist at the beginning (``gpu``,
+``cpu_model``, ...) in the sections that set these early parameters.
+
+Programs that do not connect to the runtime, such as ``ompi_info``,
+never get the keys that are registered later, so the sections that use
+them are false there, and the values shown by ``ompi_info`` for the
+parameters set by such sections can differ from what an MPI process
+uses.  The ``mca_base_ini_verbose`` parameter shows which pending
+sections were decided by the keys that were registered, and which
+parameters were set.
+
+Including other files
++++++++++++++++++++++
+
+A section whose header contains the keyword ``include`` reads other
+files.  Each ``path`` line of the section is a file name or a
+pattern (``*``, ``?``, ``[...]``) and every matching file is read, in
+alphabetical order:
+
+.. code-block:: ini
+
+   # Always included
+   [include]
+   path = /etc/openmpi/site.d/*.ini
+   path = local.ini
+
+   # Included only if the conditions are true
+   [include && cpu_vendor == 0x41 && cpu_model == 0xd4f && ppn >= 32]
+   path = /etc/openmpi/neoverse-v2/*.ini
+
+The keyword ``include`` can only be combined with other conditions
+using ``&&``.  An ``include = pattern`` line can also be used in any
+other section, and is read only if the conditions of that section are
+true:
+
+.. code-block:: ini
+
+   [machine == aarch64]
+   include = /etc/openmpi/arm64/*.ini
+   btl_sm_eager_limit = 8192
+
+The included files have the same format.  They are read in place, as
+if their lines had been written where the ``include`` is: the lines
+that follow it override the ones of the included files, which
+override the ones that precede it.  A relative name is relative to the
+directory of the file that includes it, and a leading ``~`` is
+replaced by the home directory.
+
+A pattern that does not match any file is not an error (so that
+optional directories can be used), but an explicit file name that does
+not exist is.  Files can be included up to 8 levels deep, and a file
+cannot include itself, directly or not.
+
+Where a value came from
++++++++++++++++++++++++
+
+``ompi_info --all`` (and ``--parsable``) report, for each MCA
+parameter that was set from a file, the file and the line where it was
+set.  For the values set in an INI file, they also report the section
+header and the files that included it, for instance::
+
+   data source: file (/etc/openmpi/site.ini:12, section "[machine == x86_64]" at line 10, included from /etc/openmpi/main.ini:3)
+
+The ``mca_base_ini_verbose`` MCA parameter can be set to 1 to have each
+process print what it does with the INI files: the files it reads,
+which sections apply (and the values of the keys that were used to
+decide), the includes and each parameter it sets (with its file and
+line).  This is the way to find out why a section was or was not used.
+
 /////////////////////////////////////////////////////////////////////////
 
 .. _label-running-displaying-mca-param-values:
