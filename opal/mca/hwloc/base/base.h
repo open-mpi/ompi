@@ -67,6 +67,14 @@ typedef enum {
  */
 OPAL_DECLSPEC int opal_hwloc_base_get_topology(void);
 
+/**
+ * Provide the keys that depend on the hardware topology ("sockets",
+ * "numa_nodes", "cores") to the conditional MCA parameter files (INI
+ * format), and let the sections that wait for them be evaluated.  The
+ * topology is only loaded if a section needs it.
+ */
+OPAL_DECLSPEC void opal_hwloc_base_publish_ini_keys(void);
+
 OPAL_DECLSPEC unsigned int opal_hwloc_base_get_nbobjs_by_type(hwloc_topology_t topo,
                                                               hwloc_obj_type_t target,
                                                               unsigned cache_level,
