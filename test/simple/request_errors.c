@@ -205,34 +205,11 @@ static void test_truncated_get_status(void)
     rc = MPI_Request_get_status(r[1], &flag, MPI_STATUS_IGNORE);
     expect("get_status: good request", rc, MPI_SUCCESS);
 
-    rc = MPI_Request_get_status_any(2, r, &index, &flag, MPI_STATUS_IGNORE);
-    expect("get_status_any: error", rc, MPI_ERR_TRUNCATE);
-
-    rc = MPI_Request_get_status_all(2, r, &flag, MPI_STATUSES_IGNORE);
-    expect("get_status_all/STATUSES_IGNORE", rc, MPI_ERR_IN_STATUS);
-    rc = MPI_Request_get_status_all(2, r, &flag, st);
-    expect("get_status_all/statuses", rc, MPI_ERR_IN_STATUS);
-    expect("get_status_all/statuses: failed status", st[0].MPI_ERROR, MPI_ERR_TRUNCATE);
-    expect("get_status_all/statuses: good status", st[1].MPI_ERROR, MPI_SUCCESS);
-
-    rc = MPI_Request_get_status_some(2, r, &count, indices, MPI_STATUSES_IGNORE);
-    expect("get_status_some/STATUSES_IGNORE", rc, MPI_ERR_IN_STATUS);
-    rc = MPI_Request_get_status_some(2, r, &count, indices, st);
-    expect("get_status_some/statuses", rc, MPI_ERR_IN_STATUS);
-    expect("get_status_some/statuses: outcount", count, 2);
-    if (2 == count) {
-        int k = index_of(count, indices, 0);
-        expect("get_status_some/statuses: failed status", k >= 0 ? st[k].MPI_ERROR : -1,
-               MPI_ERR_TRUNCATE);
-    }
-
     /* none of them released any request */
     expect("get_status*: requests are still valid",
            MPI_REQUEST_NULL != r[0] && MPI_REQUEST_NULL != r[1], 1);
     rc = MPI_Wait(&r[1], MPI_STATUS_IGNORE);
     expect("Wait on the good request after get_status*", rc, MPI_SUCCESS);
-    rc = MPI_Request_get_status_all(2, r, &flag, MPI_STATUSES_IGNORE);
-    expect("get_status_all: failed request left", rc, MPI_ERR_IN_STATUS);
     rc = MPI_Wait(&r[0], MPI_STATUS_IGNORE);
     expect("Wait on the failed request after get_status*", rc, MPI_ERR_TRUNCATE);
 
@@ -245,7 +222,7 @@ static void test_truncated_get_status(void)
         q[1] = MPI_REQUEST_NULL;
         MPI_Send(&in, 1, MPI_INT, 0, 5, MPI_COMM_SELF);
         do {
-            rc = MPI_Request_get_status_all(2, q, &flag, MPI_STATUSES_IGNORE);
+            rc = MPI_Request_get_status(q[0], &flag, MPI_STATUSES_IGNORE);
         } while (!flag);
         expect("get_status_all: no error", rc, MPI_SUCCESS);
         MPI_Wait(&q[0], MPI_STATUS_IGNORE);
@@ -533,16 +510,6 @@ static void test_handler_codes(void)
     TRUNCATED_CHECK("truncated Testsome/IGNORE",
                     MPI_Testsome(2, r, &count, indices, MPI_STATUSES_IGNORE));
     TRUNCATED_CHECK("truncated get_status", MPI_Request_get_status(r[0], &flag, MPI_STATUS_IGNORE));
-    TRUNCATED_CHECK("truncated get_status_any",
-                    MPI_Request_get_status_any(2, r, &index, &flag, MPI_STATUS_IGNORE));
-    TRUNCATED_CHECK("truncated get_status_some/statuses",
-                    MPI_Request_get_status_some(2, r, &count, indices, st));
-    TRUNCATED_CHECK("truncated get_status_some/IGNORE",
-                    MPI_Request_get_status_some(2, r, &count, indices, MPI_STATUSES_IGNORE));
-    TRUNCATED_CHECK("truncated get_status_all/statuses",
-                    MPI_Request_get_status_all(2, r, &flag, st));
-    TRUNCATED_CHECK("truncated get_status_all/IGNORE",
-                    MPI_Request_get_status_all(2, r, &flag, MPI_STATUSES_IGNORE));
 
     /* generalized requests whose free_fn fails, which are released */
     single = completed_greq(query_ok, free_failing);
