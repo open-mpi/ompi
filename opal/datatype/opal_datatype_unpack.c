@@ -105,7 +105,7 @@ int32_t opal_unpack_homogeneous_contig(opal_convertor_t *pConv, struct iovec *io
             DO_DEBUG(opal_output(0, "unpack contig [%d] dest %p src %p length %" PRIsize_t "\n",
                                  iov_idx, (void *) user_memory, (void *) packed_buffer,
                                  remaining););
-            pConv->cbmemcpy(user_memory, packed_buffer, remaining, pConv);
+            pConv->backend->memcpy_fct(user_memory, packed_buffer, remaining, pConv);
             pConv->bConverted += remaining; /* how much will get unpacked this time */
         }
     } else {
@@ -129,7 +129,7 @@ int32_t opal_unpack_homogeneous_contig(opal_convertor_t *pConv, struct iovec *io
                                      "unpack gaps [%d] dest %p src %p length %" PRIsize_t " [%d]\n",
                                      iov_idx, (void *) user_memory, (void *) packed_buffer,
                                      stack[1].count, i););
-                pConv->cbmemcpy(user_memory, packed_buffer, stack[1].count, pConv);
+                pConv->backend->memcpy_fct(user_memory, packed_buffer, stack[1].count, pConv);
 
                 packed_buffer += stack[1].count;
                 remaining -= stack[1].count;
@@ -150,7 +150,7 @@ int32_t opal_unpack_homogeneous_contig(opal_convertor_t *pConv, struct iovec *io
                     opal_output(0,
                                 "unpack gaps [%d] dest %p src %p length %" PRIsize_t " [epilog]\n",
                                 iov_idx, (void *) user_memory, (void *) packed_buffer, remaining););
-                pConv->cbmemcpy(user_memory, packed_buffer, remaining, pConv);
+                pConv->backend->memcpy_fct(user_memory, packed_buffer, remaining, pConv);
                 stack[1].count -= remaining;
                 stack[1].disp += remaining; /* keep the += in case we are copying less that the
                                                datatype size */

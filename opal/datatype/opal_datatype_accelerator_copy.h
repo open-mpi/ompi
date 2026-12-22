@@ -25,7 +25,7 @@
 /**
  * Copy @count elements of @elem_size bytes between an accelerator (device) buffer and a
  * host buffer, honoring the block/gap structure of one datatype element. Every copy goes
- * through pConvertor->cbmemcpy, so the same routine serves both the pack and the unpack
+ * through pConvertor->backend->memcpy_fct, so the same routine serves both the pack and the unpack
  * direction; the caller selects the direction by choosing which of @from / @to is the
  * strided (extent) side and which is the contiguous (packed) side. @elem_size is only ever
  * multiplied into byte counts, so no per-size specialization is needed. Returns @count.
@@ -54,12 +54,12 @@ static inline size_t opal_datatype_accelerator_copy_by_size(opal_convertor_t *pC
 
         block_count = count / blocklen;
         if ((from_extent == (ptrdiff_t) block_bytes) && (to_extent == (ptrdiff_t) block_bytes)) {
-            pConvertor->cbmemcpy(_to, _from, block_count * block_bytes, pConvertor);
+            pConvertor->backend->memcpy_fct(_to, _from, block_count * block_bytes, pConvertor);
             _to += block_count * block_bytes;
             _from += block_count * block_bytes;
         } else {
             for (size_t i = 0; i < block_count; i++) {
-                pConvertor->cbmemcpy(_to, _from, block_bytes, pConvertor);
+                pConvertor->backend->memcpy_fct(_to, _from, block_bytes, pConvertor);
                 _to += to_extent;
                 _from += from_extent;
             }
@@ -70,7 +70,7 @@ static inline size_t opal_datatype_accelerator_copy_by_size(opal_convertor_t *pC
     if (0 != leftover) {
         const size_t leftover_bytes = leftover * elem_size;
 
-        pConvertor->cbmemcpy(_to, _from, leftover_bytes, pConvertor);
+        pConvertor->backend->memcpy_fct(_to, _from, leftover_bytes, pConvertor);
         _to += leftover_bytes;
         _from += leftover_bytes;
     }

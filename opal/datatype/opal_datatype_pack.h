@@ -64,7 +64,7 @@ static inline int pack_partial_blocklen(opal_convertor_t *CONVERTOR, const dt_el
     DO_DEBUG(opal_output(0, "pack memcpy( %p, %p, %lu ) => space %lu [partial]\n", (void *) _packed,
                          (void *) _memory, (unsigned long) do_now_bytes,
                          (unsigned long) (*(SPACE))););
-    (CONVERTOR)->cbmemcpy(_packed, _memory, do_now_bytes, (CONVERTOR));
+    (CONVERTOR)->backend->memcpy_fct(_packed, _memory, do_now_bytes, (CONVERTOR));
     *(memory) += (ptrdiff_t) do_now_bytes;
     if (do_now == left_in_block) /* compensate if completed a blocklen */
         *(memory) += _elem->extent
@@ -114,7 +114,7 @@ pack_predefined_data(opal_convertor_t *CONVERTOR, const dt_elem_desc_t *ELEM, si
             DO_DEBUG(opal_output(0, "pack memcpy( %p, %p, %lu ) => space %lu [blen = 1]\n",
                                  (void *) _packed, (void *) _memory, (unsigned long) blocklen_bytes,
                                  (unsigned long) (*(SPACE) - (_packed - *(packed)))););
-            (CONVERTOR)->cbmemcpy(_packed, _memory, blocklen_bytes, (CONVERTOR));
+            (CONVERTOR)->backend->memcpy_fct(_packed, _memory, blocklen_bytes, (CONVERTOR));
             _packed += blocklen_bytes;
             _memory += _elem->extent;
         }
@@ -130,7 +130,7 @@ pack_predefined_data(opal_convertor_t *CONVERTOR, const dt_elem_desc_t *ELEM, si
             DO_DEBUG(opal_output(0, "pack 2. memcpy( %p, %p, %lu ) => space %lu\n",
                                  (void *) _packed, (void *) _memory, (unsigned long) blocklen_bytes,
                                  (unsigned long) (*(SPACE) - (_packed - *(packed)))););
-            (CONVERTOR)->cbmemcpy(_packed, _memory, blocklen_bytes, (CONVERTOR));
+            (CONVERTOR)->backend->memcpy_fct(_packed, _memory, blocklen_bytes, (CONVERTOR));
             _packed += blocklen_bytes;
             _memory += _elem->extent;
             cando_count -= _elem->blocklen;
@@ -149,7 +149,7 @@ pack_predefined_data(opal_convertor_t *CONVERTOR, const dt_elem_desc_t *ELEM, si
         DO_DEBUG(opal_output(0, "pack 3. memcpy( %p, %p, %lu ) => space %lu [epilog]\n",
                              (void *) _packed, (void *) _memory, (unsigned long) do_now_bytes,
                              (unsigned long) (*(SPACE) - (_packed - *(packed)))););
-        (CONVERTOR)->cbmemcpy(_packed, _memory, do_now_bytes, (CONVERTOR));
+        (CONVERTOR)->backend->memcpy_fct(_packed, _memory, do_now_bytes, (CONVERTOR));
         _memory += do_now_bytes;
         _packed += do_now_bytes;
     }
@@ -177,7 +177,7 @@ static inline void pack_contiguous_loop(opal_convertor_t *CONVERTOR, const dt_el
         DO_DEBUG(opal_output(0, "pack 3. memcpy( %p, %p, %lu ) => space %lu\n", (void *) *(packed),
                              (void *) _memory, (unsigned long) _end_loop->size,
                              (unsigned long) (*(SPACE) -_i * _end_loop->size)););
-        (CONVERTOR)->cbmemcpy(*(packed), _memory, _end_loop->size, (CONVERTOR));
+        (CONVERTOR)->backend->memcpy_fct(*(packed), _memory, _end_loop->size, (CONVERTOR));
         *(packed) += _end_loop->size;
         _memory += _loop->extent;
     }

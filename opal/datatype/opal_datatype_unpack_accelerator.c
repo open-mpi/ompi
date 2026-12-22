@@ -59,7 +59,7 @@ static inline int opal_unpack_accelerator_partial_blocklen(opal_convertor_t *pCo
     }
     do_now_bytes = do_now * elem_size;
 
-    pConvertor->cbmemcpy(to, from, do_now_bytes, pConvertor);
+    pConvertor->backend->memcpy_fct(to, from, do_now_bytes, pConvertor);
     *memory += (ptrdiff_t) do_now_bytes;
     if (do_now == left_in_block) {
         /* Completed the block; skip the gap to the start of the next one. */
@@ -74,7 +74,7 @@ static inline int opal_unpack_accelerator_partial_blocklen(opal_convertor_t *pCo
 /**
  * Finish a predefined element that a fragment boundary split. The accelerator unpacker is only
  * selected for homogeneous convertors, so a partial element is a plain byte copy: place the
- * available sub-element bytes at their offset inside the destination element (through cbmemcpy so
+ * available sub-element bytes at their offset inside the destination element (through the backend memcpy so
  * it stays device-safe) and record progress in pConvertor->partial_length.
  *
  * partial_length is the datatype engine's shared mechanism for a mid-basic-element position:
@@ -106,7 +106,7 @@ static inline void opal_unpack_accelerator_partial_predefined(opal_convertor_t *
         length = *space;
     }
 
-    pConvertor->cbmemcpy(user_data + start, *packed, length, pConvertor);
+    pConvertor->backend->memcpy_fct(user_data + start, *packed, length, pConvertor);
 
     pConvertor->partial_length = (start + length) % elem_size;
     *space -= length;
@@ -168,7 +168,7 @@ static inline size_t opal_unpack_accelerator_predefined_data(opal_convertor_t *p
  * does not fit the remaining packed input is left untouched so the caller descends into the
  * element path, which still makes element-granular progress. When the iterations are back-to-back
  * (extent == size) the whole run collapses into a single device copy, which is the point of this
- * fast path: on accelerator memory every cbmemcpy is a device transfer with high fixed latency.
+ * fast path: on accelerator memory every backend copy is a device transfer with high fixed latency.
  */
 static inline void opal_unpack_accelerator_contiguous_loop(opal_convertor_t *pConvertor,
                                                            const dt_elem_desc_t *pElem,
@@ -193,10 +193,10 @@ static inline void opal_unpack_accelerator_contiguous_loop(opal_convertor_t *pCo
 
     if (loop->extent == (ptrdiff_t) end_loop->size) {
         /* Iterations are contiguous in device memory: one transfer for the whole run. */
-        pConvertor->cbmemcpy(to, from, copy_loops * end_loop->size, pConvertor);
+        pConvertor->backend->memcpy_fct(to, from, copy_loops * end_loop->size, pConvertor);
     } else {
         for (size_t i = 0; i < copy_loops; i++) {
-            pConvertor->cbmemcpy(to, from, end_loop->size, pConvertor);
+            pConvertor->backend->memcpy_fct(to, from, end_loop->size, pConvertor);
             to += loop->extent;
             from += end_loop->size;
         }

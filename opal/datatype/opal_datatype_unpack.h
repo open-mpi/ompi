@@ -66,7 +66,7 @@ static inline int unpack_partial_blocklen(opal_convertor_t *CONVERTOR, const dt_
     DO_DEBUG( opal_output( 0, "unpack memcpy( %p [%ld], %p, %lu ) => space %lu [prolog]\n",
                            (void*)_memory, _memory - CONVERTOR->pBaseBuf,
                            (void*)_packed, (unsigned long)do_now_bytes, (unsigned long)(*(SPACE)) ); );
-    (CONVERTOR)->cbmemcpy(_memory, _packed, do_now_bytes, (CONVERTOR));
+    (CONVERTOR)->backend->memcpy_fct(_memory, _packed, do_now_bytes, (CONVERTOR));
     *(memory)     += (ptrdiff_t)do_now_bytes;
     if( do_now == left_in_block )  /* compensate if completed a blocklen */
         *(memory) += _elem->extent - (_elem->blocklen * opal_datatype_basicDatatypes[_elem->common.type]->size);
@@ -114,7 +114,7 @@ static inline void unpack_predefined_data(opal_convertor_t *CONVERTOR, const dt_
                                    (void*)_memory, _memory - CONVERTOR->pBaseBuf,
                                    (void*)_packed, _packed - *packed,
                                    (unsigned long)blocklen_bytes, (unsigned long)(*(SPACE) - (_packed - *(packed))) ); );
-            (CONVERTOR)->cbmemcpy(_memory, _packed, blocklen_bytes, (CONVERTOR));
+            (CONVERTOR)->backend->memcpy_fct(_memory, _packed, blocklen_bytes, (CONVERTOR));
             _packed     += blocklen_bytes;
             _memory     += _elem->extent;
         }
@@ -131,7 +131,7 @@ static inline void unpack_predefined_data(opal_convertor_t *CONVERTOR, const dt_
                                    (void*)_memory, _memory - CONVERTOR->pBaseBuf,
                                    (void*)_packed, _packed - *packed,
                                    (unsigned long)blocklen_bytes, (unsigned long)(*(SPACE) - (_packed - *(packed))) ); );
-            (CONVERTOR)->cbmemcpy(_memory, _packed, blocklen_bytes, (CONVERTOR));
+            (CONVERTOR)->backend->memcpy_fct(_memory, _packed, blocklen_bytes, (CONVERTOR));
             _packed     += blocklen_bytes;
             _memory     += _elem->extent;
             cando_count -= _elem->blocklen;
@@ -151,7 +151,7 @@ static inline void unpack_predefined_data(opal_convertor_t *CONVERTOR, const dt_
                                (void*)_memory, _memory - CONVERTOR->pBaseBuf,
                                (void*)_packed, _packed - *packed,
                                (unsigned long)do_now_bytes, (unsigned long)(*(SPACE) - (_packed - *(packed))) ); );
-        (CONVERTOR)->cbmemcpy(_memory, _packed, do_now_bytes, (CONVERTOR));
+        (CONVERTOR)->backend->memcpy_fct(_memory, _packed, do_now_bytes, (CONVERTOR));
         _memory   += do_now_bytes;
         _packed   += do_now_bytes;
     }
@@ -179,7 +179,7 @@ static inline void unpack_contiguous_loop(opal_convertor_t *CONVERTOR, const dt_
         DO_DEBUG(opal_output(0, "unpack 3. memcpy( %p, %p, %lu ) => space %lu\n", (void *) _memory,
                              (void *) *(packed), (unsigned long) _end_loop->size,
                              (unsigned long) (*(SPACE) -_i * _end_loop->size)););
-        (CONVERTOR)->cbmemcpy(_memory, *(packed), _end_loop->size, (CONVERTOR));
+        (CONVERTOR)->backend->memcpy_fct(_memory, *(packed), _end_loop->size, (CONVERTOR));
         *(packed) += _end_loop->size;
         _memory += _loop->extent;
     }
@@ -268,7 +268,7 @@ opal_unpack_partial_predefined(opal_convertor_t *pConvertor, const dt_elem_desc_
     /* Save the original content of the user memory */
     /* In the case where the data is being unpacked from device memory, need to
      * use the special host to device memory copy. */
-    pConvertor->cbmemcpy(saved_data, user_data, data_length, pConvertor );
+    pConvertor->backend->memcpy_fct(saved_data, user_data, data_length, pConvertor );
 
     /* Then unpack the data into the user memory. Heterogeneous conversion must use the same
      * predefined-type callback as the general unpacker; the homogeneous mover only copies bytes. */
@@ -307,10 +307,10 @@ opal_unpack_partial_predefined(opal_convertor_t *pConvertor, const dt_elem_desc_
      * bytes need to be converted back to their original values. */
     if (0 != strcmp(opal_accelerator_base_selected_component.base_version.mca_component_name, "null")) {
         char resaved_data[OPAL_DATATYPE_MAX_PREDEFINED_SIZE];
-        pConvertor->cbmemcpy(resaved_data, user_data, data_length, pConvertor);
+        pConvertor->backend->memcpy_fct(resaved_data, user_data, data_length, pConvertor);
         for (size_t i = 0; i < data_length; i++) {
             if (unused_byte == resaved_data[i])
-                pConvertor->cbmemcpy(&user_data[i], &saved_data[i], 1, pConvertor);
+                pConvertor->backend->memcpy_fct(&user_data[i], &saved_data[i], 1, pConvertor);
         }
     } else {
         for (size_t i = 0; i < data_length; i++) {
