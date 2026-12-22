@@ -241,6 +241,71 @@ static int ompi_proc_seed_arch (ompi_proc_t *proc)
 #endif  /* OPAL_ENABLE_HETEROGENEOUS_SUPPORT */
 
 /**
+ * Learn the locality of a process of another job
+ *
+ * @param[in] proc ompi process structure (flags default to OPAL_PROC_NON_LOCAL)
+ *
+ * ompi_rte_init() only computed the locality of the processes of my own
+ * job, and connect/accept does it for the jobs it connects to. Processes
+ * of other jobs can also be reached through the process sets of a
+ * session, without either: learn their locality the same way, from the
+ * local peers of their job, and store it for the other users of
+ * PMIX_LOCALITY. A process that is not among them stays non-local.
+ */
+static void ompi_proc_learn_job_locality (ompi_proc_t *proc)
+{
+    opal_process_name_t wildcard_rank;
+    char *val = NULL, **peers;
+    pmix_proc_t pxproc;
+    pmix_value_t pval;
+    bool local = false;
+    uint16_t u16;
+    int rc;
+
+    /* Not immediate: unlike after a connect/accept, the data of that job
+     * may not have reached us yet, and this get is what fetches it from
+     * the server. Job-level data are complete once there, so a job
+     * without procs on this node answers at once. */
+    wildcard_rank.jobid = proc->super.proc_name.jobid;
+    wildcard_rank.vpid = OMPI_NAME_WILDCARD->vpid;
+    OPAL_MODEX_RECV_VALUE(rc, PMIX_LOCAL_PEERS, &wildcard_rank, &val, PMIX_STRING);
+    if (OPAL_SUCCESS != rc || NULL == val) {
+        return;
+    }
+    peers = opal_argv_split (val, ',');
+    free (val);
+    for (int i = 0 ; NULL != peers && NULL != peers[i] ; ++i) {
+        if (proc->super.proc_name.vpid == strtoul (peers[i], NULL, 10)) {
+            local = true;
+            break;
+        }
+    }
+    opal_argv_free (peers);
+    if (!local) {
+        return;
+    }
+
+    /* get its locality string, like connect/accept does */
+    val = NULL;
+    OPAL_MODEX_RECV_VALUE_IMMEDIATE(rc, PMIX_LOCALITY_STRING, &proc->super.proc_name,
+                                    &val, PMIX_STRING);
+    if (OPAL_SUCCESS == rc && NULL != val && NULL != ompi_process_info.locality) {
+        u16 = opal_hwloc_compute_relative_locality (ompi_process_info.locality, val);
+    } else {
+        /* all we can say is that it shares our node */
+        u16 = OPAL_PROC_ON_CLUSTER | OPAL_PROC_ON_CU | OPAL_PROC_ON_NODE;
+    }
+    free (val);
+    proc->super.proc_flags = u16;
+
+    /* save the locality for later */
+    OPAL_PMIX_CONVERT_NAME(&pxproc, &proc->super.proc_name);
+    pval.type = PMIX_UINT16;
+    pval.data.uint16 = u16;
+    (void) PMIx_Store_internal (&pxproc, PMIX_LOCALITY, &pval);
+}
+
+/**
  * Finish setting up an ompi_proc_t
  *
  * @param[in] proc ompi process structure
@@ -268,12 +333,14 @@ int ompi_proc_complete_init_single (ompi_proc_t *proc)
                                        &u16ptr, PMIX_UINT16);
         if (OPAL_SUCCESS == loc_ret) {
             proc->super.proc_flags = u16;
+        } else if (OMPI_CAST_RTE_NAME(&proc->super.proc_name)->jobid != OMPI_PROC_MY_NAME->jobid) {
+            ompi_proc_learn_job_locality (proc);
         }
-        /* A miss is final: ompi_rte_init() computes locality for every
-         * PMIX_LOCAL_PEERS name before any proc exists, so absence only
-         * means not node-local -- the OPAL_PROC_NON_LOCAL default. This
-         * macro returns the raw PMIx code anyway, where a miss is
-         * PMIX_ERR_NOT_FOUND == -46 == OPAL_ERR_TAKE_NEXT_OPTION. */
+        /* For my job a miss is final: ompi_rte_init() computes locality
+         * for every PMIX_LOCAL_PEERS name before any proc exists, so
+         * absence only means not node-local -- the OPAL_PROC_NON_LOCAL
+         * default. This macro returns the raw PMIx code anyway, where a
+         * miss is PMIX_ERR_NOT_FOUND == -46 == OPAL_ERR_TAKE_NEXT_OPTION. */
     }
 
 #if OPAL_ENABLE_HETEROGENEOUS_SUPPORT
@@ -371,6 +438,16 @@ opal_proc_t *ompi_proc_for_name (const opal_process_name_t proc_name)
 
     proc = ompi_proc_for_name_nolock (proc_name);
     opal_mutex_unlock (&ompi_proc_lock);
+
+    /* A btl accepting a connection builds its peer from this proc before
+     * any endpoint fills its locality in, and tcp refuses a peer that
+     * shares our addresses unless it knows the peer is on our node. Our
+     * own job's node-local procs were given their locality at init; give
+     * a proc of another job its locality now. */
+    if (NULL != proc && 0 == proc->super.proc_flags &&
+        proc_name.jobid != OMPI_PROC_MY_NAME->jobid) {
+        ompi_proc_learn_job_locality (proc);
+    }
 
     return (opal_proc_t *) proc;
 }
@@ -852,6 +929,14 @@ ompi_proc_find_and_add(const ompi_process_name_t * name, bool* isnew)
     }
 
     opal_mutex_unlock (&ompi_proc_lock);
+
+    /* Every member of a communicator has to see the same topology: the
+     * locality-aware collectives choose their algorithm from it. So a
+     * proc of another job gets its locality when it is introduced, not
+     * when an endpoint to it happens to be built. */
+    if (*isnew && NULL != rproc && name->jobid != OMPI_PROC_MY_NAME->jobid) {
+        ompi_proc_learn_job_locality (rproc);
+    }
 
     return rproc;
 }
