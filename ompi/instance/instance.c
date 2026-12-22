@@ -1657,7 +1657,15 @@ static int ompi_instance_group_pmix_pset (ompi_instance_t *instance, const char 
             PMIX_PROC_FREE(members, nmembers);
             return ret;
         }
-        group->grp_proc_pointers[i] = ompi_proc_find_and_add(&pname,&isnew);
+        /* the runtime introduces the member, possibly of another job */
+        group->grp_proc_pointers[i] = ompi_proc_find_and_add (&pname, &isnew);
+        if (NULL == group->grp_proc_pointers[i]) {
+            ompi_group_free (&group);
+            PMIX_PROC_FREE(members, nmembers);
+            return OMPI_ERR_OUT_OF_RESOURCE;
+        }
+        /* the group's reference, which ompi_group_free() drops */
+        OBJ_RETAIN (group->grp_proc_pointers[i]);
     }
     PMIX_PROC_FREE(members, nmembers);
 
