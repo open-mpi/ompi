@@ -117,6 +117,12 @@ cause the program to abort.
   cuMemcpyAsync(%p, %p, %d) returned value %d
 Check the cuda.h file for what the return value means.
 #
+[cuMemcpy2DAsync failed]
+The call to cuMemcpy2DAsync failed. This is a unrecoverable error and will
+cause the program to abort.
+  cuMemcpy2DAsync(dest=%p, src=%p, width=%lu, height=%lu) returned value %d
+Check the cuda.h file for what the return value means.
+#
 [cuEventCreate failed]
 The call to cuEventCreate failed. This is a unrecoverable error and will
 cause the program to abort.

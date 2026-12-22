@@ -39,6 +39,11 @@ static int accelerator_cuda_wait_event(int dev_id, opal_accelerator_event_t *eve
 
 static int accelerator_cuda_memcpy_async(int dest_dev_id, int src_dev_id, void *dest, const void *src, size_t size,
                                   opal_accelerator_stream_t *stream, opal_accelerator_transfer_type_t type);
+static int accelerator_cuda_memcpy_2d_async(int dest_dev_id, int src_dev_id, void *dest,
+                                            size_t dpitch, const void *src, size_t spitch,
+                                            size_t width, size_t height,
+                                            opal_accelerator_stream_t *stream,
+                                            opal_accelerator_transfer_type_t type);
 static int accelerator_cuda_memcpy(int dest_dev_id, int src_dev_id, void *dest, const void *src,
                             size_t size, opal_accelerator_transfer_type_t type);
 static int accelerator_cuda_memmove_async(int dest_dev_id, int src_dev_id, void *dest, const void *src,
@@ -103,6 +108,7 @@ opal_accelerator_base_module_t opal_accelerator_cuda_module =
     accelerator_cuda_memcpy,
     accelerator_cuda_memmove_async,
     accelerator_cuda_memmove,
+    accelerator_cuda_memcpy_2d_async,
     accelerator_cuda_mem_alloc,
     accelerator_cuda_mem_release,
     accelerator_cuda_mem_alloc_stream,
@@ -688,6 +694,50 @@ static int accelerator_cuda_memcpy_async(int dest_dev_id, int src_dev_id, void *
     if (OPAL_UNLIKELY(CUDA_SUCCESS != result)) {
         opal_show_help("help-accelerator-cuda.txt", "cuMemcpyAsync failed", true, dest, src,
                        size, result);
+        return OPAL_ERROR;
+    }
+    return OPAL_SUCCESS;
+}
+
+static int accelerator_cuda_memcpy_2d_async(int dest_dev_id, int src_dev_id, void *dest,
+                                            size_t dpitch, const void *src, size_t spitch,
+                                            size_t width, size_t height,
+                                            opal_accelerator_stream_t *stream,
+                                            opal_accelerator_transfer_type_t type)
+{
+    CUDA_MEMCPY2D copy_desc;
+    CUresult result;
+
+    int delayed_init = opal_accelerator_cuda_delayed_init_check();
+    if (OPAL_UNLIKELY(OPAL_SUCCESS != delayed_init)) {
+        return delayed_init;
+    }
+
+    if ((MCA_ACCELERATOR_STREAM_DEFAULT != stream && NULL == stream) ||
+        NULL == dest || NULL == src || width > dpitch || width > spitch) {
+        return OPAL_ERR_BAD_PARAM;
+    }
+    if (0 == width || 0 == height) {
+        return OPAL_SUCCESS;
+    }
+
+    /* Both endpoints are described as unified addresses: with UVA the driver
+     * resolves host/device/managed memory from the pointer itself, exactly as
+     * cuMemcpyAsync does for the 1D case. */
+    memset(&copy_desc, 0, sizeof(copy_desc));
+    copy_desc.srcMemoryType = CU_MEMORYTYPE_UNIFIED;
+    copy_desc.srcDevice = (CUdeviceptr) src;
+    copy_desc.srcPitch = spitch;
+    copy_desc.dstMemoryType = CU_MEMORYTYPE_UNIFIED;
+    copy_desc.dstDevice = (CUdeviceptr) dest;
+    copy_desc.dstPitch = dpitch;
+    copy_desc.WidthInBytes = width;
+    copy_desc.Height = height;
+
+    result = cuMemcpy2DAsync(&copy_desc, GET_STREAM(stream));
+    if (OPAL_UNLIKELY(CUDA_SUCCESS != result)) {
+        opal_show_help("help-accelerator-cuda.txt", "cuMemcpy2DAsync failed", true, dest, src,
+                       (unsigned long) width, (unsigned long) height, result);
         return OPAL_ERROR;
     }
     return OPAL_SUCCESS;

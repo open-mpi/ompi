@@ -30,6 +30,11 @@ static int mca_accelerator_rocm_wait_event(int dev_id, opal_accelerator_event_t 
 
 static int mca_accelerator_rocm_memcpy_async(int dest_dev_id, int src_dev_id, void *dest, const void *src, size_t size,
                                   opal_accelerator_stream_t *stream, opal_accelerator_transfer_type_t type);
+static int mca_accelerator_rocm_memcpy_2d_async(int dest_dev_id, int src_dev_id, void *dest,
+                                                size_t dpitch, const void *src, size_t spitch,
+                                                size_t width, size_t height,
+                                                opal_accelerator_stream_t *stream,
+                                                opal_accelerator_transfer_type_t type);
 static int mca_accelerator_rocm_memcpy(int dest_dev_id, int src_dev_id, void *dest, const void *src,
                             size_t size, opal_accelerator_transfer_type_t type);
 static int mca_accelerator_rocm_memmove_async(int dest_dev_id, int src_dev_id, void *dest,
@@ -96,6 +101,7 @@ opal_accelerator_base_module_t opal_accelerator_rocm_module =
     .mem_copy = mca_accelerator_rocm_memcpy,
     .mem_move_async = mca_accelerator_rocm_memmove_async,
     .mem_move = mca_accelerator_rocm_memmove,
+    .mem_copy_2d_async = mca_accelerator_rocm_memcpy_2d_async,
     .mem_alloc = mca_accelerator_rocm_mem_alloc,
     .mem_release = mca_accelerator_rocm_mem_release,
     .mem_alloc_stream = mca_accelerator_rocm_mem_alloc_stream,
@@ -341,6 +347,32 @@ static int mca_accelerator_rocm_memcpy_async(int dest_dev_id, int src_dev_id, vo
     if (hipSuccess != err ) {
         opal_output_verbose(10, opal_accelerator_base_framework.framework_output,
                             "error while starting asynchronous copy\n");
+        return OPAL_ERROR;
+    }
+
+    return OPAL_SUCCESS;
+}
+
+static int mca_accelerator_rocm_memcpy_2d_async(int dest_dev_id, int src_dev_id, void *dest,
+                                                size_t dpitch, const void *src, size_t spitch,
+                                                size_t width, size_t height,
+                                                opal_accelerator_stream_t *stream,
+                                                opal_accelerator_transfer_type_t type)
+{
+    if ((MCA_ACCELERATOR_STREAM_DEFAULT != stream &&
+        (NULL == stream || NULL == stream->stream)) ||
+        NULL == src || NULL == dest || width > dpitch || width > spitch) {
+        return OPAL_ERR_BAD_PARAM;
+    }
+    if (0 == width || 0 == height) {
+        return OPAL_SUCCESS;
+    }
+
+    hipError_t err = hipMemcpy2DAsync(dest, dpitch, src, spitch, width, height,
+                                      hipMemcpyDefault, GET_STREAM(stream));
+    if (hipSuccess != err) {
+        opal_output_verbose(10, opal_accelerator_base_framework.framework_output,
+                            "error while starting asynchronous 2D copy\n");
         return OPAL_ERROR;
     }
 
