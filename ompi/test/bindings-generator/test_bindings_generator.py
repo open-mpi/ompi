@@ -32,6 +32,7 @@ Keep this module Python 3.7 compatible.
 
 import argparse
 import io
+import json
 import os
 from pathlib import Path
 import re
@@ -543,6 +544,41 @@ class TestLogicalTemplateComments(unittest.TestCase):
                     self.assertRegex(header, r'\b{}\b'.format(param.name))
                     self.assertRegex(header, r'\({}[:)]'.format(param.type_name))
         self.assertTrue(found)
+
+
+class TestOutputBuffers(unittest.TestCase):
+    """A choice buffer that MPI writes to has no INTENT(IN)."""
+
+    def test_standard_out_buffers_are_buffer_out(self):
+        # BUFFER and BUFFER_ASYNC are INTENT(IN), so a compiler may keep
+        # the caller's values of a receive buffer across the call.  Check
+        # each template against the directions in the MPI standard.  The
+        # other way around is harmless (MPI_Precv_init's buffer is IN in
+        # the standard, but it is a receive buffer).
+        apis = json.loads((_TOP_SRCDIR / 'docs' / 'mpi-standard-apis.json').read_text())
+        checked = 0
+        for path in sorted(_F08_TEMPLATE_DIR.glob('*.c.in*')):
+            template = SourceTemplate.load(str(path),
+                                           type_constructor=FortranType.construct)
+            params = template.prototype.params
+            if not any(param.type_name.startswith('BUFFER') for param in params):
+                continue
+            name = 'mpi_' + template.prototype.name
+            if name not in apis and name.endswith('_cptr'):
+                name = name[:-len('_cptr')]
+            with self.subTest(template=path.name):
+                self.assertIn(name, apis)
+                std_params = [param for param in apis[name]['parameters']
+                              if 'ierror' != param['name']]
+                self.assertEqual(len(std_params), len(params))
+                for param, std_param in zip(params, std_params):
+                    if (param.type_name.startswith('BUFFER')
+                            and std_param['param_direction'] in ('out', 'inout')):
+                        self.assertTrue(param.type_name.endswith('_OUT'),
+                                        f'{std_param["name"]} ({param.name}) is '
+                                        f'{std_param["param_direction"]}')
+                checked += 1
+        self.assertGreater(checked, 100)
 
 
 class TestGenerateReplacements(unittest.TestCase):

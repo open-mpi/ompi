@@ -23,7 +23,7 @@
  * SPDX-License-Identifier: BSD-3-Clause-Open-MPI
  */
 
-PROTOTYPE VOID get(BUFFER_ASYNC x, COUNT origin_count,
+PROTOTYPE VOID get(BUFFER_ASYNC_OUT x, COUNT origin_count,
                    DATATYPE origin_datatype, RANK target_rank,
                    AINT target_disp, COUNT target_count,
                    DATATYPE target_datatype, WIN win)

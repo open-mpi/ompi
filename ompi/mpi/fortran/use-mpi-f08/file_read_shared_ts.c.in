@@ -23,7 +23,7 @@
  * SPDX-License-Identifier: BSD-3-Clause-Open-MPI
  */
 
-PROTOTYPE VOID file_read_shared(FILE fh, BUFFER x, COUNT count,
+PROTOTYPE VOID file_read_shared(FILE fh, BUFFER_OUT x, COUNT count,
                                 DATATYPE datatype, STATUS_OUT status)
 {
     int c_ierr;

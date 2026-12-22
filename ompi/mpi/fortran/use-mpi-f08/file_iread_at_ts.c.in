@@ -23,7 +23,7 @@
  */
 
 PROTOTYPE VOID file_iread_at(FILE fh, OFFSET offset,
-                             BUFFER_ASYNC x, COUNT count,
+                             BUFFER_ASYNC_OUT x, COUNT count,
                              DATATYPE datatype, REQUEST_OUT request)
 {
     int c_ierr;

@@ -24,7 +24,7 @@
  */
 
 PROTOTYPE VOID file_read_at_all(FILE fh, OFFSET offset,
-                                BUFFER x, COUNT count,
+                                BUFFER_OUT x, COUNT count,
                                 DATATYPE datatype, STATUS_OUT status)
 {
     int c_ierr;

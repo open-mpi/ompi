@@ -22,7 +22,7 @@
  * SPDX-License-Identifier: BSD-3-Clause-Open-MPI
  */
 
-PROTOTYPE VOID bcast_init(BUFFER_ASYNC x, COUNT count, DATATYPE datatype,
+PROTOTYPE VOID bcast_init(BUFFER_ASYNC_OUT x, COUNT count, DATATYPE datatype,
                           RANK root, COMM comm, INFO info, REQUEST_OUT request)
 {
     int c_ierr;

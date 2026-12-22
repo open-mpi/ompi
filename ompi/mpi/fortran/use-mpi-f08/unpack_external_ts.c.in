@@ -24,7 +24,7 @@
  */
 
 PROTOTYPE VOID unpack_external(CHAR_ARRAY datarep, BUFFER x1, AINT_COUNT insize,
-                               AINT_COUNT_INOUT position, BUFFER x2,
+                               AINT_COUNT_INOUT position, BUFFER_OUT x2,
                                COUNT outcount,  DATATYPE datatype)
 {
     int c_ierr;

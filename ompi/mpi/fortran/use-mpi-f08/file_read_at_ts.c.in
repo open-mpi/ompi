@@ -23,7 +23,7 @@
  * SPDX-License-Identifier: BSD-3-Clause-Open-MPI
  */
 
-PROTOTYPE VOID file_read_at(FILE fh, OFFSET offset, BUFFER x,
+PROTOTYPE VOID file_read_at(FILE fh, OFFSET offset, BUFFER_OUT x,
                             COUNT count, DATATYPE datatype,
                             STATUS_OUT status)
 {

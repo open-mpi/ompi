@@ -23,7 +23,7 @@
  * SPDX-License-Identifier: BSD-3-Clause-Open-MPI
  */
 
-PROTOTYPE VOID file_read_all_end(FILE fh, BUFFER_ASYNC x, STATUS_OUT status)
+PROTOTYPE VOID file_read_all_end(FILE fh, BUFFER_ASYNC_OUT x, STATUS_OUT status)
 {
     int c_ierr;
     void *buf = OMPI_CFI_BASE_ADDR(x);
