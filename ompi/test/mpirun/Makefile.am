@@ -329,12 +329,26 @@ check-mpirun:
 	        for gdr in 1 0; do \
 	            echo "=== accelerator/cuda small copies, accelerator_cuda_gdrcopy $$gdr ==="; \
 	            run $(mpirun_runner) --mca pml ob1 --mca btl self,tcp \
+	                --mca accelerator_base_verbose 10 \
 	                --mca accelerator_cuda_gdrcopy $$gdr ./accelerator_cuda_gdrcopy; \
+	            case "$$gdr,$$out" in \
+	                1,*"SKIP"*|1,*"GDRCopy in use"*) ;; \
+	                1,*) \
+	                    echo "NOTE: GDRCopy is not in use on this node, so this run took the"; \
+	                    echo "      stream path like the next one; see the accelerator_base_verbose"; \
+	                    echo "      message above for why.";; \
+	            esac; \
 	        done; \
 	        echo "=== accelerator/cuda small copies, GDRCopy driver missing ==="; \
 	        run $(mpirun_runner) --mca pml ob1 --mca btl self,tcp \
+	            --mca accelerator_base_verbose 10 \
 	            -x LD_PRELOAD=`pwd`/accelerator_cuda_gdrcopy_stub.so \
 	            ./accelerator_cuda_gdrcopy; \
+	        case "$$out" in \
+	            *SKIP*|*"gdr_open failed"*) ;; \
+	            *) echo "FAIL: the GDRCopy library without a driver was not detected"; \
+	               exit 1;; \
+	        esac; \
 	    else \
 	        echo "SKIP: accelerator/cuda is not built"; \
 	    fi; \

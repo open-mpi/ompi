@@ -2,7 +2,7 @@
  * Copyright (c) 2014      Intel, Inc.  All rights reserved.
  * Copyright (c) 2017-2022 Amazon.com, Inc. or its affiliates.
  *                         All Rights reserved.
- * Copyright (c) 2024      NVIDIA Corporation.  All rights reserved.
+ * Copyright (c) 2024-2026 NVIDIA Corporation.  All rights reserved.
  * Copyright (c) 2024      The University of Tennessee and The University
  *                         of Tennessee Research Foundation.  All rights
  *                         reserved.
@@ -76,6 +76,11 @@ extern bool opal_accelerator_cuda_gdrcopy;
 extern size_t opal_accelerator_cuda_gdrcopy_htod_limit;
 extern size_t opal_accelerator_cuda_gdrcopy_dtoh_limit;
 extern size_t opal_accelerator_cuda_gdrcopy_max_pin;
+extern size_t opal_accelerator_cuda_gdrcopy_max_pinned;
+/* the cache is a fixed array; accelerator_cuda_gdrcopy_cache_size is clamped to it */
+#define OPAL_ACCELERATOR_CUDA_GDRCOPY_CACHE_MAX 256
+extern int opal_accelerator_cuda_gdrcopy_cache_size;
+extern bool opal_accelerator_cuda_gdrcopy_flush_writes;
 extern bool opal_accelerator_cuda_gdrcopy_sync_default_stream;
 void opal_accelerator_cuda_gdrcopy_finalize(void);
 
