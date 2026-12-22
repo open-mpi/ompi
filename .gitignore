@@ -599,6 +599,7 @@ test/mpi/environment/hw_resource_info
 test/util/aaa
 test/util/test_session_dir_out
 test/util/mca_base_event_test
+test/util/mca_base_home_test
 test/util/mca_base_pvar_test
 test/util/mca_base_tool_lock_test
 test/util/opal_os_path
