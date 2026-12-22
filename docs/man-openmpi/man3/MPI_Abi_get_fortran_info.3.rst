@@ -54,8 +54,10 @@ The ``*_supported`` values are strings with values ``true`` or
 
 When Open MPI is built without Fortran bindings, this routine returns a
 duplicate of the info object previously supplied to
-:ref:`MPI_Abi_set_fortran_info`, if any.  If no such object has been
-supplied, the returned handle is ``MPI_INFO_NULL``.
+:ref:`MPI_Abi_set_fortran_info`, if any, except that any
+``*_supported`` key the application set to ``true`` whose datatype
+Open MPI could not provide is reported as ``false``.  If no such object
+has been supplied, the returned handle is ``MPI_INFO_NULL``.
 
 NOTES
 -----
