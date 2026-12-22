@@ -565,17 +565,15 @@ int ompi_coll_tuned_allgatherv_intra_dec_dynamic(const void *sbuf, size_t scount
            - calculate message size and other necessary information */
         int comsize, i;
         int alg, faninout, segsize, ignoreme;
-        size_t dsize, total_size, per_rank_size;
+        size_t dsize, total_size;
 
         comsize = ompi_comm_size(comm);
         ompi_datatype_type_size (rdtype, &dsize);
         total_size = 0;
         for (i = 0; i < comsize; i++) { total_size += dsize * ompi_count_array_get(rcounts, i); }
 
-        per_rank_size = total_size / comsize;
-
         alg = ompi_coll_tuned_get_target_method_params (tuned_module->com_rules[ALLGATHERV],
-                                                        per_rank_size, &faninout, &segsize, &ignoreme);
+                                                        total_size, &faninout, &segsize, &ignoreme);
         if (alg) {
             /* we have found a valid choice from the file based rules for
                this message size */
