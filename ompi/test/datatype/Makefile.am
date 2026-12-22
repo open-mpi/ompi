@@ -139,7 +139,7 @@ opt_desc_equiv_LDADD = $(mpi_ldadd)
 
 pack_description_sweep_SOURCES = pack_description_sweep.c
 pack_description_sweep_LDFLAGS = $(common_ldflags)
-pack_description_sweep_LDADD = $(mpi_ldadd)
+pack_description_sweep_LDADD = $(mpi_ldadd) $(opal_dl_dlopen_LIBS)
 
 large_data_SOURCES = large_data.c
 large_data_LDFLAGS = $(common_ldflags)
