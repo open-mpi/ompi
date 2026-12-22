@@ -546,22 +546,19 @@ class TestLogicalTemplateComments(unittest.TestCase):
         self.assertTrue(found)
 
 
-class TestOutputBuffers(unittest.TestCase):
-    """A choice buffer that MPI writes to has no INTENT(IN)."""
+class TestOutputArguments(unittest.TestCase):
+    """An argument that MPI writes to is declared as in the standard."""
 
-    def test_standard_out_buffers_are_buffer_out(self):
-        # BUFFER and BUFFER_ASYNC are INTENT(IN), so a compiler may keep
-        # the caller's values of a receive buffer across the call.  Check
-        # each template against the directions in the MPI standard.  The
-        # other way around is harmless (MPI_Precv_init's buffer is IN in
-        # the standard, but it is a receive buffer).
+    def standard_params(self, prefix):
+        """Return [(template file name, template, [(param, standard param)])]
+        for the templates with a parameter whose type starts with prefix."""
         apis = json.loads((_TOP_SRCDIR / 'docs' / 'mpi-standard-apis.json').read_text())
-        checked = 0
+        result = []
         for path in sorted(_F08_TEMPLATE_DIR.glob('*.c.in*')):
             template = SourceTemplate.load(str(path),
                                            type_constructor=FortranType.construct)
             params = template.prototype.params
-            if not any(param.type_name.startswith('BUFFER') for param in params):
+            if not any(param.type_name.startswith(prefix) for param in params):
                 continue
             name = 'mpi_' + template.prototype.name
             if name not in apis and name.endswith('_cptr'):
@@ -571,14 +568,44 @@ class TestOutputBuffers(unittest.TestCase):
                 std_params = [param for param in apis[name]['parameters']
                               if 'ierror' != param['name']]
                 self.assertEqual(len(std_params), len(params))
-                for param, std_param in zip(params, std_params):
-                    if (param.type_name.startswith('BUFFER')
-                            and std_param['param_direction'] in ('out', 'inout')):
+                result.append((path.name, template, list(zip(params, std_params))))
+        return result
+
+    def test_standard_out_buffers_are_buffer_out(self):
+        # BUFFER and BUFFER_ASYNC are INTENT(IN), so a compiler may keep
+        # the caller's values of a receive buffer across the call.  Check
+        # each template against the directions in the MPI standard.  The
+        # other way around is harmless (MPI_Precv_init's buffer is IN in
+        # the standard, but it is a receive buffer).
+        checked = 0
+        for template_name, _, pairs in self.standard_params('BUFFER'):
+            for param, std_param in pairs:
+                if (param.type_name.startswith('BUFFER')
+                        and std_param['param_direction'] in ('out', 'inout')):
+                    with self.subTest(template=template_name, param=param.name):
                         self.assertTrue(param.type_name.endswith('_OUT'),
-                                        f'{std_param["name"]} ({param.name}) is '
+                                        f'{std_param["name"]} is '
                                         f'{std_param["param_direction"]}')
-                checked += 1
+            checked += 1
         self.assertGreater(checked, 100)
+
+    def test_out_statuses_have_no_intent(self):
+        # The standard declares an output status without INTENT(OUT): MPI
+        # does not set its MPI_ERROR field (or, for an array of statuses,
+        # only with MPI_ERR_IN_STATUS), and INTENT(OUT) would let the
+        # compiler drop the caller's value of it.
+        checked = 0
+        for template_name, template, pairs in self.standard_params('STATUS'):
+            for param, std_param in pairs:
+                if 'STATUS' != std_param['kind'] or 'out' != std_param['param_direction']:
+                    continue
+                for gen_f90 in (False, True):
+                    declaration = param.construct(fn_name=template.prototype.name,
+                                                  gen_f90=gen_f90).declare()
+                    with self.subTest(template=template_name, gen_f90=gen_f90):
+                        self.assertNotIn('INTENT', declaration)
+                    checked += 1
+        self.assertGreater(checked, 50)
 
 
 class TestGenerateReplacements(unittest.TestCase):

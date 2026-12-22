@@ -920,11 +920,12 @@ class F08StatusOutType(F08StatusType):
 
 @FortranType.add('STATUS_OUT')
 class StatusOutType(StatusType):
-    def declare(self):
-        if self.gen_f90 == False:
-            return f'TYPE(MPI_Status), INTENT(OUT) :: {self.name}'
-        else:
-            return f'INTEGER, INTENT(OUT) :: {self.name}(MPI_STATUS_SIZE)'
+    """A status set by the procedure.
+
+    Like the standard, this has no INTENT(OUT): MPI does not set the
+    MPI_ERROR field of a single status, and INTENT(OUT) would let the
+    compiler drop the caller's value of it.
+    """
 
     def c_parameter(self):
         # TODO: Is this correct? (I've listed it as TYPE(MPI_Status) in the binding)
@@ -1051,11 +1052,13 @@ class RequestArrayTypeInOut(RequestArrayType):
 
 @FortranType.add('STATUS_ARRAY')
 class StatusArrayType(FortranType):
+    # No INTENT(OUT), as in the standard: MPI sets the MPI_ERROR fields
+    # only when it returns MPI_ERR_IN_STATUS (see StatusOutType)
     def declare(self):
         if self.gen_f90 == False:
-            return f'TYPE(MPI_Status), INTENT(OUT) :: {self.name}(*)'
+            return f'TYPE(MPI_Status) :: {self.name}(*)'
         else:
-            return f'INTEGER, INTENT(OUT) :: {self.name}(MPI_STATUS_SIZE,*)'
+            return f'INTEGER :: {self.name}(MPI_STATUS_SIZE,*)'
 
     def use(self):
         if self.gen_f90 == False:
