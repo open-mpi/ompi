@@ -57,12 +57,12 @@ corresponding predefined datatype available with its inherent
 ``<n>``-byte size *when this build can represent a type of that size*.
 A build that has no underlying type of the requested size (for example
 ``MPI_REAL16`` on a platform whose widest floating-point type is 8
-bytes) cannot provide that datatype; the key is accepted but the
-datatype remains unavailable.  The keys therefore describe the Fortran
-compiler's capabilities, not a guarantee of availability: as the
-standard specifies, an application determines whether a given optional
-datatype is actually available by calling :ref:`MPI_Type_size` and
-checking for ``MPI_UNDEFINED``.
+bytes) cannot provide that datatype; the key is accepted, the call
+does not fail, but the datatype remains unavailable.  An application
+can determine whether a given optional datatype is actually available
+by calling :ref:`MPI_Type_size` and checking for ``MPI_UNDEFINED``, or
+by checking the corresponding key in the info object returned by
+:ref:`MPI_Abi_get_fortran_info` (see below).
 
 The ``info`` object must carry at least one key this routine
 recognizes (one of the size keys above or an
@@ -74,11 +74,11 @@ request.
 
 This routine may be called at most once; a subsequent call returns
 ``MPI_ERR_ABI``.  A duplicate of ``info`` is also stored for later
-retrieval via :ref:`MPI_Abi_get_fortran_info`.  Note that, consistent
-with the above, a stored ``mpi_<type><n>_supported=true`` echoed back by
-:ref:`MPI_Abi_get_fortran_info` reflects what the application asserted
-about its Fortran compiler, not necessarily that ``MPI_<TYPE><N>`` is
-available in this build.
+retrieval via :ref:`MPI_Abi_get_fortran_info`.  In that stored copy,
+every ``mpi_<type><n>_supported`` key that was ``true`` but whose
+datatype this build could not provide is changed to ``false``, so the
+``*_supported`` values returned by :ref:`MPI_Abi_get_fortran_info`
+agree with the datatypes that are actually available.
 
 The composite Fortran datatypes (``MPI_2INTEGER``, ``MPI_2REAL``,
 ``MPI_2DOUBLE_PRECISION``, ``MPI_2COMPLEX``, ``MPI_2DOUBLE_COMPLEX``)
