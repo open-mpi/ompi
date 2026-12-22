@@ -1702,6 +1702,14 @@ int ompi_group_from_pset (ompi_instance_t *instance, const char *pset_name, ompi
         return OMPI_ERR_BAD_PARAM;
     }
 
+    /* the empty name stands for the empty set, as in the outputs of a
+     * set operation that adds or removes no process */
+    if ('\0' == pset_name[0]) {
+        *group_out = MPI_GROUP_EMPTY;
+        OBJ_RETAIN(*group_out);
+        return OMPI_SUCCESS;
+    }
+
     if (0 == strncmp (pset_name, "mpi://", 6)) {
         pset_name += 6;
         if (0 == strcasecmp (pset_name, "WORLD")) {
