@@ -105,6 +105,36 @@ typedef int32_t (*convertor_advance_fct_t)(opal_convertor_t *pConvertor, struct 
 typedef int32_t (*convertor_position_fct_t)(opal_convertor_t *pConvertor, size_t *position);
 typedef void *(*memalloc_fct_t)(size_t *pLength, void *userdata);
 typedef void *(*memcpy_fct_t)(void *dest, const void *src, size_t n, opal_convertor_t *pConvertor);
+typedef void (*memcpy_2d_fct_t)(void *dest, ptrdiff_t dpitch, const void *src, ptrdiff_t spitch,
+                                size_t width, size_t height, opal_convertor_t *pConvertor);
+typedef void (*convertor_backend_begin_fct_t)(opal_convertor_t *pConvertor);
+typedef void (*convertor_backend_end_fct_t)(opal_convertor_t *pConvertor);
+
+/**
+ * How a convertor moves bytes between the user buffer and the packed stream. Selected when the
+ * convertor is prepared (see opal_convertor_prepare_for_send/recv), from where the user buffer
+ * lives and on how the movers bracket their work:
+ *
+ *  - memcpy_fct (mandatory) copy @n bytes. Either completes the copy before returning (host or
+ *              synchronous accelerator backends) or only enqueues it (asynchronous backends).
+ *  - memcpy2d_fct (optional) copy @height rows of @width bytes, rows @dpitch / @spitch bytes apart.
+ *              When NULL, callers issue one memcpy_fct per row.
+ *  - begin     (optional)  called by a mover before its first copy of one pack/unpack call.
+ *  - end       (optional)  called by a mover after its last copy; an asynchronous backend
+ *              guarantees here that every copy it enqueued has completed.
+ *
+ * The movers that call begin/end are the only ones allowed to run with a backend whose memcpy_fct is
+ * asynchronous; every other path sees a backend that completes each copy before returning.
+ */
+typedef struct opal_convertor_backend_t {
+    convertor_backend_begin_fct_t begin;
+    convertor_backend_end_fct_t end;
+    memcpy_fct_t memcpy_fct;
+    memcpy_2d_fct_t memcpy2d_fct;
+} opal_convertor_backend_t;
+
+/** The backend of a convertor whose user buffer is in host memory (the default). */
+OPAL_DECLSPEC extern const opal_convertor_backend_t opal_convertor_backend_cpu;
 
 /* The master convertor struct (defined in convertor_internal.h) */
 struct opal_convertor_master_t;
@@ -141,7 +171,7 @@ struct opal_convertor_t {
     size_t local_size;           /**< overall length data on the local machine */
     unsigned char *pBaseBuf;     /**< initial buffer as supplied by the user */
     dt_stack_t *pStack;          /**< the local stack for the actual conversion */
-    memcpy_fct_t cbmemcpy;       /**< memcpy or accelerator memcpy */
+    const opal_convertor_backend_t *backend; /**< how bytes are moved (host or accelerator) */
     uint32_t flags;              /**< the properties of this convertor */
     uint32_t stack_pos;          /**< the actual position on the stack */
     uint32_t stack_size;         /**< size of the allocated stack */
@@ -168,6 +198,14 @@ struct opal_convertor_t {
     dt_stack_t static_stack[DT_STATIC_STACK_SIZE]; /**< local stack for small datatypes */
 
     opal_accelerator_stream_t *stream; /**< accelerator stream for async copy */
+    /**
+     * Devices handed to the accelerator copy routines, from the point of view of the copy: the
+     * side holding the user buffer carries the device id found by check_addr when the convertor
+     * was prepared; the other side (the packed stream, whose location is not known) and every
+     * non-accelerator convertor carry MCA_ACCELERATOR_NO_DEVICE_ID.
+     */
+    int accelerator_dest_dev_id;
+    int accelerator_src_dev_id;
 };
 OPAL_DECLSPEC OBJ_CLASS_DECLARATION(opal_convertor_t);
 
@@ -217,6 +255,9 @@ static inline int opal_convertor_cleanup(opal_convertor_t *convertor)
     convertor->stack_pos = 0;
     convertor->flags = OPAL_DATATYPE_FLAG_NO_GAPS | CONVERTOR_COMPLETED;
     convertor->fPosition = NULL;
+    convertor->backend = &opal_convertor_backend_cpu;
+    convertor->accelerator_dest_dev_id = MCA_ACCELERATOR_NO_DEVICE_ID;
+    convertor->accelerator_src_dev_id = MCA_ACCELERATOR_NO_DEVICE_ID;
 
     return OPAL_SUCCESS;
 }

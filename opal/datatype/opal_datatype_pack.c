@@ -85,7 +85,7 @@ int32_t opal_pack_homogeneous_contig(opal_convertor_t *pConv, struct iovec *iov,
             /* contiguous data just memcpy the smallest data in the user buffer */
             OPAL_DATATYPE_SAFEGUARD_POINTER(source_base, iov[iov_count].iov_len, pConv->pBaseBuf,
                                             pConv->pDesc, pConv->count);
-            pConv->cbmemcpy(iov[iov_count].iov_base, source_base, iov[iov_count].iov_len, pConv);
+            pConv->backend->memcpy_fct(iov[iov_count].iov_base, source_base, iov[iov_count].iov_len, pConv);
         }
         length -= iov[iov_count].iov_len;
         pConv->bConverted += iov[iov_count].iov_len;
@@ -196,7 +196,7 @@ int32_t opal_pack_homogeneous_contig_with_gaps(opal_convertor_t *pConv, struct i
                                             pConv->count);
             DO_DEBUG(opal_output(0, "pack dest %p src %p length %" PRIsize_t " [prologue]\n",
                                  (void *) user_memory, (void *) packed_buffer, length););
-            pConv->cbmemcpy(packed_buffer, user_memory, length, pConv);
+            pConv->backend->memcpy_fct(packed_buffer, user_memory, length, pConv);
             packed_buffer += length;
             remaining -= length;
             stack[0].count--;
@@ -239,7 +239,7 @@ int32_t opal_pack_homogeneous_contig_with_gaps(opal_convertor_t *pConv, struct i
                                             pConv->count);
             DO_DEBUG(opal_output(0, "4. pack dest %p src %p length %" PRIsize_t "\n",
                                  (void *) user_memory, (void *) packed_buffer, remaining););
-            pConv->cbmemcpy(packed_buffer, user_memory, remaining, pConv);
+            pConv->backend->memcpy_fct(packed_buffer, user_memory, remaining, pConv);
             stack[1].disp += remaining;
         }
     }
@@ -281,7 +281,7 @@ memcpy_path:
                                             pConv->count);
             DO_DEBUG(opal_output(0, "pack dest %p src %p length %" PRIsize_t " [prologue]\n",
                                  (void *) user_memory, (void *) packed_buffer, length););
-            pConv->cbmemcpy(packed_buffer, user_memory, length, pConv);
+            pConv->backend->memcpy_fct(packed_buffer, user_memory, length, pConv);
             packed_buffer += length;
             remaining -= length;
             stack[0].count--;
@@ -302,7 +302,7 @@ memcpy_path:
                                  "/%" PRIsize_t "\n",
                                  (void *) user_memory, (void *) packed_buffer, pData->size,
                                  remaining, iov[idx].iov_len););
-            pConv->cbmemcpy(packed_buffer, user_memory, pData->size, pConv);
+            pConv->backend->memcpy_fct(packed_buffer, user_memory, pData->size, pConv);
             packed_buffer += pData->size;
             user_memory += extent;
             remaining -= pData->size;
@@ -315,7 +315,7 @@ memcpy_path:
                                             pConv->count);
             DO_DEBUG(opal_output(0, "4. pack dest %p src %p length %" PRIsize_t "\n",
                                  (void *) user_memory, (void *) packed_buffer, remaining););
-            pConv->cbmemcpy(packed_buffer, user_memory, remaining, pConv);
+            pConv->backend->memcpy_fct(packed_buffer, user_memory, remaining, pConv);
             stack[1].disp += remaining;
         }
     }

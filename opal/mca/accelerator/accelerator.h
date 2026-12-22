@@ -294,6 +294,39 @@ typedef int (*opal_accelerator_base_module_memcpy_async_fn_t)(
     opal_accelerator_stream_t *stream, opal_accelerator_transfer_type_t type);
 
 /**
+ * Copies a two-dimensional (strided) region of memory asynchronously from
+ * src to dest. The region is made of height rows of width contiguous bytes;
+ * consecutive rows start dpitch bytes apart in dest and spitch bytes apart
+ * in src. Memory of dest and src may not overlap. The operation is enqueued
+ * into the provided stream but is not guaranteed to be complete upon return.
+ *
+ * This entry is optional: a component that cannot offload strided copies
+ * leaves it NULL, in which case the caller must fall back to one
+ * mem_copy_async per row.
+ *
+ * @param[IN] dest_dev_id    Associated device to copy to or
+ *                           MCA_ACCELERATOR_NO_DEVICE_ID
+ * @param[IN] src_dev_id     Associated device to copy from or
+ *                           MCA_ACCELERATOR_NO_DEVICE_ID
+ * @param[IN] dest           Destination of the first row
+ * @param[IN] dpitch         Distance in bytes between rows in dest
+ * @param[IN] src            Source of the first row
+ * @param[IN] spitch         Distance in bytes between rows in src
+ * @param[IN] width          Size in bytes of each row (<= dpitch and spitch)
+ * @param[IN] height         Number of rows
+ * @param[IN] stream         Stream to perform asynchronous copy on
+ * @param[IN] type           Transfer type field for performance
+ *                           Can be set to MCA_ACCELERATOR_TRANSFER_UNSPEC
+ *                           if caller is unsure of the transfer direction.
+ *
+ * @return                   OPAL_SUCCESS or an error status on failure
+ */
+typedef int (*opal_accelerator_base_module_memcpy_2d_async_fn_t)(
+    int dest_dev_id, int src_dev_id, void *dest, size_t dpitch, const void *src, size_t spitch,
+    size_t width, size_t height, opal_accelerator_stream_t *stream,
+    opal_accelerator_transfer_type_t type);
+
+/**
  * Copies memory synchronously from src to dest. Memory of dest and src
  * may not overlap. Optionally can specify the transfer type to
  * avoid pointer detection for performance.
@@ -693,6 +726,7 @@ typedef struct {
     opal_accelerator_base_module_memcpy_fn_t mem_copy;
     opal_accelerator_base_module_memmove_async_fn_t mem_move_async;
     opal_accelerator_base_module_memmove_fn_t mem_move;
+    opal_accelerator_base_module_memcpy_2d_async_fn_t mem_copy_2d_async;
 
     opal_accelerator_base_module_mem_alloc_fn_t mem_alloc;
     opal_accelerator_base_module_mem_release_fn_t mem_release;

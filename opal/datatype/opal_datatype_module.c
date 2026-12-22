@@ -368,6 +368,19 @@ int opal_datatype_register_params(void)
     }
 
     ret = mca_base_var_register(
+        "opal", "opal", NULL, "datatype_accelerator_async_mode",
+        "How pack/unpack of accelerator (device) buffers move data: 0 = one synchronous device "
+        "copy per contiguous block; 1 = asynchronous backend (all device copies of a "
+        "pack/unpack call are enqueued on a stream and waited on once, at the end of the call); "
+        "2 = like 1, and strided (vector-like) copies are issued as a single asynchronous 2D copy "
+        "when the accelerator component supports it",
+        MCA_BASE_VAR_TYPE_INT, NULL, 0, 0, OPAL_INFO_LVL_9, MCA_BASE_VAR_SCOPE_LOCAL,
+        &opal_datatype_accelerator_async_mode);
+    if (0 > ret) {
+        return ret;
+    }
+
+    ret = mca_base_var_register(
         "opal", "opal", NULL, "datatype_optimize_preserve_type",
         "Expert tuning: when true, the descriptor optimizer copies a fused mixed-type region "
         "through the widest safe unsigned integer type; when false it degrades such regions to "
@@ -392,6 +405,7 @@ static void opal_datatype_finalize(void)
      */
     /* clear all master convertors */
     opal_convertor_destroy_masters();
+    opal_convertor_backend_finalize();
 
     opal_output_close(opal_datatype_dfd);
     opal_datatype_dfd = -1;

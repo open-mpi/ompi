@@ -33,6 +33,7 @@
 #include <stdio.h>
 
 #include "opal/prefetch.h"
+#include "opal/sys/atomic.h"
 #include "opal/util/arch.h"
 #include "opal/util/output.h"
 
@@ -44,22 +45,218 @@
 #include "opal/datatype/opal_datatype_prototypes.h"
 #include "opal/mca/accelerator/accelerator.h"
 
-static void *opal_convertor_accelerator_memcpy(void *dest, const void *src, size_t size, opal_convertor_t *convertor)
+/*
+ * Convertor backends. See opal_convertor_backend_t.
+ *
+ *  cpu                      the user buffer is host memory: plain memcpy, no begin/end.
+ *  accelerator sync         every copy is a blocking accelerator copy, no begin/end. Correct for
+ *                           any code path that moves data through the convertor.
+ *  accelerator async        copies are only enqueued on a stream (strided ones as a single 2D
+ *                           copy when available); end() records an event behind them and waits
+ *                           for it. Only installed for the accelerator pack/unpack movers, which
+ *                           call end().
+ */
+int opal_datatype_accelerator_async_mode = OPAL_DATATYPE_ACCELERATOR_ASYNC_2D;
+
+static void *opal_convertor_cpu_memcpy(void *dest, const void *src, size_t size,
+                                       opal_convertor_t *convertor)
+{
+    (void) convertor;
+    return MEMCPY(dest, src, size);
+}
+
+static void *opal_convertor_accelerator_memcpy(void *dest, const void *src, size_t size,
+                                               opal_convertor_t *convertor)
 {
     int res;
-    if (!(convertor->flags & CONVERTOR_ACCELERATOR)) {
-        return MEMCPY(dest, src, size);
-    }
 
-    res = opal_accelerator.mem_copy(MCA_ACCELERATOR_NO_DEVICE_ID, MCA_ACCELERATOR_NO_DEVICE_ID,
-                                  dest, src, size, MCA_ACCELERATOR_TRANSFER_UNSPEC);
-    if (OPAL_SUCCESS != res) {
+    res = opal_accelerator.mem_copy(convertor->accelerator_dest_dev_id,
+                                    convertor->accelerator_src_dev_id, dest, src, size,
+                                    MCA_ACCELERATOR_TRANSFER_UNSPEC);
+    if (OPAL_UNLIKELY(OPAL_SUCCESS != res)) {
         opal_output(0, "opal_convertor_accelerator_memcpy: accelerator mem_copy failed "
                        "(rc=%d, dest=%p, src=%p, size=%" PRIsize_t "); aborting",
                     res, dest, (void *) src, size);
         abort();
+    }
+    return dest;
+}
+
+/* The stream the asynchronous backend enqueues on: the caller's when the convertor carries one
+ * (CONVERTOR_ACCELERATOR_ASYNC), otherwise a process-wide stream created on first use. */
+static opal_atomic_intptr_t opal_convertor_backend_stream = 0;
+static opal_accelerator_event_t *opal_convertor_backend_event = NULL;
+static opal_atomic_lock_t opal_convertor_backend_event_lock = OPAL_ATOMIC_LOCK_INIT;
+
+static opal_accelerator_stream_t *opal_convertor_backend_get_stream(opal_convertor_t *convertor)
+{
+    intptr_t current, created;
+    opal_accelerator_stream_t *stream;
+
+    if ((convertor->flags & CONVERTOR_ACCELERATOR_ASYNC) && (NULL != convertor->stream)) {
+        return convertor->stream;
+    }
+
+    current = opal_convertor_backend_stream;
+    if (OPAL_LIKELY(0 != current)) {
+        return (opal_accelerator_stream_t *) current;
+    }
+
+    /* First use: several threads may race here; the loser discards its stream. */
+    if (OPAL_SUCCESS != opal_accelerator.create_stream(MCA_ACCELERATOR_NO_DEVICE_ID, &stream)) {
+        opal_output(0, "opal_convertor_backend_get_stream: cannot create an accelerator stream; "
+                       "aborting");
+        abort();
+    }
+    created = (intptr_t) stream;
+    current = 0;
+    if (!opal_atomic_compare_exchange_strong_ptr(&opal_convertor_backend_stream, &current,
+                                                 created)) {
+        OBJ_RELEASE(stream);
+        return (opal_accelerator_stream_t *) current;
+    }
+    return stream;
+}
+
+void opal_convertor_backend_finalize(void)
+{
+    opal_accelerator_stream_t *stream = (opal_accelerator_stream_t *)
+        opal_atomic_swap_ptr(&opal_convertor_backend_stream, 0);
+
+    if (NULL != opal_convertor_backend_event) {
+        OBJ_RELEASE(opal_convertor_backend_event);
+        opal_convertor_backend_event = NULL;
+    }
+    if (NULL != stream) {
+        OBJ_RELEASE(stream);
+    }
+}
+
+static void *opal_convertor_accelerator_memcpy_async(void *dest, const void *src, size_t size,
+                                                     opal_convertor_t *convertor)
+{
+    int res = opal_accelerator.mem_copy_async(convertor->accelerator_dest_dev_id,
+                                              convertor->accelerator_src_dev_id, dest, src, size,
+                                              opal_convertor_backend_get_stream(convertor),
+                                              MCA_ACCELERATOR_TRANSFER_UNSPEC);
+    if (OPAL_UNLIKELY(OPAL_SUCCESS != res)) {
+        opal_output(0, "opal_convertor_accelerator_memcpy_async: accelerator mem_copy_async failed "
+                       "(rc=%d, dest=%p, src=%p, size=%" PRIsize_t "); aborting",
+                    res, dest, (void *) src, size);
+        abort();
+    }
+    return dest;
+}
+
+static void opal_convertor_accelerator_memcpy_2d_async(void *dest, ptrdiff_t dpitch,
+                                                       const void *src, ptrdiff_t spitch,
+                                                       size_t width, size_t height,
+                                                       opal_convertor_t *convertor)
+{
+    /* 2D copy engines take unsigned, bounded pitches that cover a row: negative or overlapping
+     * strides (and huge ones) keep using one copy per row. */
+    if ((1 < height) && (NULL != opal_accelerator.mem_copy_2d_async)
+        && (dpitch >= 0 && (size_t) dpitch >= width && dpitch <= INT32_MAX)
+        && (spitch >= 0 && (size_t) spitch >= width && spitch <= INT32_MAX)) {
+        int res = opal_accelerator.mem_copy_2d_async(convertor->accelerator_dest_dev_id,
+                                                     convertor->accelerator_src_dev_id, dest,
+                                                     (size_t) dpitch, src, (size_t) spitch, width,
+                                                     height,
+                                                     opal_convertor_backend_get_stream(convertor),
+                                                     MCA_ACCELERATOR_TRANSFER_UNSPEC);
+        if (OPAL_UNLIKELY(OPAL_SUCCESS != res)) {
+            opal_output(0, "opal_convertor_accelerator_memcpy_2d_async: accelerator "
+                           "mem_copy_2d_async failed (rc=%d, dest=%p, src=%p, width=%" PRIsize_t
+                           ", height=%" PRIsize_t "); aborting", res, dest, src, width, height);
+            abort();
+        }
+        return;
+    }
+
+    /* The component cannot offload strided copies, or the strides do not allow it: one copy
+     * per row. */
+    for (size_t row = 0; row < height; row++) {
+        (void) opal_convertor_accelerator_memcpy_async(dest, src, width, convertor);
+        dest = (char *) dest + dpitch;
+        src = (const char *) src + spitch;
+    }
+}
+
+/* Wait for every copy enqueued so far: enqueue an event behind them and wait for it. The event is
+ * shared, so recording it and waiting for it is one critical section.
+ *
+ * When the stream was handed to the convertor by someone else (CONVERTOR_ACCELERATOR_ASYNC, e.g.
+ * the PML) the copies are only enqueued: that caller owns the completion and synchronizes on its
+ * own (the PML records its own event behind the copies and polls it). */
+static void opal_convertor_accelerator_async_end(opal_convertor_t *convertor)
+{
+    opal_accelerator_stream_t *stream;
+    int res;
+
+    if ((convertor->flags & CONVERTOR_ACCELERATOR_ASYNC) && (NULL != convertor->stream)) {
+        return;
+    }
+    stream = opal_convertor_backend_get_stream(convertor);
+
+    opal_atomic_lock(&opal_convertor_backend_event_lock);
+    if (NULL == opal_convertor_backend_event) {
+        res = opal_accelerator.create_event(MCA_ACCELERATOR_NO_DEVICE_ID,
+                                            &opal_convertor_backend_event, false);
+        if (OPAL_SUCCESS != res) {
+            opal_convertor_backend_event = NULL;
+        }
+    }
+    if (NULL != opal_convertor_backend_event) {
+        res = opal_accelerator.record_event(MCA_ACCELERATOR_NO_DEVICE_ID,
+                                            opal_convertor_backend_event, stream);
+        if (OPAL_SUCCESS == res) {
+            do {
+                res = opal_accelerator.query_event(MCA_ACCELERATOR_NO_DEVICE_ID,
+                                                   opal_convertor_backend_event);
+            } while (OPAL_ERR_RESOURCE_BUSY == res);
+        }
     } else {
-        return dest;
+        /* The component has no usable events: drain the stream instead. */
+        res = opal_accelerator.sync_stream(stream);
+    }
+    opal_atomic_unlock(&opal_convertor_backend_event_lock);
+
+    if (OPAL_UNLIKELY(OPAL_SUCCESS != res)) {
+        opal_output(0, "opal_convertor_accelerator_async_end: waiting for the accelerator copies "
+                       "failed (rc=%d); aborting", res);
+        abort();
+    }
+}
+
+const opal_convertor_backend_t opal_convertor_backend_cpu
+    = {NULL, NULL, opal_convertor_cpu_memcpy, NULL};
+static const opal_convertor_backend_t opal_convertor_backend_accelerator_sync
+    = {NULL, NULL, opal_convertor_accelerator_memcpy, NULL};
+static const opal_convertor_backend_t opal_convertor_backend_accelerator_async
+    = {NULL, opal_convertor_accelerator_async_end, opal_convertor_accelerator_memcpy_async, NULL};
+static const opal_convertor_backend_t opal_convertor_backend_accelerator_async_2d
+    = {NULL, opal_convertor_accelerator_async_end, opal_convertor_accelerator_memcpy_async,
+       opal_convertor_accelerator_memcpy_2d_async};
+
+/*
+ * Upgrade a convertor on a device from the synchronous backend (installed by
+ * opal_convertor_accelerator_init) to the asynchronous one. Only meant for the dispatch of the
+ * accelerator pack/unpack movers: they are the only code that calls begin/end and therefore the
+ * only one that may run an asynchronous backend. A contiguous (NO_OP) convertor never goes through
+ * the movers, so it keeps the synchronous backend.
+ */
+static void opal_convertor_accelerator_use_async_backend(opal_convertor_t *convertor)
+{
+    if ((convertor->flags & CONVERTOR_NO_OP)
+        || (OPAL_DATATYPE_ACCELERATOR_SYNC == opal_datatype_accelerator_async_mode)
+        || (NULL == opal_accelerator.mem_copy_async) || (NULL == opal_accelerator.create_stream)) {
+        return;
+    }
+    if ((OPAL_DATATYPE_ACCELERATOR_ASYNC_2D <= opal_datatype_accelerator_async_mode)
+        && (NULL != opal_accelerator.mem_copy_2d_async)) {
+        convertor->backend = &opal_convertor_backend_accelerator_async_2d;
+    } else {
+        convertor->backend = &opal_convertor_backend_accelerator_async;
     }
 }
 
@@ -70,7 +267,9 @@ static void opal_convertor_construct(opal_convertor_t *convertor)
     convertor->partial_length = 0;
     convertor->remoteArch = opal_local_arch;
     convertor->flags = OPAL_DATATYPE_FLAG_NO_GAPS | CONVERTOR_COMPLETED;
-    convertor->cbmemcpy = &opal_convertor_accelerator_memcpy;
+    convertor->backend = &opal_convertor_backend_cpu;
+    convertor->accelerator_dest_dev_id = MCA_ACCELERATOR_NO_DEVICE_ID;
+    convertor->accelerator_src_dev_id = MCA_ACCELERATOR_NO_DEVICE_ID;
     /* Safe defaults until create/clone/prepare selects the remote architecture: a
      * homogeneous local master so public prepare_for_recv/send on a bare
      * OBJ_CONSTRUCTed convertor can read master->remote_sizes (a copy of the
@@ -284,7 +483,7 @@ int32_t opal_convertor_pack(opal_convertor_t *pConv, struct iovec *iov, uint32_t
             if (OPAL_LIKELY(NULL == iov[i].iov_base)) {
                 iov[i].iov_base = (IOVBASE_TYPE *) base_pointer;
             } else {
-                pConv->cbmemcpy(iov[i].iov_base, base_pointer, iov[i].iov_len, pConv);
+                pConv->backend->memcpy_fct(iov[i].iov_base, base_pointer, iov[i].iov_len, pConv);
             }
             pending_length -= iov[i].iov_len;
             base_pointer += iov[i].iov_len;
@@ -298,7 +497,7 @@ int32_t opal_convertor_pack(opal_convertor_t *pConv, struct iovec *iov, uint32_t
         if (OPAL_LIKELY(NULL == iov[i].iov_base)) {
             iov[i].iov_base = (IOVBASE_TYPE *) base_pointer;
         } else {
-            pConv->cbmemcpy(iov[i].iov_base, base_pointer, iov[i].iov_len, pConv);
+            pConv->backend->memcpy_fct(iov[i].iov_base, base_pointer, iov[i].iov_len, pConv);
         }
         pConv->bConverted = pConv->local_size;
         *out_size = i + 1;
@@ -332,7 +531,7 @@ int32_t opal_convertor_unpack(opal_convertor_t *pConv, struct iovec *iov, uint32
             if (iov[i].iov_len >= pending_length) {
                 goto complete_contiguous_data_unpack;
             }
-            pConv->cbmemcpy(base_pointer, iov[i].iov_base, iov[i].iov_len, pConv);
+            pConv->backend->memcpy_fct(base_pointer, iov[i].iov_base, iov[i].iov_len, pConv);
 
             pending_length -= iov[i].iov_len;
             base_pointer += iov[i].iov_len;
@@ -343,7 +542,7 @@ int32_t opal_convertor_unpack(opal_convertor_t *pConv, struct iovec *iov, uint32
 
     complete_contiguous_data_unpack:
         iov[i].iov_len = pending_length;
-        pConv->cbmemcpy(base_pointer, iov[i].iov_base, iov[i].iov_len, pConv);
+        pConv->backend->memcpy_fct(base_pointer, iov[i].iov_base, iov[i].iov_len, pConv);
         pConv->bConverted = pConv->local_size;
         *out_size = i + 1;
         pConv->flags |= CONVERTOR_COMPLETED;
@@ -598,13 +797,20 @@ size_t opal_convertor_compute_remote_size(opal_convertor_t *pConvertor)
 static void opal_convertor_accelerator_init(opal_convertor_t *convertor, const void *addr)
 {
     uint64_t flags = 0;
-    int dev_id;
-    /* This is needed to handle case where convertor is not fully initialized
-     * like when trying to do a sendi with convertor on the stack */
-    convertor->cbmemcpy = &opal_convertor_accelerator_memcpy;
+    int dev_id = MCA_ACCELERATOR_NO_DEVICE_ID;
 
     if (opal_accelerator.check_addr(addr, &dev_id, &flags) > 0) {
         convertor->flags |= CONVERTOR_ACCELERATOR;
+        /* The default backend is the CPU one; a device buffer needs (at least) the synchronous
+         * accelerator one. The accelerator movers may upgrade it, see
+         * opal_convertor_accelerator_use_async_backend(). */
+        convertor->backend = &opal_convertor_backend_accelerator_sync;
+        /* Remember where the user buffer lives instead of letting every copy rediscover it. */
+        if (convertor->flags & CONVERTOR_SEND) {
+            convertor->accelerator_src_dev_id = dev_id;
+        } else {
+            convertor->accelerator_dest_dev_id = dev_id;
+        }
     }
     if (flags & MCA_ACCELERATOR_FLAGS_UNIFIED_MEMORY) {
         convertor->flags |= CONVERTOR_ACCELERATOR_UNIFIED;
@@ -638,6 +844,7 @@ int32_t opal_convertor_prepare_for_recv(opal_convertor_t *convertor,
     } else if (convertor->flags & CONVERTOR_ACCELERATOR) {
         OPAL_CONVERTOR_SET_DISPATCH(convertor, opal_unpack_accelerator_simple,
                                     opal_convertor_position_generic);
+        opal_convertor_accelerator_use_async_backend(convertor);
     } else {
         if (convertor->pDesc->flags & OPAL_DATATYPE_FLAG_CONTIGUOUS) {
             OPAL_CONVERTOR_SET_DISPATCH(convertor, opal_unpack_homogeneous_contig,
@@ -682,6 +889,7 @@ int32_t opal_convertor_prepare_for_send(opal_convertor_t *convertor,
     } else if (convertor->flags & CONVERTOR_ACCELERATOR) {
         OPAL_CONVERTOR_SET_DISPATCH(convertor, opal_pack_accelerator_simple,
                                     opal_convertor_position_generic);
+        opal_convertor_accelerator_use_async_backend(convertor);
     } else {
         if (datatype->flags & OPAL_DATATYPE_FLAG_CONTIGUOUS) {
             if (((datatype->ub - datatype->lb) == (ptrdiff_t) datatype->size)
@@ -755,7 +963,9 @@ int opal_convertor_clone(const opal_convertor_t *source, opal_convertor_t *desti
         assert(0 == source->partial_length || (source->flags & CONVERTOR_SEND));
     }
 
-    destination->cbmemcpy = source->cbmemcpy;
+    destination->backend = source->backend;
+    destination->accelerator_dest_dev_id = source->accelerator_dest_dev_id;
+    destination->accelerator_src_dev_id = source->accelerator_src_dev_id;
 
     return OPAL_SUCCESS;
 }

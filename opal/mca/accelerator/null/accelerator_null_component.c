@@ -53,6 +53,10 @@ static int accelerator_null_wait_event(int dev_id, opal_accelerator_event_t *eve
 
 static int accelerator_null_memcpy_async(int dest_dev_id, int src_dev_id, void *dest, const void *src, size_t size,
                                          opal_accelerator_stream_t *stream, opal_accelerator_transfer_type_t type);
+static int accelerator_null_memcpy_2d_async(int dest_dev_id, int src_dev_id, void *dest, size_t dpitch,
+                                            const void *src, size_t spitch, size_t width,
+                                            size_t height, opal_accelerator_stream_t *stream,
+                                            opal_accelerator_transfer_type_t type);
 static int accelerator_null_memcpy(int dest_dev_id, int src_dev_id, void *dest, const void *src,
                                    size_t size, opal_accelerator_transfer_type_t type);
 static int accelerator_null_memmove_async(int dest_dev_id, int src_dev_id, void *dest, const void *src, size_t size,
@@ -153,6 +157,7 @@ opal_accelerator_base_module_t opal_accelerator_null_module =
     accelerator_null_memcpy,
     accelerator_null_memmove_async,
     accelerator_null_memmove,
+    accelerator_null_memcpy_2d_async,
     accelerator_null_mem_alloc,
     accelerator_null_mem_release,
     accelerator_null_mem_alloc_stream,
@@ -245,6 +250,22 @@ static int accelerator_null_memcpy_async(int dest_dev_id, int src_dev_id, void *
                                   opal_accelerator_stream_t *stream, opal_accelerator_transfer_type_t type)
 {
     memcpy(dest, src, size);
+    return OPAL_SUCCESS;
+}
+
+static int accelerator_null_memcpy_2d_async(int dest_dev_id, int src_dev_id, void *dest, size_t dpitch,
+                                            const void *src, size_t spitch, size_t width,
+                                            size_t height, opal_accelerator_stream_t *stream,
+                                            opal_accelerator_transfer_type_t type)
+{
+    char *to = (char *) dest;
+    const char *from = (const char *) src;
+
+    for (size_t row = 0; row < height; row++) {
+        memcpy(to, from, width);
+        to += dpitch;
+        from += spitch;
+    }
     return OPAL_SUCCESS;
 }
 
