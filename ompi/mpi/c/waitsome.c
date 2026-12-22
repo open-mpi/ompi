@@ -86,7 +86,7 @@ int MPI_Waitsome(int incount, MPI_Request requests[],
     }
 
     if (MPI_SUCCESS !=
-        ompi_errhandler_request_invoke(incount, requests, FUNC_NAME)) {
+        ompi_errhandler_request_invoke(incount, requests, FUNC_NAME, true)) {
         return MPI_ERR_IN_STATUS;
     }
 

@@ -86,5 +86,5 @@ int MPI_Wait(MPI_Request *request, MPI_Status *status)
             opal_memchecker_base_mem_undefined(&status->MPI_ERROR, sizeof(int));
         }
     );
-    return ompi_errhandler_request_invoke(1, request, FUNC_NAME);
+    return ompi_errhandler_request_invoke(1, request, FUNC_NAME, true);
 }
