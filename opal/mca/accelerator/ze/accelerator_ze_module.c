@@ -1,6 +1,7 @@
 /*
  * Copyright (c) 2022      Advanced Micro Devices, Inc. All Rights reserved.
  * Copyright (c) 2023-2025 Triad National Security, LLC. All rights reserved.
+ * Copyright (c) 2026      NVIDIA Corporation.  All rights reserved.
  * $COPYRIGHT$
  *
  * Additional copyrights may follow
@@ -93,6 +94,8 @@ opal_accelerator_base_module_t opal_accelerator_ze_module =
     .wait_event = mca_accelerator_ze_wait_event,
 
     .mem_copy_async = mca_accelerator_ze_memcpy_async,
+    /* strided copies are not offloaded: the caller copies one row at a time */
+    .mem_copy_2d_async = NULL,
     .mem_copy = mca_accelerator_ze_memcpy,
     .mem_move_async = mca_accelerator_ze_memmove_async,
     .mem_move = mca_accelerator_ze_memmove,
@@ -496,10 +499,12 @@ static int mca_accelerator_ze_memcpy(int dest_dev_id, int src_dev_id, void *dest
         return OPAL_SUCCESS;
     }
 
-    if (MCA_ACCELERATOR_NO_DEVICE_ID == src_dev_id) {
-        dev_id = 0;
-    } else {
+    if (MCA_ACCELERATOR_NO_DEVICE_ID != src_dev_id) {
         dev_id = src_dev_id;
+    } else if (MCA_ACCELERATOR_NO_DEVICE_ID != dest_dev_id) {
+        dev_id = dest_dev_id;
+    } else {
+        dev_id = 0;
     }
 
     if (NULL == opal_accelerator_ze_MemcpyStream[dev_id]) {
