@@ -46,6 +46,8 @@ static const char FUNC_NAME[] = "MPI_Waitall";
 
 int MPI_Waitall(int count, MPI_Request requests[], MPI_Status statuses[])
 {
+    int ret;
+
     SPC_RECORD(OMPI_SPC_WAITALL, 1);
 
     MEMCHECKER(
@@ -75,12 +77,13 @@ int MPI_Waitall(int count, MPI_Request requests[], MPI_Status statuses[])
         return MPI_SUCCESS;
     }
 
-    if (OMPI_SUCCESS == ompi_request_wait_all(count, requests, statuses)) {
+    ret = ompi_request_wait_all(count, requests, statuses);
+    if (OMPI_SUCCESS == ret) {
         return MPI_SUCCESS;
     }
 
     if (MPI_SUCCESS !=
-        ompi_errhandler_request_invoke(count, requests, FUNC_NAME, true)) {
+        ompi_errhandler_request_invoke(count, requests, FUNC_NAME, ret, true)) {
         return MPI_ERR_IN_STATUS;
     }
 
