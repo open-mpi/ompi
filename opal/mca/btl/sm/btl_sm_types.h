@@ -80,6 +80,8 @@ typedef struct mca_btl_base_endpoint_t {
 
     uint16_t peer_smp_rank;        /**< my peer's SMP process rank.  Used for accessing
                                     *   SMP specific data structures. */
+    uint32_t peer_id;              /**< my peer's id in fifo values: its node rank and the
+                                    *   tag of its job, see MCA_BTL_SM_PEER_ID() */
     opal_atomic_size_t send_count; /**< number of fragments sent to this peer */
     char *segment_base;            /**< start of the peer's segment (in the address space
                                     *   of this process) */
@@ -132,8 +134,9 @@ struct mca_btl_sm_component_t {
     unsigned int max_inline_send; /**< Limit for copy-in-copy-out fragments */
 
     mca_btl_base_endpoint_t
-        *endpoints_storage; /**< array of local endpoints (one for each local peer including
-                             *   myself), as the setup paths see it while they fill it in */
+        *endpoints_storage; /**< array of local endpoints indexed by node rank (myself included,
+                             *   and processes of other jobs), as the setup paths see it while
+                             *   they fill it in */
     mca_btl_base_endpoint_t
         *endpoints; /**< the same array, published once every local peer's segment is mapped,
                      *   and NULL until then; see
@@ -142,7 +145,12 @@ struct mca_btl_sm_component_t {
                      *   is mapped, and needs no barrier: what it reads
                      *   afterwards is addressed off that value */
     struct opal_proc_t **local_procs; /**< opal_proc_t * indexed by SMP local rank */
+    uint16_t *local_node_ranks;       /**< node rank of each of local_procs */
     bool local_procs_mapped;          /**< local_procs has been filled in */
+    unsigned int max_node_procs;      /**< size of endpoints_storage: processes with a node rank
+                                       *   at or beyond it do not use this btl */
+    bool dynamic_peers;               /**< stay available without local peers at init */
+    uint32_t my_peer_id;              /**< this process's id in fifo values */
     mca_btl_base_endpoint_t **fbox_in_endpoints; /**< array of fast box in endpoints */
     unsigned int num_fbox_in_endpoints;          /**< number of fast boxes to poll */
     struct sm_fifo_t *my_fifo;                   /**< pointer to the local fifo */

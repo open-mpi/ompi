@@ -75,23 +75,25 @@ static int sm_btl_first_time_init(mca_btl_sm_t *sm_btl, int n)
     mca_btl_sm_component_t *component = &mca_btl_sm_component;
     int rc;
 
-    /* generate the endpoints. They stay unpublished until every local
-     * peer has been mapped -- see mca_btl_sm_attach_local_peers(). */
+    /* generate the endpoints, one per node rank: processes of other jobs
+     * on the node get theirs as they are met. They stay unpublished until
+     * every local peer has been mapped -- see
+     * mca_btl_sm_attach_local_peers(). */
     component->endpoints_storage = (struct mca_btl_base_endpoint_t *)
-        calloc(n + 1, sizeof(struct mca_btl_base_endpoint_t));
+        calloc(component->max_node_procs, sizeof(struct mca_btl_base_endpoint_t));
     if (NULL == component->endpoints_storage) {
         rc = OPAL_ERR_OUT_OF_RESOURCE;
         goto cleanup;
     }
-    component->endpoints_storage[n].peer_smp_rank = -1;
 
     component->local_procs = (opal_proc_t **) calloc(n + 1, sizeof(opal_proc_t *));
-    if (NULL == component->local_procs) {
+    component->local_node_ranks = (uint16_t *) calloc(n + 1, sizeof(uint16_t));
+    if (NULL == component->local_procs || NULL == component->local_node_ranks) {
         rc = OPAL_ERR_OUT_OF_RESOURCE;
         goto cleanup;
     }
 
-    component->fbox_in_endpoints = calloc(n + 1, sizeof(void *));
+    component->fbox_in_endpoints = calloc(component->max_node_procs + 1, sizeof(void *));
     component->num_fbox_in_endpoints = 0;
     if (NULL == component->fbox_in_endpoints) {
         rc = OPAL_ERR_OUT_OF_RESOURCE;
@@ -189,6 +191,8 @@ cleanup:
     component->num_fbox_in_endpoints = 0;
     free(component->local_procs);
     component->local_procs = NULL;
+    free(component->local_node_ranks);
+    component->local_node_ranks = NULL;
     component->local_procs_mapped = false;
     free(component->endpoints_storage);
     component->endpoints_storage = NULL;
@@ -237,26 +241,30 @@ static int sm_modex_not_ready(const struct opal_proc_t *proc, int rc)
 }
 
 /*
- * Which SMP local rank is this peer? Answered from the map
- * sm_ensure_inited() built; only a peer missing from it needs the
- * runtime.
+ * Which node rank has this peer? Answered from the map sm_ensure_inited()
+ * built; only a peer missing from it (of another job) needs the runtime.
  */
-static int sm_local_rank_of(struct opal_proc_t *proc, uint16_t *local_rank)
+static int sm_node_rank_of(struct opal_proc_t *proc, uint16_t *node_rank)
 {
     mca_btl_sm_component_t *component = &mca_btl_sm_component;
-    uint16_t *ptr = local_rank;
+    uint16_t *ptr = node_rank;
     int rc;
+
+    if (proc == opal_proc_local_get()) {
+        *node_rank = MCA_BTL_SM_LOCAL_RANK;
+        return OPAL_SUCCESS;
+    }
 
     if (NULL != component->local_procs) {
         for (uint16_t lr = 0; lr <= (uint16_t) MCA_BTL_SM_NUM_LOCAL_PEERS; ++lr) {
             if (proc == component->local_procs[lr]) {
-                *local_rank = lr;
+                *node_rank = component->local_node_ranks[lr];
                 return OPAL_SUCCESS;
             }
         }
     }
 
-    OPAL_MODEX_RECV_VALUE(rc, PMIX_LOCAL_RANK, &proc->proc_name, &ptr, PMIX_UINT16);
+    OPAL_MODEX_RECV_VALUE(rc, PMIX_NODE_RANK, &proc->proc_name, &ptr, PMIX_UINT16);
 
     /* OPAL_MODEX_RECV_VALUE reports PMIx status, unlike its
      * OPAL_MODEX_RECV_LOCAL neighbour. See sm_modex_not_ready(). */
@@ -268,27 +276,34 @@ static int init_sm_endpoint(struct mca_btl_base_endpoint_t **ep_out, struct opal
     mca_btl_sm_component_t *component = &mca_btl_sm_component;
     mca_btl_sm_modex_t *modex = NULL;
     char *segment_base;
-    size_t msg_size;
+    size_t msg_size = 0;
     int rc;
 
-    uint16_t peer_local_rank;
-    rc = sm_local_rank_of(proc, &peer_local_rank);
+    uint16_t peer_node_rank;
+    rc = sm_node_rank_of(proc, &peer_node_rank);
     if (OPAL_SUCCESS != rc) {
-        BTL_VERBOSE(("could not read the local rank for peer. rc=%d", rc));
+        BTL_VERBOSE(("could not read the node rank for peer. rc=%d", rc));
         return sm_modex_not_ready(proc, rc);
     }
+    if (peer_node_rank >= component->max_node_procs) {
+        /* that process found its node rank out of range as well, and does
+         * not use this btl */
+        *ep_out = NULL;
+        return OPAL_ERR_NOT_FOUND;
+    }
 
-    mca_btl_base_endpoint_t *ep = component->endpoints_storage + peer_local_rank;
+    uint32_t peer_id = MCA_BTL_SM_PEER_ID(peer_node_rank, proc->proc_name.jobid);
+    mca_btl_base_endpoint_t *ep = component->endpoints_storage + peer_node_rank;
     *ep_out = ep;
     /* segment_base is this endpoint's publication point: a setup path
      * that finds it set may use the rest of the endpoint without the
      * lock. The barrier is paid here, once per endpoint. */
-    if (NULL != ep->segment_base) {
+    if (NULL != ep->segment_base && peer_id == ep->peer_id) {
         opal_atomic_rmb();
         return OPAL_SUCCESS;
     }
 
-    if (peer_local_rank != MCA_BTL_SM_LOCAL_RANK) {
+    if (peer_node_rank != MCA_BTL_SM_LOCAL_RANK) {
         OPAL_MODEX_RECV_LOCAL(rc, &component->super.btl_version, &proc->proc_name,
                               (void **) &modex, &msg_size);
         if (OPAL_SUCCESS != rc) {
@@ -299,18 +314,29 @@ static int init_sm_endpoint(struct mca_btl_base_endpoint_t **ep_out, struct opal
 
     OPAL_THREAD_LOCK(&component->lock);
     if (NULL != ep->segment_base) {
-        opal_atomic_rmb();
-        OPAL_THREAD_UNLOCK(&component->lock);
-        if (NULL != modex) {
-            free(modex);
+        if (peer_id == ep->peer_id) {
+            opal_atomic_rmb();
+            OPAL_THREAD_UNLOCK(&component->lock);
+            if (NULL != modex) {
+                free(modex);
+            }
+            *ep_out = ep;
+            return OPAL_SUCCESS;
         }
-        *ep_out = ep;
-        return OPAL_SUCCESS;
+        /* The process this endpoint was set up for has left the node, and
+         * this one took over its node rank. Nothing of the old one is in
+         * flight any more: it finalized before it left. */
+        if (ep->waiting) {
+            opal_list_remove_item(&component->pending_endpoints, &ep->super);
+            ep->waiting = false;
+        }
+        OBJ_DESTRUCT(ep);
     }
 
     OBJ_CONSTRUCT(ep, mca_btl_sm_endpoint_t);
 
-    ep->peer_smp_rank = peer_local_rank;
+    ep->peer_smp_rank = peer_node_rank;
+    ep->peer_id = peer_id;
 
     if (!mca_btl_is_self_endpoint(ep)) {
         /* attach to the remote segment */
@@ -480,13 +506,18 @@ static int sm_map_local_procs(void)
 
     name.jobid = OPAL_PROC_MY_NAME.jobid;
     for (int i = 0; NULL != peers[i]; ++i) {
-        uint16_t lr, *ptr = &lr;
+        uint16_t lr, *ptr = &lr, nr, *nptr = &nr;
         name.vpid = (opal_vpid_t) strtoul(peers[i], NULL, 10);
         OPAL_MODEX_RECV_VALUE(rc, PMIX_LOCAL_RANK, &name, &ptr, PMIX_UINT16);
         if (PMIX_SUCCESS != rc || lr > MCA_BTL_SM_NUM_LOCAL_PEERS) {
             continue;
         }
         if (NULL == component->local_procs[lr]) {
+            OPAL_MODEX_RECV_VALUE(rc, PMIX_NODE_RANK, &name, &nptr, PMIX_UINT16);
+            if (PMIX_SUCCESS != rc) {
+                continue;
+            }
+            component->local_node_ranks[lr] = nr;
             component->local_procs[lr] = opal_proc_for_name(name);
         }
     }
@@ -529,10 +560,6 @@ int mca_btl_sm_attach_local_peers(void)
     for (uint16_t lr = 0; lr <= (uint16_t) MCA_BTL_SM_NUM_LOCAL_PEERS; ++lr) {
         mca_btl_base_endpoint_t *ep = NULL;
 
-        if (NULL != component->endpoints_storage[lr].segment_base) {
-            continue;
-        }
-
         rc = init_sm_endpoint(&ep, component->local_procs[lr]);
         if (OPAL_SUCCESS == rc) {
             continue;
@@ -561,6 +588,81 @@ int mca_btl_sm_attach_local_peers(void)
     component->endpoints = component->endpoints_storage;
 
     return OPAL_SUCCESS;
+}
+
+/*
+ * Find the process on this node with the node rank and job tag of a peer
+ * id: a process of another job, or of this one that took over the node
+ * rank of a process that left. The node's server knows every process on
+ * the node, of every job.
+ */
+static int sm_proc_of_peer_id(uint32_t peer_id, struct opal_proc_t **proc_out)
+{
+    uint16_t node_rank = (uint16_t) MCA_BTL_SM_PEER_ID_NODE_RANK(peer_id);
+    pmix_proc_t *procs = NULL;
+    size_t nprocs = 0;
+    int rc;
+
+    *proc_out = NULL;
+
+    rc = PMIx_Resolve_peers(NULL, NULL, &procs, &nprocs);
+    if (PMIX_SUCCESS != rc) {
+        return opal_pmix_convert_status(rc);
+    }
+
+    for (size_t i = 0; i < nprocs && NULL == *proc_out; ++i) {
+        opal_process_name_t name;
+        uint16_t nr, *ptr = &nr;
+
+        OPAL_PMIX_CONVERT_PROCT(rc, &name, &procs[i]);
+        if (OPAL_SUCCESS != rc
+            || MCA_BTL_SM_PEER_ID(node_rank, name.jobid) != peer_id) {
+            continue;
+        }
+        OPAL_MODEX_RECV_VALUE(rc, PMIX_NODE_RANK, &name, &ptr, PMIX_UINT16);
+        if (PMIX_SUCCESS == rc && node_rank == nr) {
+            *proc_out = opal_proc_for_name(name);
+        }
+    }
+    PMIX_PROC_FREE(procs, nprocs);
+
+    /* the process has written into a fifo, so the server is about to
+     * know it if it does not yet */
+    return (NULL == *proc_out) ? OPAL_ERR_NOT_READY : OPAL_SUCCESS;
+}
+
+int mca_btl_sm_attach_peer_id(uint32_t peer_id, bool block)
+{
+    mca_btl_base_endpoint_t *ep;
+    struct opal_proc_t *proc;
+    int rc;
+
+    if (MCA_BTL_SM_PEER_ID_NODE_RANK(peer_id) >= mca_btl_sm_component.max_node_procs) {
+        rc = OPAL_ERR_BAD_PARAM;
+    } else {
+        do {
+            rc = sm_proc_of_peer_id(peer_id, &proc);
+            if (OPAL_SUCCESS == rc) {
+                rc = init_sm_endpoint(&ep, proc);
+            }
+        } while (block && OPAL_ERR_NOT_READY == rc);
+    }
+
+    if (OPAL_SUCCESS != rc && OPAL_ERR_NOT_READY != rc) {
+        BTL_ERROR(("could not map the shared memory of the local process with node rank %u "
+                   "(job tag %u): %d", (unsigned int) MCA_BTL_SM_PEER_ID_NODE_RANK(peer_id),
+                   (unsigned int) MCA_BTL_SM_PEER_ID_TAG(peer_id), rc));
+        if (block) {
+            /* a fifo value names it, and nothing else of this btl can go on */
+            if (NULL != mca_btl_sm.error_cb) {
+                mca_btl_sm.error_cb(&mca_btl_sm.super, MCA_BTL_ERROR_FLAGS_FATAL, NULL,
+                                    "a fifo item of an unknown local process");
+            }
+            abort();
+        }
+    }
+
+    return rc;
 }
 
 static int fini_sm_endpoint(struct mca_btl_base_endpoint_t *ep)
@@ -607,8 +709,9 @@ static int sm_add_procs(struct mca_btl_base_module_t *btl __opal_attribute_unuse
     }
 
     /* jump out if there's not someone we can talk to. Every proc keeps
-     * the default MCA_BTL_PROC_NOT_ELIGIBLE. */
-    if (1 > MCA_BTL_SM_NUM_LOCAL_PEERS) {
+     * the default MCA_BTL_PROC_NOT_ELIGIBLE. Local processes of other
+     * jobs are no local peers, so with dynamic peers look at the procs. */
+    if (1 > MCA_BTL_SM_NUM_LOCAL_PEERS && !mca_btl_sm_component.dynamic_peers) {
         return OPAL_SUCCESS;
     }
 
@@ -621,19 +724,22 @@ static int sm_add_procs(struct mca_btl_base_module_t *btl __opal_attribute_unuse
     rc = OPAL_SUCCESS;
 
     for (int32_t proc = 0; proc < (int32_t) nprocs; ++proc) {
-        /* check to see if this proc can be reached via shmem (i.e.,
-           if they're on my local host and in my job). Neither test needs
+        /* check to see if this proc can be reached via shmem (i.e., if
+           it is on my local host; of another job only with a job tag in
+           the fifo values, see MCA_BTL_SM_PEER_ID()). Neither test needs
            anything the peer published, so a no is final: leave the
            default MCA_BTL_PROC_NOT_ELIGIBLE. */
-        if (procs[proc]->proc_name.jobid != my_proc->proc_name.jobid
+        if ((procs[proc]->proc_name.jobid != my_proc->proc_name.jobid
+             && (0 == MCA_BTL_SM_TAG_BITS || !mca_btl_sm_component.dynamic_peers))
             || !OPAL_PROC_ON_LOCAL_NODE(procs[proc]->proc_flags)) {
             peers[proc] = NULL;
             continue;
         }
 
-        /* Without every local segment this btl can send to none. They
-         * are local peers of this job, so they will arrive: NO_INFO
-         * rather than let a lower-exclusivity btl carry these procs. */
+        /* Without every local segment of this job this btl can send to
+         * none. They are local peers of this job, so they will arrive:
+         * NO_INFO rather than let a lower-exclusivity btl carry these
+         * procs. */
         if (!node_mapped) {
             peers[proc] = NULL;
             MCA_BTL_PROC_STATUS_SET(status, proc, MCA_BTL_PROC_NO_INFO);
@@ -721,7 +827,7 @@ static int sm_finalize(struct mca_btl_base_module_t *btl)
         return OPAL_SUCCESS;
     }
 
-    for (int i = 0; i < (int) (1 + MCA_BTL_SM_NUM_LOCAL_PEERS); ++i) {
+    for (unsigned int i = 0; i < component->max_node_procs; ++i) {
         fini_sm_endpoint(component->endpoints_storage + i);
     }
 
@@ -731,6 +837,8 @@ static int sm_finalize(struct mca_btl_base_module_t *btl)
 
     free(component->local_procs);
     component->local_procs = NULL;
+    free(component->local_node_ranks);
+    component->local_node_ranks = NULL;
     component->local_procs_mapped = false;
 
     sm_btl->btl_inited = 0;

@@ -78,8 +78,11 @@ OPAL_DECLSPEC extern mca_btl_sm_t mca_btl_sm;
 /* number of peers on the node (not including self) */
 #define MCA_BTL_SM_NUM_LOCAL_PEERS opal_process_info.num_local_peers
 
-/* local rank in the group */
-#define MCA_BTL_SM_LOCAL_RANK opal_process_info.my_local_rank
+/* the index of this process in every peer's endpoint table: the node rank,
+ * which - unlike the local rank, numbered within one job - is unique among
+ * the processes alive on the node across all jobs, so processes of different
+ * jobs can share memory */
+#define MCA_BTL_SM_LOCAL_RANK opal_process_info.my_node_rank
 
 /* memcpy is faster at larger sizes but is undefined if the
    pointers are aliased (TODO -- readd alias check) */
@@ -104,6 +107,19 @@ static inline void sm_memmove(void *dst, void *src, size_t size)
  *         while some local peer's blob has not reached this process.
  */
 int mca_btl_sm_attach_local_peers(void);
+
+/**
+ * Map the segment of the process a fifo value names by its peer id.
+ *
+ * A process of another job, or one that took over the node rank of a
+ * process that has left, is first met in a fifo value - as a sender or,
+ * when posting, as the owner of the previous item in the destination's
+ * fifo - so it is mapped on demand.
+ *
+ * @param block (IN) wait until the peer's segment can be mapped
+ * @return OPAL_SUCCESS once endpoints_storage holds that peer
+ */
+int mca_btl_sm_attach_peer_id(uint32_t peer_id, bool block);
 
 /**
  * Initiate a send to the peer.

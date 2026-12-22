@@ -84,12 +84,13 @@ static inline mca_btl_sm_hdr_t *sm_fifo_read(sm_fifo_t *fifo, struct mca_btl_bas
 
     value = fifo->fifo_head;
 
-    uint16_t rank = (uint16_t) (value >> MCA_BTL_SM_OFFSET_BITS);
-    /* rank is the sender's SMP local rank, not an MPI rank. Taking the
-     * item needs the whole node mapped, not just this sender: returning
-     * it chains it onto whichever local peer wrote the sender's fifo
-     * last. Map the node if the send path never did (one-way traffic);
-     * otherwise leave the item to come back on the next tick.
+    /* The value names its sender by peer id (node rank and job tag), not
+     * an MPI rank. Taking the item needs this job's node mapped, not just
+     * this sender: returning it chains it onto whichever local peer wrote
+     * the sender's fifo last. Map the node if the send path never did
+     * (one-way traffic); otherwise leave the item to come back on the
+     * next tick. A sender of another job, or one new on its node rank, is
+     * mapped on its first item, which waits in the fifo until then.
      *
      * No read barrier, deliberately -- this is the hottest path in this
      * btl. endpoints is published behind a barrier only once every
@@ -101,10 +102,11 @@ static inline mca_btl_sm_hdr_t *sm_fifo_read(sm_fifo_t *fifo, struct mca_btl_bas
         }
     }
 
-    assert(rank <= (uint16_t) MCA_BTL_SM_NUM_LOCAL_PEERS);
-
-    *ep = &mca_btl_sm_component.endpoints[rank];
-    hdr = (mca_btl_sm_hdr_t *) relative2virtual(value);
+    *ep = sm_value_endpoint(value, false);
+    if (OPAL_UNLIKELY(NULL == *ep)) {
+        return NULL;
+    }
+    hdr = (mca_btl_sm_hdr_t *) ((value & MCA_BTL_SM_OFFSET_MASK) + (*ep)->segment_base);
 
     fifo->fifo_head = SM_FIFO_FREE;
 

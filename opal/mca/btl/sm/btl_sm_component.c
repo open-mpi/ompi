@@ -101,6 +101,29 @@ static int mca_btl_sm_component_register(void)
                                                  "Enhanced shared memory byte transport later");
 
     /* register SM component variables */
+    mca_btl_sm_component.dynamic_peers = true;
+    (void) mca_base_component_var_register(&mca_btl_sm_component.super.btl_version,
+                                           "dynamic_peers",
+                                           "Reach the processes of other jobs on the node, and stay "
+                                           "available without local peers at init: processes added "
+                                           "later (e.g. by process set operations) run in jobs of "
+                                           "their own (costs one segment per process)",
+                                           MCA_BASE_VAR_TYPE_BOOL, NULL, 0,
+                                           MCA_BASE_VAR_FLAG_SETTABLE, OPAL_INFO_LVL_5,
+                                           MCA_BASE_VAR_SCOPE_LOCAL,
+                                           &mca_btl_sm_component.dynamic_peers);
+
+    mca_btl_sm_component.max_node_procs = 1024;
+    (void) mca_base_component_var_register(&mca_btl_sm_component.super.btl_version,
+                                           "max_node_procs",
+                                           "Processes with a node rank (across all jobs on the "
+                                           "node) at or beyond this do not use this btl. Must be "
+                                           "the same in all processes on a node",
+                                           MCA_BASE_VAR_TYPE_UNSIGNED_INT, NULL, 0,
+                                           MCA_BASE_VAR_FLAG_SETTABLE, OPAL_INFO_LVL_5,
+                                           MCA_BASE_VAR_SCOPE_LOCAL,
+                                           &mca_btl_sm_component.max_node_procs);
+
     mca_btl_sm_component.sm_free_list_num = 8;
     (void) mca_base_component_var_register(&mca_btl_sm_component.super.btl_version, "free_list_num",
                                            "Initial number of fragments "
@@ -316,11 +339,22 @@ mca_btl_sm_component_init(int *num_btls, bool enable_progress_threads, bool enab
 
     *num_btls = 0;
 
-    /* disable if there are no local peers */
-    if (0 == MCA_BTL_SM_NUM_LOCAL_PEERS) {
+    /* disable if there are no local peers - and none can come */
+    if (0 == MCA_BTL_SM_NUM_LOCAL_PEERS && !component->dynamic_peers) {
         BTL_VERBOSE(("No peers to communicate with. Disabling sm."));
         return NULL;
     }
+
+    /* the node rank indexes every peer's endpoint table */
+    if (component->max_node_procs > MCA_BTL_SM_NODE_RANK_MASK + 1) {
+        component->max_node_procs = MCA_BTL_SM_NODE_RANK_MASK + 1;
+    }
+    if (MCA_BTL_SM_LOCAL_RANK >= component->max_node_procs) {
+        BTL_VERBOSE(("Node rank %u beyond btl_sm_max_node_procs. Disabling sm.",
+                     (unsigned int) MCA_BTL_SM_LOCAL_RANK));
+        return NULL;
+    }
+    component->my_peer_id = MCA_BTL_SM_PEER_ID(MCA_BTL_SM_LOCAL_RANK, OPAL_PROC_MY_NAME.jobid);
 
     btls = (mca_btl_base_module_t **) calloc(1, sizeof(mca_btl_base_module_t *));
     if (NULL == btls) {
