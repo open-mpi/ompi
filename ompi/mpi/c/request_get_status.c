@@ -74,7 +74,18 @@ int MPI_Request_get_status(MPI_Request request, int *flag,
         }
         return MPI_SUCCESS;
     }
-    if( request->req_complete ) {
+#if OPAL_ENABLE_FT_MPI
+    /* As MPI_Test, detect a request terminated by a process failure. A
+       MPI_ANY_SOURCE receive that cannot complete is reported as pending,
+       and remains active. */
+    if( ompi_request_is_failed(request) &&
+        MPI_ERR_PROC_FAILED_PENDING == request->req_status.MPI_ERROR ) {
+        *flag = false;
+        return ompi_errhandler_request_invoke(1, &request, FUNC_NAME,
+                                              MPI_ERR_PROC_FAILED_PENDING, false);
+    }
+#endif
+    if( REQUEST_COMPLETE(request) ) {
         *flag = true;
         /* If this is a generalized request, we *always* have to call
            the query function to get the status (MPI-2:8.2), even if
@@ -84,6 +95,11 @@ int MPI_Request_get_status(MPI_Request request, int *flag,
         }
         if (MPI_STATUS_IGNORE != status) {
             OMPI_COPY_STATUS(status, request->req_status, false);
+        }
+        /* Report the error as MPI_Test does, without freeing the request */
+        if (MPI_SUCCESS != request->req_status.MPI_ERROR) {
+            return ompi_errhandler_request_invoke(1, &request, FUNC_NAME,
+                                                  request->req_status.MPI_ERROR, false);
         }
         return MPI_SUCCESS;
     }
