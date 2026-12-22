@@ -32,7 +32,10 @@
 !
 ! It also checks that MPI_Wait and MPI_Test of a persistent receive that
 ! is truncated return the error and the status and leave the request
-! handle (these go to the mpif.h bindings).
+! handle, and that MPI_Waitany, MPI_Testany and
+! MPI_Request_get_status_any of a truncated receive return the error
+! with the index, the status and the request handle (these go to the
+! mpif.h bindings).
 !
 ! The program is single-process and needs no launcher.  It reports each
 ! failure with an ERROR line and finishes with "error stop 1" if anything
@@ -44,7 +47,7 @@
 
       integer, parameter :: n = 6
       integer :: ierr, nfail, i, cnt, pos, psize, isize, saved
-      integer :: req, reqs(2), msg, dtype, win, tmp
+      integer :: req, reqs(2), msg, dtype, win, tmp, indx
       integer :: status(MPI_STATUS_SIZE), statuses(MPI_STATUS_SIZE, 2)
       integer :: sbuf(n), rbuf(n), expect(n), one(1), res(1), cmp(1)
       integer, asynchronous :: abuf(n), bbuf(n)
@@ -419,6 +422,55 @@
                  11 == status(MPI_TAG), &
                  "test persistent truncated, request and status")
       call MPI_Request_free(req, ierr)
+
+!     ---------------------------------------------------------------
+!     A receive that is truncated: MPI_Waitany, MPI_Testany and
+!     MPI_Request_get_status_any return the error with the index and the
+!     status.  The first two free the request, and the last one leaves it.
+!     ---------------------------------------------------------------
+      reqs(1) = MPI_REQUEST_NULL
+      call MPI_Irecv(rbuf, 1, MPI_INTEGER, 0, 12, MPI_COMM_SELF, reqs(2), &
+                     ierr)
+      call MPI_Send(sbuf, 2, MPI_INTEGER, 0, 12, MPI_COMM_SELF, ierr)
+      status = -99
+      indx = -7
+      call MPI_Waitany(2, reqs, indx, status, ierr)
+      call check(MPI_ERR_TRUNCATE == ierr .and. 2 == indx, &
+                 "waitany truncated, error and index")
+      call check(MPI_REQUEST_NULL == reqs(2) .and. 12 == status(MPI_TAG), &
+                 "waitany truncated, request and status")
+
+      call MPI_Irecv(rbuf, 1, MPI_INTEGER, 0, 13, MPI_COMM_SELF, reqs(2), &
+                     ierr)
+      call MPI_Send(sbuf, 2, MPI_INTEGER, 0, 13, MPI_COMM_SELF, ierr)
+      status = -99
+      indx = -7
+      flag = .false.
+      do while (.not. flag)
+         call MPI_Testany(2, reqs, indx, flag, status, ierr)
+         if (MPI_SUCCESS /= ierr) exit
+      end do
+      call check(flag .and. MPI_ERR_TRUNCATE == ierr .and. 2 == indx, &
+                 "testany truncated, flag, error and index")
+      call check(MPI_REQUEST_NULL == reqs(2) .and. 13 == status(MPI_TAG), &
+                 "testany truncated, request and status")
+
+      call MPI_Irecv(rbuf, 1, MPI_INTEGER, 0, 14, MPI_COMM_SELF, reqs(2), &
+                     ierr)
+      saved = reqs(2)
+      call MPI_Send(sbuf, 2, MPI_INTEGER, 0, 14, MPI_COMM_SELF, ierr)
+      status = -99
+      indx = -7
+      flag = .false.
+      do while (.not. flag)
+         call MPI_Request_get_status_any(2, reqs, indx, flag, status, ierr)
+         if (MPI_SUCCESS /= ierr) exit
+      end do
+      call check(flag .and. MPI_ERR_TRUNCATE == ierr .and. 2 == indx, &
+                 "request_get_status_any truncated, flag, error and index")
+      call check(saved == reqs(2) .and. 14 == status(MPI_TAG), &
+                 "request_get_status_any truncated, request and status")
+      call MPI_Request_free(reqs(2), ierr)
 
       call MPI_Finalize(ierr)
       if (nfail > 0) then

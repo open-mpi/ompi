@@ -12,6 +12,8 @@
  * Copyright (c) 2011-2012 Cisco Systems, Inc.  All rights reserved.
  * Copyright (c) 2015      Research Organization for Information Science
  *                         and Technology (RIST). All rights reserved.
+ * Copyright (c) 2026      Triad National Security, LLC. All rights
+ *                         reserved.
  * $COPYRIGHT$
  *
  * Additional copyrights may follow
@@ -98,22 +100,34 @@ void ompi_waitany_f(MPI_Fint *count, MPI_Fint *array_of_requests,
         c_req[i] = PMPI_Request_f2c(array_of_requests[i]);
     }
 
+    *(OMPI_SINGLE_NAME_CONVERT(indx)) = MPI_UNDEFINED;
     c_ierr = PMPI_Waitany(OMPI_FINT_2_INT(*count), c_req,
                          OMPI_SINGLE_NAME_CONVERT(indx),
                          &c_status);
     if (NULL != ierr) *ierr = OMPI_INT_2_FINT(c_ierr);
 
-    if (MPI_SUCCESS == c_ierr) {
-
-        /* Increment index by one for fortran conventions */
-
-        OMPI_SINGLE_INT_2_FINT(indx);
-        if (MPI_UNDEFINED != *(OMPI_SINGLE_NAME_CONVERT(indx))) {
-            array_of_requests[OMPI_INT_2_FINT(*indx)] =
-                c_req[OMPI_INT_2_FINT(*indx)]->req_f_to_c_index;
+    /* Return the index, the requests and the status also if the request
+       that completed failed: the C call then sets the index and the
+       status, and frees each failed request that is not persistent,
+       setting its handle to MPI_REQUEST_NULL.  Any other error leaves
+       the index MPI_UNDEFINED.  MPI_ERR_PROC_FAILED_PENDING names a
+       request that has not completed, and sets no status. */
+    OMPI_SINGLE_INT_2_FINT(indx);
+    if (MPI_SUCCESS == c_ierr || MPI_UNDEFINED != OMPI_FINT_2_INT(*indx)) {
+        if (MPI_UNDEFINED != OMPI_FINT_2_INT(*indx)) {
+            if (MPI_SUCCESS == c_ierr) {
+                array_of_requests[OMPI_FINT_2_INT(*indx)] =
+                    c_req[OMPI_FINT_2_INT(*indx)]->req_f_to_c_index;
+            } else {
+                for (i = 0; i < OMPI_FINT_2_INT(*count); ++i) {
+                    array_of_requests[i] = c_req[i]->req_f_to_c_index;
+                }
+            }
+            /* Increment index by one for fortran conventions */
             ++(*indx);
         }
-        if (!OMPI_IS_FORTRAN_STATUS_IGNORE(status)) {
+        if (MPI_ERR_PROC_FAILED_PENDING != c_ierr &&
+            !OMPI_IS_FORTRAN_STATUS_IGNORE(status)) {
             PMPI_Status_c2f(&c_status, status);
         }
     }

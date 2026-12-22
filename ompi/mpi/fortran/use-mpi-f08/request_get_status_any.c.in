@@ -34,8 +34,8 @@ PROTOTYPE VOID request_get_status_any(INT count, REQUEST_ARRAY array_of_requests
     MPI_Request *c_req;
     MPI_Status c_status;
     int i, c_ierr;
-    int c_indx;
-    int c_flag;
+    int c_indx = MPI_UNDEFINED;
+    int c_flag = 0;
 
     /* Shortcut to avoid malloc(0) if *count==0.  We're intentionally
        skipping other parameter error checks. */
@@ -72,8 +72,12 @@ PROTOTYPE VOID request_get_status_any(INT count, REQUEST_ARRAY array_of_requests
     if (NULL != ierr) *ierr = OMPI_INT_2_FINT(c_ierr);
 
     /* The requests are not freed, so they are left alone, and the
-       status is only set if flag is true. */
-    if (MPI_SUCCESS == c_ierr) {
+       status is only set if flag is true.  Return the flag, the index
+       and the status also if the request that completed failed: the C
+       call then sets them.  Any other error leaves the index
+       MPI_UNDEFINED.  MPI_ERR_PROC_FAILED_PENDING names a request that
+       has not completed: flag is then false. */
+    if (MPI_SUCCESS == c_ierr || MPI_UNDEFINED != c_indx) {
         *flag = OMPI_INT_2_FINT(c_flag);
 
         /* Increment index by one for fortran conventions */

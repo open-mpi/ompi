@@ -12,7 +12,7 @@
  * Copyright (c) 2011-2012 Cisco Systems, Inc.  All rights reserved.
  * Copyright (c) 2015      Research Organization for Information Science
  *                         and Technology (RIST). All rights reserved.
- * Copyright (c) 2025      Triad National Security, LLC.  All rights reserved.
+ * Copyright (c) 2025-2026 Triad National Security, LLC.  All rights reserved.
  *
  * $COPYRIGHT$
  *
@@ -83,6 +83,7 @@ void ompi_request_get_status_any_f(MPI_Fint *count, MPI_Fint *array_of_requests,
     /* Shortcut to avoid malloc(0) if *count==0.  We're intentionally
        skipping other parameter error checks. */
     if (OPAL_UNLIKELY(0 == OMPI_FINT_2_INT(*count))) {
+        *flag = OMPI_FORTRAN_VALUE_TRUE;
         *indx = OMPI_INT_2_FINT(MPI_UNDEFINED);
         PMPI_Status_c2f(&ompi_status_empty, status);
         *ierr = OMPI_INT_2_FINT(MPI_SUCCESS);
@@ -101,21 +102,27 @@ void ompi_request_get_status_any_f(MPI_Fint *count, MPI_Fint *array_of_requests,
         c_req[i] = PMPI_Request_f2c(array_of_requests[i]);
     }
 
+    *(OMPI_SINGLE_NAME_CONVERT(indx)) = MPI_UNDEFINED;
     c_ierr = PMPI_Request_get_status_any(OMPI_FINT_2_INT(*count), c_req,
                          OMPI_SINGLE_NAME_CONVERT(indx), OMPI_LOGICAL_SINGLE_NAME_CONVERT(flag),
                          &c_status);
     if (NULL != ierr) *ierr = OMPI_INT_2_FINT(c_ierr);
 
-    if (MPI_SUCCESS == c_ierr) {
-
+    /* The requests are not freed, so they are left alone, and the
+       status is only set if flag is true.  Return the flag, the index
+       and the status also if the request that completed failed: the C
+       call then sets them.  Any other error leaves the index
+       MPI_UNDEFINED.  MPI_ERR_PROC_FAILED_PENDING names a request that
+       has not completed: flag is then false. */
+    OMPI_SINGLE_INT_2_FINT(indx);
+    if (MPI_SUCCESS == c_ierr || MPI_UNDEFINED != OMPI_FINT_2_INT(*indx)) {
         OMPI_SINGLE_INT_2_LOGICAL(flag);
-
-        if (1 == OMPI_LOGICAL_2_INT(*flag)){
-            OMPI_SINGLE_INT_2_FINT(indx);
+        if (MPI_UNDEFINED != OMPI_FINT_2_INT(*indx)) {
             ++(*indx); /* Increment indexes by one for fortran conventions */
-            if (!OMPI_IS_FORTRAN_STATUS_IGNORE(status)) {
-                PMPI_Status_c2f(&c_status, status);
-            }
+        }
+        if (1 == OMPI_LOGICAL_2_INT(*flag) &&
+            !OMPI_IS_FORTRAN_STATUS_IGNORE(status)) {
+            PMPI_Status_c2f(&c_status, status);
         }
     }
     free(c_req);
