@@ -123,11 +123,11 @@ static int stranger_dial(int port)
         return -1;
     }
 
-    /* Dialling a loopback port that nothing is listening on can still
+    /* Dialing a loopback port that nothing is listening on can still
      * succeed: if the kernel happens to pick that same port as our
      * source port, TCP simultaneous open connects the socket to itself,
-     * and everything we write comes straight back to us.  Linux does
-     * this whenever the window falls inside its ephemeral port range.
+     * and everything we write comes straight back to us.  Linux can
+     * do this when the window falls inside its ephemeral port range.
      * Nobody is listening there, so treat it as such. */
     if (0 > getsockname(sd, (struct sockaddr *) &local, &local_len) ||
         local.sin_port == sin.sin_port) {
