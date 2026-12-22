@@ -1616,12 +1616,10 @@ int ompi_coll_tuned_allgather_intra_dec_fixed(const void *sbuf, size_t scount,
 {
     int communicator_size, alg;
     size_t dsize, total_dsize;
-    if (MPI_IN_PLACE != sbuf) {
-        ompi_datatype_type_size(sdtype, &dsize);
-    } else {
-        ompi_datatype_type_size(rdtype, &dsize);
-    }
-    total_dsize = dsize * (ptrdiff_t)scount;
+    /* Unlike the send arguments, these are significant with MPI_IN_PLACE and
+     * give the same size on all ranks. */
+    ompi_datatype_type_size(rdtype, &dsize);
+    total_dsize = dsize * rcount;
 
     communicator_size = ompi_comm_size(comm);
     /** Algorithms:
@@ -1765,12 +1763,10 @@ int ompi_coll_tuned_allgather_intra_singlenode_dec_fixed(const void *sbuf, size_
 {
     int communicator_size, alg;
     size_t dsize, total_dsize;
-    if (MPI_IN_PLACE != sbuf) {
-        ompi_datatype_type_size(sdtype, &dsize);
-    } else {
-        ompi_datatype_type_size(rdtype, &dsize);
-    }
-    total_dsize = dsize * (ptrdiff_t)scount;
+    /* Unlike the send arguments, these are significant with MPI_IN_PLACE and
+     * give the same size on all ranks. */
+    ompi_datatype_type_size(rdtype, &dsize);
+    total_dsize = dsize * rcount;
 
     communicator_size = ompi_comm_size(comm);
 
@@ -1861,11 +1857,9 @@ int ompi_coll_tuned_allgatherv_intra_dec_fixed(const void *sbuf, size_t scount,
 
     communicator_size = ompi_comm_size(comm);
 
-    if (MPI_IN_PLACE != sbuf) {
-        ompi_datatype_type_size(sdtype, &dsize);
-    } else {
-        ompi_datatype_type_size(rdtype, &dsize);
-    }
+    /* Unlike the send arguments, these are significant with MPI_IN_PLACE and
+     * give the same size on all ranks. */
+    ompi_datatype_type_size(rdtype, &dsize);
 
     total_dsize = 0;
     for (i = 0; i < communicator_size; i++) { total_dsize += dsize * ompi_count_array_get(rcounts, i); }
