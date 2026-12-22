@@ -404,7 +404,10 @@ Open MPI version v6.1.0
   ``MPI_COMPLEX16``, etc.) marked supported in the info object reports
   the requested size instead of ``MPI_UNDEFINED``.  Previously the call
   recorded the info object but left every Fortran datatype unavailable.
-  The composite Fortran types (``MPI_2INTEGER``, ``MPI_2REAL``,
+  An optional type marked supported that the build cannot represent
+  (e.g., ``MPI_REAL16`` where no 16-byte floating-point type exists)
+  stays unavailable, and ``MPI_Abi_get_fortran_info`` then reports its
+  ``*_supported`` key as ``false``.  The composite Fortran types (``MPI_2INTEGER``, ``MPI_2REAL``,
   ``MPI_2DOUBLE_PRECISION``, ``MPI_2COMPLEX``, ``MPI_2DOUBLE_COMPLEX``)
   are not covered by the standard info keys and remain unavailable in a
   ``--disable-mpi-fortran`` build.

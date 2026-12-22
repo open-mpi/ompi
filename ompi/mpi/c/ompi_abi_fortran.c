@@ -520,6 +520,8 @@ OMPI_HIDDEN int ompi_abi_set_fortran_info(ompi_info_t *info)
     };
     const opal_datatype_t *optional_base[sizeof(optionals) / sizeof(optionals[0])];
     bool optional_set[sizeof(optionals) / sizeof(optionals[0])];
+    /* key was "true" but this build cannot realize the datatype */
+    bool optional_unrealizable[sizeof(optionals) / sizeof(optionals[0])];
 
     /*
      * Track whether the info object carried any key this routine
@@ -548,7 +550,9 @@ OMPI_HIDDEN int ompi_abi_set_fortran_info(ompi_info_t *info)
      * defaults and optionals alongside it.  This is consistent with the
      * standard, which has the application discover actual availability via
      * MPI_Type_size() returning MPI_UNDEFINED, not via the return code of
-     * this routine.  See the MPI_Abi_set_fortran_info man page.
+     * this routine.  Such a key is reported back as "false" by
+     * MPI_Abi_get_fortran_info (see below).  See the
+     * MPI_Abi_set_fortran_info man page.
      */
     for (i = 0; i < (int)(sizeof(optionals) / sizeof(optionals[0])); i++) {
         bool supported = false;
@@ -556,6 +560,7 @@ OMPI_HIDDEN int ompi_abi_set_fortran_info(ompi_info_t *info)
 
         optional_base[i] = NULL;
         optional_set[i] = false;
+        optional_unrealizable[i] = false;
 
         ret = ompi_info_get_bool(info, optionals[i].key, &supported, &flag);
         if (OMPI_SUCCESS != ret) {
@@ -568,6 +573,7 @@ OMPI_HIDDEN int ompi_abi_set_fortran_info(ompi_info_t *info)
             optional_base[i] = ompi_abi_fortran_base_type(optionals[i].cls,
                                                           optionals[i].size);
             optional_set[i] = (NULL != optional_base[i]);
+            optional_unrealizable[i] = !optional_set[i];
         }
     }
 
@@ -611,6 +617,26 @@ OMPI_HIDDEN int ompi_abi_set_fortran_info(ompi_info_t *info)
     if (MPI_SUCCESS != ret) {
         ompi_info_free(&abi_fortran_info_from_user);
         return ompi_abi_fortran_mpi_err(ret);
+    }
+
+    /*
+     * MPI_Abi_get_fortran_info must describe the datatypes this library
+     * actually provides, so that its *_supported values agree with
+     * MPI_Type_size().  Downgrade every optional type the application
+     * reported as supported but this build could not realize to "false"
+     * in the stored copy.
+     */
+    for (i = 0; i < (int)(sizeof(optionals) / sizeof(optionals[0])); i++) {
+        if (!optional_unrealizable[i]) {
+            continue;
+        }
+        ret = ompi_info_set(abi_fortran_info_from_user, optionals[i].key, "false");
+        if (OMPI_SUCCESS != ret) {
+            /* ompi_info_free() leaves MPI_INFO_NULL, which is not NULL */
+            ompi_info_free(&abi_fortran_info_from_user);
+            abi_fortran_info_from_user = NULL;
+            return ompi_abi_fortran_mpi_err(ret);
+        }
     }
 
     ompi_mpi_instance_append_finalize(ompi_abi_fortran_finalize);
