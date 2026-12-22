@@ -58,6 +58,20 @@ opal_convertor_master_t *opal_convertor_find_or_create_master(uint32_t remote_ar
  */
 void opal_convertor_destroy_masters(void);
 
+/*
+ * Which convertor backend the accelerator pack/unpack movers use (MCA parameter
+ * opal_datatype_accelerator_async_mode).
+ */
+#define OPAL_DATATYPE_ACCELERATOR_SYNC     0 /**< one synchronous device copy per block */
+#define OPAL_DATATYPE_ACCELERATOR_ASYNC    1 /**< async backend: enqueue every copy, wait once in end() */
+#define OPAL_DATATYPE_ACCELERATOR_ASYNC_2D 2 /**< async backend + strided copies as one 2D copy */
+
+extern int opal_datatype_accelerator_async_mode;
+
+/* Release the stream and event used by the asynchronous accelerator backend (datatype engine
+ * shutdown). */
+void opal_convertor_backend_finalize(void);
+
 END_C_DECLS
 
 #endif /* OPAL_CONVERTOR_INTERNAL_HAS_BEEN_INCLUDED */

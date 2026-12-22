@@ -195,11 +195,9 @@ static inline void opal_unpack_accelerator_contiguous_loop(opal_convertor_t *pCo
         /* Iterations are contiguous in device memory: one transfer for the whole run. */
         pConvertor->backend->memcpy_fct(to, from, copy_loops * end_loop->size, pConvertor);
     } else {
-        for (size_t i = 0; i < copy_loops; i++) {
-            pConvertor->backend->memcpy_fct(to, from, end_loop->size, pConvertor);
-            to += loop->extent;
-            from += end_loop->size;
-        }
+        /* Strided iterations: a single 2D transfer when the accelerator offers one. */
+        opal_datatype_accelerator_copy_2d(pConvertor, to, loop->extent, from,
+                                          (ptrdiff_t) end_loop->size, end_loop->size, copy_loops);
     }
 
     *packed += copy_loops * end_loop->size;
@@ -208,8 +206,8 @@ static inline void opal_unpack_accelerator_contiguous_loop(opal_convertor_t *pCo
     *count -= copy_loops;
 }
 
-int32_t opal_unpack_accelerator_simple(opal_convertor_t *pConvertor, struct iovec *iov,
-                                       uint32_t *out_size, size_t *max_data)
+static int32_t opal_unpack_accelerator_simple_body(opal_convertor_t *pConvertor, struct iovec *iov,
+                                                     uint32_t *out_size, size_t *max_data)
 {
     dt_stack_t *pStack;
     uint32_t pos_desc;
@@ -366,4 +364,25 @@ int32_t opal_unpack_accelerator_simple(opal_convertor_t *pConvertor, struct iove
     PUSH_STACK(pStack, pConvertor->stack_pos, pos_desc, pElem->elem.common.type, count_desc,
                conv_ptr - pConvertor->pBaseBuf);
     return 0;
+}
+
+/**
+ * Entry point of the accelerator unpack mover. The convertor backend may bracket the call: an
+ * asynchronous backend only enqueues the transfers issued by the body and, in end(), waits once
+ * for all of them, so everything has been moved when we return to the caller.
+ */
+int32_t opal_unpack_accelerator_simple(opal_convertor_t *pConvertor, struct iovec *iov,
+                                       uint32_t *out_size, size_t *max_data)
+{
+    const opal_convertor_backend_t *backend = pConvertor->backend;
+    int32_t rc;
+
+    if (NULL != backend->begin) {
+        backend->begin(pConvertor);
+    }
+    rc = opal_unpack_accelerator_simple_body(pConvertor, iov, out_size, max_data);
+    if (NULL != backend->end) {
+        backend->end(pConvertor);
+    }
+    return rc;
 }

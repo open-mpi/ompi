@@ -8,6 +8,14 @@ Open MPI version v6.1.0
 --------------------------
 :Date: ...fill me in...
 
+- Packing and unpacking non-contiguous data that lives in accelerator
+  (GPU) memory is much faster.  The datatype engine now enqueues the
+  copies on a stream and waits once, and moves strided data with a
+  single 2D copy on accelerators that support it (CUDA and ROCm).  The
+  MCA parameter ``opal_datatype_accelerator_async_mode`` selects the
+  behavior: ``0`` keeps one blocking copy per block, ``1`` uses
+  asynchronous copies, and ``2`` (the default) also uses 2D copies.
+
 - ``MPI_T_pvar_handle_alloc``, ``MPI_T_pvar_start``,
   ``MPI_T_pvar_stop``, and ``MPI_T_pvar_reset`` no longer crash when
   given ``MPI_T_PVAR_SESSION_NULL`` or ``MPI_T_PVAR_HANDLE_NULL``.  They

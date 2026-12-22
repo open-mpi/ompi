@@ -23,6 +23,29 @@
 #include "opal/datatype/opal_convertor.h"
 
 /**
+ * Copy @height rows of @width bytes; rows are @dpitch (resp. @spitch) bytes apart in @dest (resp.
+ * @src). One strided transfer when the convertor backend offers one, one backend memcpy per row
+ * otherwise.
+ */
+static inline void opal_datatype_accelerator_copy_2d(opal_convertor_t *pConvertor, void *dest,
+                                                     ptrdiff_t dpitch, const void *src,
+                                                     ptrdiff_t spitch, size_t width, size_t height)
+{
+    char *to = (char *) dest;
+    const char *from = (const char *) src;
+
+    if (NULL != pConvertor->backend->memcpy2d_fct) {
+        pConvertor->backend->memcpy2d_fct(dest, dpitch, src, spitch, width, height, pConvertor);
+        return;
+    }
+    for (size_t row = 0; row < height; row++) {
+        pConvertor->backend->memcpy_fct(to, from, width, pConvertor);
+        to += dpitch;
+        from += spitch;
+    }
+}
+
+/**
  * Copy @count elements of @elem_size bytes between an accelerator (device) buffer and a
  * host buffer, honoring the block/gap structure of one datatype element. Every copy goes
  * through pConvertor->backend->memcpy_fct, so the same routine serves both the pack and the unpack
@@ -58,11 +81,12 @@ static inline size_t opal_datatype_accelerator_copy_by_size(opal_convertor_t *pC
             _to += block_count * block_bytes;
             _from += block_count * block_bytes;
         } else {
-            for (size_t i = 0; i < block_count; i++) {
-                pConvertor->backend->memcpy_fct(_to, _from, block_bytes, pConvertor);
-                _to += to_extent;
-                _from += from_extent;
-            }
+            /* A vector of block_count blocks: one strided (2D) transfer when the accelerator
+             * can do it, one copy per block otherwise. */
+            opal_datatype_accelerator_copy_2d(pConvertor, _to, to_extent, _from, from_extent,
+                                              block_bytes, block_count);
+            _to += (ptrdiff_t) block_count * to_extent;
+            _from += (ptrdiff_t) block_count * from_extent;
         }
     }
 
