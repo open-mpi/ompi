@@ -23,7 +23,7 @@
  */
 
 PROTOTYPE VOID file_read_at_all_begin(FILE fh, OFFSET offset,
-                                      BUFFER_ASYNC x, COUNT count,
+                                      BUFFER_ASYNC_OUT x, COUNT count,
                                       DATATYPE datatype)
 {
     int c_ierr;

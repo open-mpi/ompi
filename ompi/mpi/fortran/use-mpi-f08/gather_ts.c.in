@@ -24,7 +24,7 @@
  */
 
 PROTOTYPE VOID gather(BUFFER x1, COUNT sendcount, DATATYPE sendtype,
-                      BUFFER x2, COUNT recvcount, DATATYPE recvtype,
+                      BUFFER_OUT x2, COUNT recvcount, DATATYPE recvtype,
                       RANK root, COMM comm)
 {
     int c_root, c_ierr;

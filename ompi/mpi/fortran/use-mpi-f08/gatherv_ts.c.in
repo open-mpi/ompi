@@ -23,7 +23,7 @@
  */
 
 PROTOTYPE VOID gatherv(BUFFER x1, COUNT sendcount, DATATYPE sendtype,
-                       BUFFER x2, COUNT_ARRAY recvcounts, DISP_ARRAY displs,
+                       BUFFER_OUT x2, COUNT_ARRAY recvcounts, DISP_ARRAY displs,
                        DATATYPE recvtype, RANK root, COMM comm)
 {
     int c_ierr;

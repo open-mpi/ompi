@@ -23,7 +23,7 @@
  */
 
 PROTOTYPE VOID pack_external(CHAR_ARRAY datarep, BUFFER x1, COUNT incount,
-                             DATATYPE datatype, BUFFER x2,
+                             DATATYPE datatype, BUFFER_OUT x2,
                              AINT_COUNT outsize, AINT_COUNT_INOUT position)
 {
     int c_ierr;

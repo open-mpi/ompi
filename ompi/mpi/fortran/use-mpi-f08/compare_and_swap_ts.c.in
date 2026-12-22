@@ -25,7 +25,7 @@
  * SPDX-License-Identifier: BSD-3-Clause-Open-MPI
  */
 
-PROTOTYPE VOID compare_and_swap(BUFFER x1, BUFFER x2, BUFFER_ASYNC x3,
+PROTOTYPE VOID compare_and_swap(BUFFER x1, BUFFER x2, BUFFER_ASYNC_OUT x3,
                                 DATATYPE datatype, RANK target_rank, AINT target_disp,
                                 WIN win)
 {

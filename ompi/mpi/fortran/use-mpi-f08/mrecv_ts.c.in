@@ -24,7 +24,7 @@
  * SPDX-License-Identifier: BSD-3-Clause-Open-MPI
  */
 
-PROTOTYPE VOID mrecv(BUFFER x, COUNT count, DATATYPE datatype,
+PROTOTYPE VOID mrecv(BUFFER_OUT x, COUNT count, DATATYPE datatype,
                      MESSAGE_INOUT message, STATUS status)
 {
     int c_ierr;

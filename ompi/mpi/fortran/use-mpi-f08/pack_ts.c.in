@@ -23,7 +23,7 @@
  */
 
 PROTOTYPE VOID pack(BUFFER x1, COUNT incount, DATATYPE datatype,
-                    BUFFER x2, COUNT outsize, COUNT_INOUT position,
+                    BUFFER_OUT x2, COUNT outsize, COUNT_INOUT position,
                     COMM comm)
 {
     int c_ierr;
