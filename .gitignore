@@ -425,6 +425,7 @@ test/rcache/rcache_grdma_reuse
 
 test/simple/abort
 test/simple/accept
+test/simple/allgather_send_args
 test/simple/attach
 test/simple/bad_exit
 test/simple/bcast_loop
