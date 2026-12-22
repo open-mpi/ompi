@@ -8,6 +8,10 @@ Open MPI version v6.1.0
 --------------------------
 :Date: ...fill me in...
 
+- Parameters set with ``-mca name value`` in an MCA parameter file now
+  report the correct line number as their source; they reported a
+  stale one.
+
 - ``MPI_T_pvar_handle_alloc``, ``MPI_T_pvar_start``,
   ``MPI_T_pvar_stop``, and ``MPI_T_pvar_reset`` no longer crash when
   given ``MPI_T_PVAR_SESSION_NULL`` or ``MPI_T_PVAR_HANDLE_NULL``.  They

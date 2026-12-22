@@ -76,6 +76,7 @@
 typedef struct {
     char *key;
     char *value; /* NULL when the parser provided NULL value */
+    int lineno;  /* opal_util_keyval_parse_lineno when the callback fired */
 } kv_pair_t;
 
 static kv_pair_t g_pairs[MAX_PAIRS];
@@ -101,6 +102,7 @@ static void record_callback(const char *key, const char *value)
     /* The buffers are static inside the parser -- must strdup. */
     g_pairs[g_npairs].key   = (NULL != key)   ? strdup(key)   : NULL;
     g_pairs[g_npairs].value = (NULL != value)  ? strdup(value) : NULL;
+    g_pairs[g_npairs].lineno = opal_util_keyval_parse_lineno;
     ++g_npairs;
 }
 
@@ -415,6 +417,48 @@ static void test_parse_whitespace_value(void)
 }
 
 /* ------------------------------------------------------------------ */
+/* opal_util_keyval_parse: line numbers reported to the callback      */
+/* ------------------------------------------------------------------ */
+
+static void test_parse_lineno(void)
+{
+    char tmppath[64];
+    int rc;
+
+    /* Both "key = value" and "-mca key value" entries must report the
+       line they appear on (the latter used to report a stale line). */
+    const char *content =
+        "# comment on line 1\n"
+        "first = one\n"
+        "\n"
+        "-mca second two\n"
+        "# comment on line 5\n"
+        "--mca third three\n"
+        "fourth = four\n";
+
+    if (0 != write_temp_file(tmppath, sizeof(tmppath), content)) {
+        test_failure("test_parse_lineno: could not create temp file");
+        return;
+    }
+
+    reset_pairs();
+    rc = opal_util_keyval_parse(tmppath, record_callback);
+    unlink(tmppath);
+
+    test_verify("parse_lineno: returns OPAL_SUCCESS", OPAL_SUCCESS == rc);
+    test_verify("parse_lineno: 4 pairs recorded", 4 == g_npairs);
+
+    if (4 == g_npairs) {
+        test_verify("parse_lineno: 'first' reports line 2", 2 == g_pairs[0].lineno);
+        test_verify("parse_lineno: '-mca second' reports line 4", 4 == g_pairs[1].lineno);
+        test_verify("parse_lineno: '--mca third' reports line 6", 6 == g_pairs[2].lineno);
+        test_verify("parse_lineno: 'fourth' reports line 7", 7 == g_pairs[3].lineno);
+    }
+
+    reset_pairs();
+}
+
+/* ------------------------------------------------------------------ */
 /* main                                                                */
 /* ------------------------------------------------------------------ */
 
@@ -432,6 +476,7 @@ int main(int argc, char *argv[])
     test_parse_nonexistent();
     test_parse_empty_value();
     test_parse_whitespace_value();
+    test_parse_lineno();
 
     r = test_finalize();
     opal_finalize_util();

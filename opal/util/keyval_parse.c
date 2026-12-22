@@ -334,6 +334,10 @@ static int parse_line_new(opal_keyval_parse_state_t first_val)
     char *tmp;
     int rc;
 
+    /* Record the line this entry starts on, so values saved by the
+       callback report the right line (as parse_line() does) */
+    opal_util_keyval_parse_lineno = opal_util_keyval_yylineno;
+
     val = first_val;
     while (OPAL_UTIL_KEYVAL_PARSE_NEWLINE != val && OPAL_UTIL_KEYVAL_PARSE_DONE != val) {
         rc = save_param_name();
