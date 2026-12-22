@@ -8,6 +8,28 @@ Open MPI version v6.1.0
 --------------------------
 :Date: ...fill me in...
 
+- The CUDA accelerator component now uses GDRCopy, when its library
+  and the ``gdrdrv`` driver are present, for small copies between host
+  and device memory, instead of a copy on a CUDA stream.  The library is
+  opened at run time, so no build-time dependency is added.  New MCA
+  parameters: ``accelerator_cuda_gdrcopy`` (on by default) turns it off;
+  ``accelerator_cuda_gdrcopy_htod_limit`` and
+  ``accelerator_cuda_gdrcopy_dtoh_limit`` (32 KiB and 4 KiB) set the
+  largest copy in each direction;
+  ``accelerator_cuda_gdrcopy_sync_default_stream`` (on by default) keeps
+  the ordering of the stream path with work on the legacy default
+  stream; ``accelerator_cuda_gdrcopy_max_pin`` (64 MiB) sets the
+  largest device allocation pinned; ``accelerator_cuda_gdrcopy_max_pinned``
+  (1 GiB) bounds the device memory pinned at once;
+  ``accelerator_cuda_gdrcopy_cache_size`` (32) sets how many allocations
+  stay pinned, and use the GPU's BAR space, until they are evicted or
+  freed; and ``accelerator_cuda_gdrcopy_flush_writes`` (off) flushes the
+  GPUDirect RDMA writes after each copy to device memory, for consumers
+  other than work launched later on the buffer's own GPU.
+  ``libgdrapi.so.2``, then ``libgdrapi.so``, is used, if it reports
+  version 2.x.  ``--mca accelerator_base_verbose 10`` tells whether
+  GDRCopy is in use and, if not, why.
+
 - ``MPI_T_pvar_handle_alloc``, ``MPI_T_pvar_start``,
   ``MPI_T_pvar_stop``, and ``MPI_T_pvar_reset`` no longer crash when
   given ``MPI_T_PVAR_SESSION_NULL`` or ``MPI_T_PVAR_HANDLE_NULL``.  They

@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2024      NVIDIA Corporation.  All rights reserved.
+ * Copyright (c) 2024-2026 NVIDIA Corporation.  All rights reserved.
  * Copyright (c) 2014-2015 Intel, Inc.  All rights reserved.
  * Copyright (c) 2014      Research Organization for Information Science
  *                         and Technology (RIST). All rights reserved.
@@ -24,7 +24,9 @@
 
 #include "accelerator_cuda.h"
 #include "opal/mca/accelerator/base/base.h"
+#include "opal/mca/dl/base/base.h"
 #include "opal/mca/rcache/rcache.h"
+#include "opal/sys/atomic.h"
 #include "opal/util/show_help.h"
 #include "opal/util/proc.h"
 #include "ompi/info/info_memkind.h"
@@ -693,6 +695,509 @@ static int accelerator_cuda_memcpy_async(int dest_dev_id, int src_dev_id, void *
     return OPAL_SUCCESS;
 }
 
+/*
+ * GDRCopy fast path for small copies between host and device memory.
+ *
+ * A copy through the memcpy stream costs a cuMemcpyAsync and a
+ * cuStreamSynchronize, several microseconds even for a few bytes. GDRCopy
+ * maps device memory into the process through the GPU's BAR, so a small
+ * copy becomes a CPU load or store. libgdrapi is opened at run time, so
+ * nothing is needed at build time and a node without the gdrdrv driver
+ * just keeps the stream path.
+ *
+ * Each device allocation is pinned and mapped once, on its first small
+ * copy, and kept in a small cache keyed by its CUDA buffer ID. Buffer IDs
+ * are never reused within a process, so a freed allocation can never be
+ * mistaken for a new one at the same address. A freed allocation keeps
+ * its pin, and with it BAR space, until it is released, so every cache
+ * miss first releases the entries whose allocation is gone.
+ *
+ * The stream path copies on a blocking stream, which waits for work
+ * still running on the legacy default stream. A CPU access through the
+ * BAR does not, so unless accelerator_cuda_gdrcopy_sync_default_stream
+ * is off, the legacy default stream is synchronized first, which keeps
+ * the ordering of the stream path.
+ */
+typedef struct accelerator_cuda_gdr *accelerator_cuda_gdr_t;
+typedef struct {
+    unsigned long h;
+} accelerator_cuda_gdr_mh_t;
+/* gdr_info_v2_t from gdrapi.h 2.x */
+typedef struct {
+    uint64_t va;
+    uint64_t mapped_size;
+    uint32_t page_size;
+    uint64_t tm_cycles;
+    uint32_t cycles_per_ms;
+    unsigned mapped : 1;
+    unsigned wc_mapping : 1;
+    int mapping_type;
+} accelerator_cuda_gdr_info_t;
+
+#define ACCELERATOR_CUDA_GDR_PAGE_SIZE (1UL << 16)
+/* Each cache miss adds MISS_COST to a score that each hit lowers by one. When the
+ * score passes MISS_LIMIT the working set does not fit the cache, and no new allocation is
+ * pinned for BACKOFF_COPIES copies: a miss costs several ioctls, more than the copy saves. */
+#define ACCELERATOR_CUDA_GDR_MISS_COST      16
+#define ACCELERATOR_CUDA_GDR_MISS_LIMIT     512
+#define ACCELERATOR_CUDA_GDR_BACKOFF_COPIES 8192
+
+#define ACCELERATOR_CUDA_GDR_VERBOSE(level, ...)                                      \
+    opal_output_verbose(level, opal_accelerator_base_framework.framework_output,      \
+                        "CUDA: GDRCopy " __VA_ARGS__)
+
+static struct {
+    accelerator_cuda_gdr_t (*open)(void);
+    int (*close)(accelerator_cuda_gdr_t g);
+    int (*pin_buffer)(accelerator_cuda_gdr_t g, unsigned long addr, size_t size,
+                      uint64_t p2p_token, uint32_t va_space, accelerator_cuda_gdr_mh_t *handle);
+    int (*unpin_buffer)(accelerator_cuda_gdr_t g, accelerator_cuda_gdr_mh_t handle);
+    int (*get_info)(accelerator_cuda_gdr_t g, accelerator_cuda_gdr_mh_t handle,
+                    accelerator_cuda_gdr_info_t *info);
+    int (*map)(accelerator_cuda_gdr_t g, accelerator_cuda_gdr_mh_t handle, void **va, size_t size);
+    int (*unmap)(accelerator_cuda_gdr_t g, accelerator_cuda_gdr_mh_t handle, void *va, size_t size);
+    int (*copy_to_mapping)(accelerator_cuda_gdr_mh_t handle, void *map_d_ptr, const void *h_ptr,
+                           size_t size);
+    int (*copy_from_mapping)(accelerator_cuda_gdr_mh_t handle, void *h_ptr, const void *map_d_ptr,
+                             size_t size);
+    void (*runtime_get_version)(int *major, int *minor);
+} accelerator_cuda_gdr_fn;
+
+typedef struct {
+    unsigned long long buffer_id;
+    accelerator_cuda_gdr_mh_t mh;
+    /* device address and length of the pinned range, and its CPU mapping;
+     * map is NULL when the allocation could not be pinned */
+    uintptr_t pin_addr;
+    size_t pin_len;
+    uintptr_t va;
+    size_t mapped_size;
+    char *map;
+    /* start of the allocation, to find out whether it still exists */
+    uintptr_t alloc_start;
+    /* value of the lookup clock at the last use, for LRU eviction */
+    uint64_t last_use;
+    /* copies running through the mapping, outside the lock */
+    opal_atomic_int32_t users;
+} accelerator_cuda_gdr_entry_t;
+
+/* -1: not opened yet, 0: unavailable, 1: open. Written under the lock only; the unlocked
+ * read in accelerator_cuda_gdr_copy() only short-cuts the 0 case, and every other value
+ * takes the lock before anything else is looked at. */
+static volatile int accelerator_cuda_gdr_state = -1;
+static opal_dl_handle_t *accelerator_cuda_gdr_dl = NULL;
+static accelerator_cuda_gdr_t accelerator_cuda_gdr = NULL;
+static opal_mutex_t accelerator_cuda_gdr_lock = OPAL_MUTEX_STATIC_INIT;
+static accelerator_cuda_gdr_entry_t accelerator_cuda_gdr_cache[OPAL_ACCELERATOR_CUDA_GDRCOPY_CACHE_MAX];
+static int accelerator_cuda_gdr_ncached = 0;
+static size_t accelerator_cuda_gdr_pinned_bytes = 0;
+static uint64_t accelerator_cuda_gdr_clock = 0;
+static uint64_t accelerator_cuda_gdr_backoff_until = 0;
+static int accelerator_cuda_gdr_miss_score = 0;
+
+/* Try one candidate library: it must have every function used here and report version 2.x,
+ * the only ABI (gdr_info_v2_t, gdr_mh_t) known here, whatever its name says. On success the
+ * library stays open and the function table is filled in. */
+static int accelerator_cuda_gdr_try_library(const char *library)
+{
+    const char *names[] = {"gdr_open", "gdr_close", "gdr_pin_buffer", "gdr_unpin_buffer",
+                           "gdr_get_info_v2", "gdr_map", "gdr_unmap", "gdr_copy_to_mapping",
+                           "gdr_copy_from_mapping", "gdr_runtime_get_version"};
+    void **fns[] = {(void **) &accelerator_cuda_gdr_fn.open, (void **) &accelerator_cuda_gdr_fn.close,
+                    (void **) &accelerator_cuda_gdr_fn.pin_buffer,
+                    (void **) &accelerator_cuda_gdr_fn.unpin_buffer,
+                    (void **) &accelerator_cuda_gdr_fn.get_info, (void **) &accelerator_cuda_gdr_fn.map,
+                    (void **) &accelerator_cuda_gdr_fn.unmap,
+                    (void **) &accelerator_cuda_gdr_fn.copy_to_mapping,
+                    (void **) &accelerator_cuda_gdr_fn.copy_from_mapping,
+                    (void **) &accelerator_cuda_gdr_fn.runtime_get_version};
+    char *err_msg = NULL;
+    int major = 0, minor = 0;
+
+    if (OPAL_SUCCESS != opal_dl_open(library, false, true, &accelerator_cuda_gdr_dl, &err_msg)) {
+        ACCELERATOR_CUDA_GDR_VERBOSE(10, "cannot open %s (%s)", library,
+                                     (NULL != err_msg) ? err_msg : "not found");
+        return OPAL_ERR_NOT_AVAILABLE;
+    }
+    for (size_t i = 0; i < sizeof(names) / sizeof(names[0]); ++i) {
+        if (OPAL_SUCCESS != opal_dl_lookup(accelerator_cuda_gdr_dl, names[i], fns[i], NULL)) {
+            ACCELERATOR_CUDA_GDR_VERBOSE(10, "%s has no %s (GDRCopy 2.3 or later is needed)",
+                                         library, names[i]);
+            goto error;
+        }
+    }
+    accelerator_cuda_gdr_fn.runtime_get_version(&major, &minor);
+    if (2 != major) {
+        ACCELERATOR_CUDA_GDR_VERBOSE(10, "%s is version %d.%d, only 2.x is supported", library,
+                                     major, minor);
+        goto error;
+    }
+    ACCELERATOR_CUDA_GDR_VERBOSE(10, "using %s, version %d.%d", library, major, minor);
+    return OPAL_SUCCESS;
+
+error:
+    opal_dl_close(accelerator_cuda_gdr_dl);
+    accelerator_cuda_gdr_dl = NULL;
+    return OPAL_ERR_NOT_AVAILABLE;
+}
+
+static int accelerator_cuda_gdr_open(void)
+{
+    /* the versioned name first, then the development name */
+    const char *libraries[] = {"libgdrapi.so.2", "libgdrapi.so", NULL};
+    int rc = OPAL_ERR_NOT_AVAILABLE;
+
+#if !OPAL_HAVE_DL_SUPPORT
+    /* configured with --disable-dlopen: there is no dl framework to open libgdrapi with */
+    ACCELERATOR_CUDA_GDR_VERBOSE(10, "not used: Open MPI was built without dlopen support");
+    return OPAL_ERR_NOT_AVAILABLE;
+#else
+    if (NULL == opal_dl) {
+        ACCELERATOR_CUDA_GDR_VERBOSE(10, "not used: no dl component is available");
+        return OPAL_ERR_NOT_AVAILABLE;
+    }
+#endif
+    for (int i = 0; NULL != libraries[i]; ++i) {
+        rc = accelerator_cuda_gdr_try_library(libraries[i]);
+        if (OPAL_SUCCESS == rc) {
+            break;
+        }
+    }
+    if (OPAL_SUCCESS != rc) {
+        ACCELERATOR_CUDA_GDR_VERBOSE(10, "not used: no usable libgdrapi found");
+        return OPAL_ERR_NOT_AVAILABLE;
+    }
+    /* gdr_open fails when the gdrdrv kernel driver is not loaded */
+    accelerator_cuda_gdr = accelerator_cuda_gdr_fn.open();
+    if (NULL == accelerator_cuda_gdr) {
+        ACCELERATOR_CUDA_GDR_VERBOSE(10, "not used: gdr_open failed, is the gdrdrv driver "
+                                     "loaded?");
+        opal_dl_close(accelerator_cuda_gdr_dl);
+        accelerator_cuda_gdr_dl = NULL;
+        return OPAL_ERR_NOT_AVAILABLE;
+    }
+    ACCELERATOR_CUDA_GDR_VERBOSE(10, "in use for copies up to %zu bytes to and %zu bytes from "
+                                 "device memory, %d allocations cached",
+                                 opal_accelerator_cuda_gdrcopy_htod_limit,
+                                 opal_accelerator_cuda_gdrcopy_dtoh_limit,
+                                 opal_accelerator_cuda_gdrcopy_cache_size);
+    return OPAL_SUCCESS;
+}
+
+static void accelerator_cuda_gdr_release(accelerator_cuda_gdr_entry_t *entry)
+{
+    if (NULL != entry->map) {
+        accelerator_cuda_gdr_fn.unmap(accelerator_cuda_gdr, entry->mh, entry->map, entry->pin_len);
+        accelerator_cuda_gdr_fn.unpin_buffer(accelerator_cuda_gdr, entry->mh);
+        accelerator_cuda_gdr_pinned_bytes -= entry->pin_len;
+        entry->map = NULL;
+    }
+}
+
+/* Whether the allocation an entry was pinned for has been freed: the
+ * address now belongs to no allocation, or to another one. */
+static bool accelerator_cuda_gdr_entry_freed(const accelerator_cuda_gdr_entry_t *entry)
+{
+    CUpointer_attribute attr = CU_POINTER_ATTRIBUTE_BUFFER_ID;
+    unsigned long long buffer_id = 0;
+    void *value = &buffer_id;
+
+    return CUDA_SUCCESS != cuPointerGetAttributes(1, &attr, &value, (CUdeviceptr) entry->alloc_start)
+           || buffer_id != entry->buffer_id;
+}
+
+/* The 64 KB aligned range that has to be pinned to map an allocation. Device
+ * allocations are often not aligned to the GPU page, and the driver only maps whole pages. */
+static size_t accelerator_cuda_gdr_pin_len(uintptr_t start, size_t size)
+{
+    uintptr_t first = start & ~(ACCELERATOR_CUDA_GDR_PAGE_SIZE - 1);
+    uintptr_t last = (start + size + ACCELERATOR_CUDA_GDR_PAGE_SIZE - 1)
+                     & ~(ACCELERATOR_CUDA_GDR_PAGE_SIZE - 1);
+
+    return last - first;
+}
+
+/* Pin and map the whole allocation holding a device buffer. Returns false when that
+ * is not possible, and the allocation then keeps the stream path. */
+static bool accelerator_cuda_gdr_pin(accelerator_cuda_gdr_entry_t *entry, uintptr_t start,
+                                     size_t size)
+{
+    accelerator_cuda_gdr_info_t info;
+    void *map;
+
+    entry->map = NULL;
+    entry->alloc_start = start;
+    entry->pin_addr = start & ~(ACCELERATOR_CUDA_GDR_PAGE_SIZE - 1);
+    entry->pin_len = accelerator_cuda_gdr_pin_len(start, size);
+    if (entry->pin_len > opal_accelerator_cuda_gdrcopy_max_pin) {
+        return false;
+    }
+    if (0 != accelerator_cuda_gdr_fn.pin_buffer(accelerator_cuda_gdr, entry->pin_addr,
+                                                entry->pin_len, 0, 0, &entry->mh)) {
+        ACCELERATOR_CUDA_GDR_VERBOSE(20, "cannot pin %zu bytes at %p (out of BAR space?)",
+                                     entry->pin_len, (void *) entry->pin_addr);
+        return false;
+    }
+    if (0 != accelerator_cuda_gdr_fn.map(accelerator_cuda_gdr, entry->mh, &map, entry->pin_len)) {
+        accelerator_cuda_gdr_fn.unpin_buffer(accelerator_cuda_gdr, entry->mh);
+        ACCELERATOR_CUDA_GDR_VERBOSE(20, "cannot map %zu bytes at %p", entry->pin_len,
+                                     (void *) entry->pin_addr);
+        return false;
+    }
+    if (0 != accelerator_cuda_gdr_fn.get_info(accelerator_cuda_gdr, entry->mh, &info)
+        /* The range is page aligned, so the driver maps it from its start */
+        || info.va != entry->pin_addr) {
+        accelerator_cuda_gdr_fn.unmap(accelerator_cuda_gdr, entry->mh, map, entry->pin_len);
+        accelerator_cuda_gdr_fn.unpin_buffer(accelerator_cuda_gdr, entry->mh);
+        return false;
+    }
+    entry->va = info.va;
+    entry->mapped_size = info.mapped_size;
+    entry->map = map;
+    accelerator_cuda_gdr_pinned_bytes += entry->pin_len;
+    return true;
+}
+
+/* The least recently used entry no copy is using; one with a mapping only when
+ * pinned_only. NULL when there is none. */
+static accelerator_cuda_gdr_entry_t *accelerator_cuda_gdr_lru(bool pinned_only)
+{
+    accelerator_cuda_gdr_entry_t *victim = NULL;
+
+    for (int i = 0; i < accelerator_cuda_gdr_ncached; ++i) {
+        accelerator_cuda_gdr_entry_t *entry = &accelerator_cuda_gdr_cache[i];
+        if (0 != entry->users || (pinned_only && NULL == entry->map)) {
+            continue;
+        }
+        if (NULL == victim || entry->last_use < victim->last_use) {
+            victim = entry;
+        }
+    }
+    return victim;
+}
+
+/* A cache entry for a new allocation of needed bytes to pin, called with the lock held.
+ * When the cache or the pinned-bytes budget is full, the entries of freed allocations are
+ * released first (that costs a cuPointerGetAttributes per entry, so it is not done on every
+ * miss), then the least recently used ones. NULL when every entry is in use. */
+static accelerator_cuda_gdr_entry_t *accelerator_cuda_gdr_new_entry(size_t needed)
+{
+    accelerator_cuda_gdr_entry_t *entry;
+
+    if (accelerator_cuda_gdr_ncached >= opal_accelerator_cuda_gdrcopy_cache_size
+        || accelerator_cuda_gdr_pinned_bytes + needed > opal_accelerator_cuda_gdrcopy_max_pinned) {
+        for (int i = 0; i < accelerator_cuda_gdr_ncached; ++i) {
+            entry = &accelerator_cuda_gdr_cache[i];
+            if (NULL != entry->map && 0 == entry->users
+                && accelerator_cuda_gdr_entry_freed(entry)) {
+                accelerator_cuda_gdr_release(entry);
+                /* buffer IDs start at 1, so 0 marks a free slot */
+                entry->buffer_id = 0;
+            }
+        }
+    }
+    while (accelerator_cuda_gdr_pinned_bytes + needed > opal_accelerator_cuda_gdrcopy_max_pinned) {
+        entry = accelerator_cuda_gdr_lru(true);
+        if (NULL == entry) {
+            return NULL;
+        }
+        accelerator_cuda_gdr_release(entry);
+        entry->buffer_id = 0;
+    }
+    for (int i = 0; i < accelerator_cuda_gdr_ncached; ++i) {
+        entry = &accelerator_cuda_gdr_cache[i];
+        if (0 == entry->buffer_id && 0 == entry->users) {
+            return entry;
+        }
+    }
+    if (accelerator_cuda_gdr_ncached < opal_accelerator_cuda_gdrcopy_cache_size) {
+        entry = &accelerator_cuda_gdr_cache[accelerator_cuda_gdr_ncached++];
+        entry->users = 0;
+        entry->buffer_id = 0;
+        entry->map = NULL;
+        return entry;
+    }
+    entry = accelerator_cuda_gdr_lru(false);
+    if (NULL != entry) {
+        accelerator_cuda_gdr_release(entry);
+    }
+    return entry;
+}
+
+/* Copy between host and device memory with GDRCopy. Returns
+ * OPAL_ERR_NOT_AVAILABLE when the copy must take the stream path. */
+static int accelerator_cuda_gdr_copy(void *dest, const void *src, size_t size,
+                                     opal_accelerator_transfer_type_t type)
+{
+    CUpointer_attribute attrs[] = {CU_POINTER_ATTRIBUTE_MEMORY_TYPE,
+                                   CU_POINTER_ATTRIBUTE_IS_MANAGED,
+                                   CU_POINTER_ATTRIBUTE_BUFFER_ID,
+                                   CU_POINTER_ATTRIBUTE_RANGE_START_ADDR,
+                                   CU_POINTER_ATTRIBUTE_RANGE_SIZE};
+    CUmemorytype mem_type = 0;
+    unsigned int is_managed = 0;
+    unsigned long long buffer_id = 0;
+    CUdeviceptr range_start = 0;
+    size_t range_size = 0;
+    void *values[] = {&mem_type, &is_managed, &buffer_id, &range_start, &range_size};
+    accelerator_cuda_gdr_entry_t *entry = NULL;
+    uintptr_t dev_ptr;
+    bool to_device;
+    accelerator_cuda_gdr_mh_t mh;
+    char *map;
+    int copied = 0;
+
+    if (0 == accelerator_cuda_gdr_state
+        || (size > opal_accelerator_cuda_gdrcopy_htod_limit
+            && size > opal_accelerator_cuda_gdrcopy_dtoh_limit)) {
+        return OPAL_ERR_NOT_AVAILABLE;
+    }
+
+    /* Find which side is device memory, unless the caller said */
+    if (MCA_ACCELERATOR_TRANSFER_HTOD == type || MCA_ACCELERATOR_TRANSFER_UNSPEC == type) {
+        if (CUDA_SUCCESS != cuPointerGetAttributes(5, attrs, values, (CUdeviceptr) dest)) {
+            return OPAL_ERR_NOT_AVAILABLE;
+        }
+    }
+    if (CU_MEMORYTYPE_DEVICE == mem_type) {
+        to_device = true;
+        dev_ptr = (uintptr_t) dest;
+    } else {
+        if (MCA_ACCELERATOR_TRANSFER_HTOD == type
+            || CUDA_SUCCESS != cuPointerGetAttributes(5, attrs, values, (CUdeviceptr) src)
+            || CU_MEMORYTYPE_DEVICE != mem_type) {
+            return OPAL_ERR_NOT_AVAILABLE;
+        }
+        to_device = false;
+        dev_ptr = (uintptr_t) src;
+    }
+    /* An allocation too large to pin (the slabs of a pooling allocator, for one) never
+     * gets a cache entry, so it neither takes the lock nor evicts a useful entry. */
+    if (is_managed || 0 == buffer_id
+        || size > (to_device ? opal_accelerator_cuda_gdrcopy_htod_limit
+                             : opal_accelerator_cuda_gdrcopy_dtoh_limit)
+        || accelerator_cuda_gdr_pin_len((uintptr_t) range_start, range_size)
+               > opal_accelerator_cuda_gdrcopy_max_pin) {
+        return OPAL_ERR_NOT_AVAILABLE;
+    }
+    /* A device-to-device copy keeps the stream path. When the source is
+     * device memory, the destination was already found not to be. */
+    if (MCA_ACCELERATOR_TRANSFER_UNSPEC == type && to_device) {
+        /* cuPointerGetAttributes, unlike cuPointerGetAttribute, does not
+         * take an error path on host memory */
+        CUmemorytype other_type = 0;
+        void *other_value[] = {&other_type};
+        if (CUDA_SUCCESS == cuPointerGetAttributes(1, attrs, other_value, (CUdeviceptr) src)
+            && CU_MEMORYTYPE_DEVICE == other_type) {
+            return OPAL_ERR_NOT_AVAILABLE;
+        }
+    }
+
+    OPAL_THREAD_LOCK(&accelerator_cuda_gdr_lock);
+    if (OPAL_UNLIKELY(1 != accelerator_cuda_gdr_state)) {
+        if (-1 == accelerator_cuda_gdr_state) {
+            accelerator_cuda_gdr_state = (OPAL_SUCCESS == accelerator_cuda_gdr_open()) ? 1 : 0;
+        }
+        if (1 != accelerator_cuda_gdr_state) {
+            OPAL_THREAD_UNLOCK(&accelerator_cuda_gdr_lock);
+            return OPAL_ERR_NOT_AVAILABLE;
+        }
+    }
+    ++accelerator_cuda_gdr_clock;
+    for (int i = 0; i < accelerator_cuda_gdr_ncached; ++i) {
+        if (accelerator_cuda_gdr_cache[i].buffer_id == buffer_id) {
+            entry = &accelerator_cuda_gdr_cache[i];
+            break;
+        }
+    }
+    if (NULL != entry) {
+        entry->last_use = accelerator_cuda_gdr_clock;
+        if (accelerator_cuda_gdr_miss_score > 0) {
+            --accelerator_cuda_gdr_miss_score;
+        }
+    } else if (accelerator_cuda_gdr_clock >= accelerator_cuda_gdr_backoff_until) {
+        accelerator_cuda_gdr_miss_score += ACCELERATOR_CUDA_GDR_MISS_COST;
+        if (accelerator_cuda_gdr_miss_score > ACCELERATOR_CUDA_GDR_MISS_LIMIT) {
+            accelerator_cuda_gdr_miss_score = 0;
+            accelerator_cuda_gdr_backoff_until = accelerator_cuda_gdr_clock
+                                                 + ACCELERATOR_CUDA_GDR_BACKOFF_COPIES;
+            ACCELERATOR_CUDA_GDR_VERBOSE(10, "working set exceeds the %d cached allocations, "
+                                         "not pinning new ones for %d copies",
+                                         opal_accelerator_cuda_gdrcopy_cache_size,
+                                         ACCELERATOR_CUDA_GDR_BACKOFF_COPIES);
+        }
+        entry = accelerator_cuda_gdr_new_entry(
+            accelerator_cuda_gdr_pin_len((uintptr_t) range_start, range_size));
+        if (NULL != entry) {
+            entry->buffer_id = buffer_id;
+            entry->last_use = accelerator_cuda_gdr_clock;
+            if (!accelerator_cuda_gdr_pin(entry, (uintptr_t) range_start, range_size)) {
+                /* not remembered: BAR space may come back, and the back-off bounds the retries */
+                entry->buffer_id = 0;
+                entry = NULL;
+            }
+        }
+    }
+    if (NULL == entry || NULL == entry->map || dev_ptr < entry->va
+        || dev_ptr + size > entry->va + entry->mapped_size) {
+        OPAL_THREAD_UNLOCK(&accelerator_cuda_gdr_lock);
+        return OPAL_ERR_NOT_AVAILABLE;
+    }
+    /* The copy runs outside the lock; an entry in use is never evicted. */
+    opal_atomic_add_fetch_32(&entry->users, 1);
+    mh = entry->mh;
+    map = entry->map + (dev_ptr - entry->va);
+    OPAL_THREAD_UNLOCK(&accelerator_cuda_gdr_lock);
+
+    if (opal_accelerator_cuda_gdrcopy_sync_default_stream) {
+        /* Anything but success (not just a busy stream) means the ordering of the stream
+         * path cannot be given, and the stream path then reports the error itself. */
+        CUresult result = cuStreamQuery(CU_STREAM_LEGACY);
+        if (CUDA_ERROR_NOT_READY == result) {
+            result = cuStreamSynchronize(CU_STREAM_LEGACY);
+        }
+        if (CUDA_SUCCESS != result) {
+            copied = -1;
+        }
+    }
+    if (0 == copied) {
+        if (to_device) {
+            copied = accelerator_cuda_gdr_fn.copy_to_mapping(mh, map, src, size);
+#if CUDA_VERSION >= 11030
+            /* gdr_copy_to_mapping orders the CPU stores, but a CPU store through the BAR is a
+             * GPUDirect RDMA write: the owning GPU sees it from work launched afterwards, other
+             * GPUs and kernels already running need this flush. */
+            if (0 == copied && opal_accelerator_cuda_gdrcopy_flush_writes) {
+                (void) cuFlushGPUDirectRDMAWrites(CU_FLUSH_GPU_DIRECT_RDMA_WRITES_TARGET_CURRENT_CTX,
+                                                  CU_FLUSH_GPU_DIRECT_RDMA_WRITES_TO_ALL_DEVICES);
+            }
+#endif
+        } else {
+            copied = accelerator_cuda_gdr_fn.copy_from_mapping(mh, dest, map, size);
+        }
+    }
+    opal_atomic_add_fetch_32(&entry->users, -1);
+    /* on failure the caller copies on the stream */
+    return (0 == copied) ? OPAL_SUCCESS : OPAL_ERR_NOT_AVAILABLE;
+}
+
+void opal_accelerator_cuda_gdrcopy_finalize(void)
+{
+    if (1 == accelerator_cuda_gdr_state) {
+        for (int i = 0; i < accelerator_cuda_gdr_ncached; ++i) {
+            accelerator_cuda_gdr_release(&accelerator_cuda_gdr_cache[i]);
+        }
+        accelerator_cuda_gdr_fn.close(accelerator_cuda_gdr);
+        opal_dl_close(accelerator_cuda_gdr_dl);
+    }
+    accelerator_cuda_gdr_ncached = 0;
+    accelerator_cuda_gdr_pinned_bytes = 0;
+    accelerator_cuda_gdr_clock = 0;
+    accelerator_cuda_gdr_backoff_until = 0;
+    accelerator_cuda_gdr_miss_score = 0;
+    accelerator_cuda_gdr_state = -1;
+}
+
 static int accelerator_cuda_memcpy(int dest_dev_id, int src_dev_id, void *dest, const void *src,
                             size_t size, opal_accelerator_transfer_type_t type)
 {
@@ -707,6 +1212,12 @@ static int accelerator_cuda_memcpy(int dest_dev_id, int src_dev_id, void *dest, 
         return OPAL_ERR_BAD_PARAM;
     }
     if (0 == size) {
+        return OPAL_SUCCESS;
+    }
+
+    if (opal_accelerator_cuda_gdrcopy && MCA_ACCELERATOR_TRANSFER_DTOD != type
+        && MCA_ACCELERATOR_TRANSFER_HTOH != type
+        && OPAL_SUCCESS == accelerator_cuda_gdr_copy(dest, src, size, type)) {
         return OPAL_SUCCESS;
     }
 

@@ -54,6 +54,15 @@ bool mca_accelerator_cuda_init_complete = false;
 
 float *opal_accelerator_cuda_mem_bw = NULL;
 
+bool opal_accelerator_cuda_gdrcopy = true;
+size_t opal_accelerator_cuda_gdrcopy_htod_limit = 32768;
+size_t opal_accelerator_cuda_gdrcopy_dtoh_limit = 4096;
+size_t opal_accelerator_cuda_gdrcopy_max_pin = (size_t) 64 << 20;
+size_t opal_accelerator_cuda_gdrcopy_max_pinned = (size_t) 1 << 30;
+int opal_accelerator_cuda_gdrcopy_cache_size = 32;
+bool opal_accelerator_cuda_gdrcopy_flush_writes = false;
+bool opal_accelerator_cuda_gdrcopy_sync_default_stream = true;
+
 /*
  * CUDA owns the NVLink domain cache. The MCA variable below is a read-only
  * string mirror used by OMPI_COMM_TYPE_NVLINK, with
@@ -178,6 +187,79 @@ static int accelerator_cuda_component_register(void)
     (void) mca_base_var_register_synonym(ret, "opal", "accelerator", NULL,
                                          "nvlink_domain", 0);
     accelerator_cuda_nvlink_domain_mca_string_owned = true;
+
+    (void) mca_base_component_var_register(&mca_accelerator_cuda_component.super.base_version,
+                                           "gdrcopy",
+                                           "Use GDRCopy, when its library and driver are present, "
+                                           "for small copies between host and device memory",
+                                           MCA_BASE_VAR_TYPE_BOOL, NULL, 0, 0, OPAL_INFO_LVL_5,
+                                           MCA_BASE_VAR_SCOPE_READONLY,
+                                           &opal_accelerator_cuda_gdrcopy);
+    (void) mca_base_component_var_register(&mca_accelerator_cuda_component.super.base_version,
+                                           "gdrcopy_htod_limit",
+                                           "Largest copy to device memory done with GDRCopy",
+                                           MCA_BASE_VAR_TYPE_SIZE_T, NULL, 0, 0, OPAL_INFO_LVL_5,
+                                           MCA_BASE_VAR_SCOPE_READONLY,
+                                           &opal_accelerator_cuda_gdrcopy_htod_limit);
+    (void) mca_base_component_var_register(&mca_accelerator_cuda_component.super.base_version,
+                                           "gdrcopy_dtoh_limit",
+                                           "Largest copy from device memory done with GDRCopy. "
+                                           "CPU reads of device memory are slow, so this is "
+                                           "smaller than the limit for copies to device memory",
+                                           MCA_BASE_VAR_TYPE_SIZE_T, NULL, 0, 0, OPAL_INFO_LVL_5,
+                                           MCA_BASE_VAR_SCOPE_READONLY,
+                                           &opal_accelerator_cuda_gdrcopy_dtoh_limit);
+    (void) mca_base_component_var_register(&mca_accelerator_cuda_component.super.base_version,
+                                           "gdrcopy_max_pin",
+                                           "Largest device allocation GDRCopy pins and maps. A pinned "
+                                           "allocation holds as much of the GPU's BAR space until "
+                                           "it is evicted or, once freed, released when the cache "
+                                           "needs room",
+                                           MCA_BASE_VAR_TYPE_SIZE_T, NULL, 0, 0, OPAL_INFO_LVL_9,
+                                           MCA_BASE_VAR_SCOPE_READONLY,
+                                           &opal_accelerator_cuda_gdrcopy_max_pin);
+    (void) mca_base_component_var_register(&mca_accelerator_cuda_component.super.base_version,
+                                           "gdrcopy_sync_default_stream",
+                                           "Before a GDRCopy copy, wait for work on the legacy "
+                                           "default stream, as the stream path does. Turn off "
+                                           "only if the application completes the work that "
+                                           "produces or consumes a buffer before passing it to "
+                                           "MPI",
+                                           MCA_BASE_VAR_TYPE_BOOL, NULL, 0, 0, OPAL_INFO_LVL_5,
+                                           MCA_BASE_VAR_SCOPE_READONLY,
+                                           &opal_accelerator_cuda_gdrcopy_sync_default_stream);
+    (void) mca_base_component_var_register(&mca_accelerator_cuda_component.super.base_version,
+                                           "gdrcopy_max_pinned",
+                                           "Most device memory GDRCopy keeps pinned and mapped at "
+                                           "once in this process. The GPU's BAR space is shared "
+                                           "by every process using the GPU",
+                                           MCA_BASE_VAR_TYPE_SIZE_T, NULL, 0, 0, OPAL_INFO_LVL_9,
+                                           MCA_BASE_VAR_SCOPE_READONLY,
+                                           &opal_accelerator_cuda_gdrcopy_max_pinned);
+    (void) mca_base_component_var_register(&mca_accelerator_cuda_component.super.base_version,
+                                           "gdrcopy_cache_size",
+                                           "Number of device allocations GDRCopy keeps pinned "
+                                           "(1 to 256). When an application cycles through more "
+                                           "allocations than this, new ones are not pinned for a "
+                                           "while, as pinning costs more than the copy saves",
+                                           MCA_BASE_VAR_TYPE_INT, NULL, 0, 0, OPAL_INFO_LVL_5,
+                                           MCA_BASE_VAR_SCOPE_READONLY,
+                                           &opal_accelerator_cuda_gdrcopy_cache_size);
+    if (opal_accelerator_cuda_gdrcopy_cache_size < 1) {
+        opal_accelerator_cuda_gdrcopy_cache_size = 1;
+    } else if (opal_accelerator_cuda_gdrcopy_cache_size > OPAL_ACCELERATOR_CUDA_GDRCOPY_CACHE_MAX) {
+        opal_accelerator_cuda_gdrcopy_cache_size = OPAL_ACCELERATOR_CUDA_GDRCOPY_CACHE_MAX;
+    }
+    (void) mca_base_component_var_register(&mca_accelerator_cuda_component.super.base_version,
+                                           "gdrcopy_flush_writes",
+                                           "After a copy to device memory with GDRCopy, flush the "
+                                           "GPUDirect RDMA writes so that every GPU, and work "
+                                           "already running, sees the data. Not needed when the "
+                                           "buffer is consumed by work launched on its own GPU "
+                                           "after the MPI call returns",
+                                           MCA_BASE_VAR_TYPE_BOOL, NULL, 0, 0, OPAL_INFO_LVL_5,
+                                           MCA_BASE_VAR_SCOPE_READONLY,
+                                           &opal_accelerator_cuda_gdrcopy_flush_writes);
 
     return OPAL_SUCCESS;
 }
@@ -623,6 +705,8 @@ static void accelerator_cuda_finalize(opal_accelerator_base_module_t* module)
     if (CUDA_SUCCESS != result) {
         ctx_ok = 0;
     }
+
+    opal_accelerator_cuda_gdrcopy_finalize();
 
     if ((NULL != opal_accelerator_cuda_memcpy_stream.base.stream) && ctx_ok) {
         OBJ_DESTRUCT(&opal_accelerator_cuda_memcpy_stream);

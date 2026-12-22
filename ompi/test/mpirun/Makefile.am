@@ -43,6 +43,8 @@
 EXTRA_DIST = \
         async_modex_wireup.c \
         any_source_oneway.c \
+        accelerator_cuda_gdrcopy.c \
+        accelerator_cuda_gdrcopy_stub.c \
         coll_accelerator_host_bufs.c \
         comm_idup_overlap.c \
         late_first_contact.c \
@@ -317,11 +319,46 @@ check-mpirun:
 	    else \
 	        echo "SKIP: coll/accelerator is not built"; \
 	    fi; \
+	    if $(OMPI_INFO) --param accelerator cuda --level 9 2>/dev/null \
+	            | grep -q accelerator_cuda_gdrcopy; then \
+	        $(MPICC) -g "$(srcdir)/accelerator_cuda_gdrcopy.c" \
+	            -o accelerator_cuda_gdrcopy -ldl; \
+	        $(MPICC) -shared -fPIC -Wl,-soname,libgdrapi.so.2 \
+	            "$(srcdir)/accelerator_cuda_gdrcopy_stub.c" \
+	            -o accelerator_cuda_gdrcopy_stub.so; \
+	        for gdr in 1 0; do \
+	            echo "=== accelerator/cuda small copies, accelerator_cuda_gdrcopy $$gdr ==="; \
+	            run $(mpirun_runner) --mca pml ob1 --mca btl self,tcp \
+	                --mca accelerator_base_verbose 10 \
+	                --mca accelerator_cuda_gdrcopy $$gdr ./accelerator_cuda_gdrcopy; \
+	            case "$$gdr,$$out" in \
+	                1,*"SKIP"*|1,*"GDRCopy in use"*) ;; \
+	                1,*) \
+	                    echo "NOTE: GDRCopy is not in use on this node, so this run took the"; \
+	                    echo "      stream path like the next one; see the accelerator_base_verbose"; \
+	                    echo "      message above for why.";; \
+	            esac; \
+	        done; \
+	        echo "=== accelerator/cuda small copies, GDRCopy driver missing ==="; \
+	        run $(mpirun_runner) --mca pml ob1 --mca btl self,tcp \
+	            --mca accelerator_base_verbose 10 \
+	            -x LD_PRELOAD=`pwd`/accelerator_cuda_gdrcopy_stub.so \
+	            ./accelerator_cuda_gdrcopy; \
+	        case "$$out" in \
+	            *SKIP*|*"gdr_open failed"*) ;; \
+	            *) echo "FAIL: the GDRCopy library without a driver was not detected"; \
+	               exit 1;; \
+	        esac; \
+	    else \
+	        echo "SKIP: accelerator/cuda is not built"; \
+	    fi; \
 	fi
 
 clean-local:
 	rm -rf async_modex_wireup async_modex_wireup.dSYM \
 	    any_source_oneway any_source_oneway.dSYM \
+	    accelerator_cuda_gdrcopy accelerator_cuda_gdrcopy.dSYM \
+	    accelerator_cuda_gdrcopy_stub.so \
 	    coll_accelerator_host_bufs coll_accelerator_host_bufs.dSYM \
 	    comm_idup_overlap comm_idup_overlap.dSYM \
 	    late_first_contact late_first_contact.dSYM \
