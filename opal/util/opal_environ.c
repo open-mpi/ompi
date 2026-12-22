@@ -267,5 +267,10 @@ const char *opal_home_directory(void)
 {
     char *home = getenv("HOME");
 
+    /* Treat an empty HOME the same as if it is not set */
+    if (NULL != home && '\0' == home[0]) {
+        home = NULL;
+    }
+
     return home;
 }
