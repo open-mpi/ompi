@@ -27,13 +27,15 @@ AC_DEFUN([MCA_opal_dl_dlopen_COMPILE_MODE], [
 AC_DEFUN([MCA_opal_dl_dlopen_CONFIG],[
     AC_CONFIG_FILES([opal/mca/dl/dlopen/Makefile])
 
-    OAC_CHECK_PACKAGE([dlopen],
-              [opal_dl_dlopen],
-              [dlfcn.h],
-              [dl],
-              [dlopen],
-              [opal_dl_dlopen_happy=yes],
-              [opal_dl_dlopen_happy=no])
+    dnl dlopen is in libc on some systems, so only add -ldl if it is needed
+    opal_dl_dlopen_happy=no
+    AC_CHECK_HEADER([dlfcn.h],
+        [opal_dl_dlopen_save_LIBS=$LIBS
+         AC_SEARCH_LIBS([dlopen], [dl],
+             [opal_dl_dlopen_happy=yes
+              AS_IF([test "$ac_cv_search_dlopen" != "none required"],
+                    [opal_dl_dlopen_LIBS=$ac_cv_search_dlopen])])
+         LIBS=$opal_dl_dlopen_save_LIBS])
 
     AS_IF([test "$opal_dl_dlopen_happy" = "yes"],
           [$1],
