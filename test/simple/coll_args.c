@@ -23,10 +23,10 @@
  * --mca coll_han_use_allgather_algorithm simple.  A call that hangs is
  * stopped after 60 seconds.
  *
- *   allgather_send_args [<name>]         use the default decisions
- *   allgather_send_args rules [<name>]   use the decisions of coll/tuned that
- *                                        read a rules file, which the test
- *                                        writes itself
+ *   coll_args [<name>]         use the default decisions
+ *   coll_args rules [<name>]   use the decisions of coll/tuned that
+ *                              read a rules file, which the test
+ *                              writes itself
  *
  * where <name> selects a single test.
  */
@@ -377,7 +377,7 @@ static void test_empty(void)
 int main(int argc, char *argv[])
 {
     const char *only = (argc > 1) ? argv[1] : NULL;
-    char filename[] = "/tmp/allgather_send_args_XXXXXX";
+    char filename[] = "/tmp/coll_args_XXXXXX";
     int with_rules = (NULL != only && 0 == strcmp(only, "rules"));
     const struct {
         const char *name;
