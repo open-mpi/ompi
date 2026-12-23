@@ -124,9 +124,12 @@ static int nbc_alltoall_init(const void* sendbuf, size_t sendcount, MPI_Datatype
   /* allocate temp buffer if we need one */
   if (alg == NBC_A2A_INPLACE) {
     span = opal_datatype_span(&recvtype->super, recvcount, &gap);
-    tmpbuf = malloc(span);
-    if (OPAL_UNLIKELY(NULL == tmpbuf)) {
-      return OMPI_ERR_OUT_OF_RESOURCE;
+    /* malloc(0) may return NULL; there is no data to copy then */
+    if (0 < span) {
+      tmpbuf = malloc(span);
+      if (OPAL_UNLIKELY(NULL == tmpbuf)) {
+        return OMPI_ERR_OUT_OF_RESOURCE;
+      }
     }
   } else if (alg == NBC_A2A_DISS) {
     /* persistent operation is not supported currently for this algorithm */
