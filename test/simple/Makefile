@@ -9,7 +9,6 @@ PROGS = mpi_no_op mpi_barrier hello hello_nodename abort multi_abort comm_abort 
 		no-disconnect nonzero interlib pinterlib add_host \
 		buffer_attach_detach_f08 \
 		osc_ucx_bottom_accumulate request_errors
->>>>>>> 69d83060e3 (test/simple: errors reported by the request completion functions)
 
 all: $(PROGS)
 
