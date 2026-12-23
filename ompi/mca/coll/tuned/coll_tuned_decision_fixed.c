@@ -503,12 +503,10 @@ int ompi_coll_tuned_alltoall_intra_dec_fixed(const void *sbuf, size_t scount,
     size_t dsize, total_dsize;
 
     communicator_size = ompi_comm_size(comm);
-    if (MPI_IN_PLACE != sbuf) {
-        ompi_datatype_type_size(sdtype, &dsize);
-    } else {
-        ompi_datatype_type_size(rdtype, &dsize);
-    }
-    total_dsize = dsize * (ptrdiff_t)scount;
+    /* Unlike the send arguments, these are significant with MPI_IN_PLACE and
+     * give the same size on all ranks. */
+    ompi_datatype_type_size(rdtype, &dsize);
+    total_dsize = dsize * rcount;
 
     /** Algorithms:
      *  {1, "linear"},
@@ -2000,7 +1998,7 @@ int ompi_coll_tuned_gather_intra_dec_fixed(const void *sbuf, size_t scount,
     rank = ompi_comm_rank(comm);
 
     /* Determine block size */
-    if ( (rank == root) || (MPI_IN_PLACE == sbuf) ) {
+    if (rank == root) {
         ompi_datatype_type_size(rdtype, &dsize);
         total_dsize = dsize * (ptrdiff_t)rcount;
     } else {

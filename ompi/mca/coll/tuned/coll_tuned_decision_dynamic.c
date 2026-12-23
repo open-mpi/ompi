@@ -134,9 +134,10 @@ int ompi_coll_tuned_alltoall_intra_dec_dynamic(const void *sbuf, size_t scount,
         int alg, faninout, segsize, max_requests;
         size_t dsize;
 
-        ompi_datatype_type_size (sdtype, &dsize);
+        /* the send arguments may not be significant or may differ between ranks */
+        ompi_datatype_type_size (rdtype, &dsize);
         comsize = ompi_comm_size(comm);
-        dsize *= (ptrdiff_t)comsize * (ptrdiff_t)scount;
+        dsize *= (ptrdiff_t)comsize * (ptrdiff_t)rcount;
 
         alg = ompi_coll_tuned_get_target_method_params (tuned_module->com_rules[ALLTOALL],
                                                         dsize, &faninout, &segsize, &max_requests);
