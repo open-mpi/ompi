@@ -27,6 +27,16 @@ Open MPI version v6.1.0
   count of 0 now uses the algorithm for the actual message size, which
   is faster for large messages.
 
+- ``MPI_Allgather``, ``MPI_Allgatherv``, ``MPI_Gather`` and
+  ``MPI_Scatter`` no longer hang when processes describe an empty message
+  with different counts and datatypes, e.g. one element of an empty
+  datatype on some processes and a count of 0 on the others.
+  ``coll/ucc`` and the simple ``MPI_Allgather`` algorithm of ``coll/han``
+  no longer hang when processes describe the same data with different
+  datatypes: ``coll/ucc`` now accepts any contiguous datatype in the
+  collectives that only move data, and ``coll/han`` splits large messages
+  in the same fragments on all processes.
+
 - The ``coll/tuned`` rules file now compares the ``MPI_Allgatherv``
   message sizes with the total amount of data received, as documented.
   Since v5.0.0 it used the average per process, so existing files may
