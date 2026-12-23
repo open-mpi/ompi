@@ -8,6 +8,20 @@ Open MPI version v6.1.0
 --------------------------
 :Date: ...fill me in...
 
+- ``coll/tuned``: ``MPI_Allgather`` and ``MPI_Allgatherv`` no longer hang,
+  fail or return wrong data when the send and receive counts differ, when
+  processes pass different send counts and datatypes for the same data,
+  or when they pass different values for those that ``MPI_IN_PLACE``
+  ignores.  With a rules file, this also fixes ``MPI_Gather`` and
+  ``MPI_Scatter``.  ``MPI_Allgather`` with ``MPI_IN_PLACE`` and a send
+  count of 0 now uses the algorithm for the actual message size, which
+  is faster for large messages.
+
+- The ``coll/tuned`` rules file now compares the ``MPI_Allgatherv``
+  message sizes with the total amount of data received, as documented.
+  Since v5.0.0 it used the average per process, so existing files may
+  need new limits.
+
 - ``MPI_T_pvar_handle_alloc``, ``MPI_T_pvar_start``,
   ``MPI_T_pvar_stop``, and ``MPI_T_pvar_reset`` no longer crash when
   given ``MPI_T_PVAR_SESSION_NULL`` or ``MPI_T_PVAR_HANDLE_NULL``.  They
