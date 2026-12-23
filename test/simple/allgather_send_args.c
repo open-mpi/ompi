@@ -16,8 +16,10 @@
  * Run with 4 or 8 processes on one node, e.g. mpirun -np 4, once without
  * arguments and once with "rules".  With other process counts, on several
  * nodes or without coll/tuned, some or all tests also passed before the
- * fixes, and gather and scatter only failed with the rules.  A call that
- * hangs is stopped after 60 seconds.
+ * fixes, and gather and scatter only failed with the rules.  The alltoall
+ * tests also exercise other components, e.g. coll/acoll with an odd number
+ * of processes, or coll/monitoring.  A call that hangs is stopped after 60
+ * seconds.
  *
  *   allgather_send_args [<name>]         use the default decisions
  *   allgather_send_args rules [<name>]   use the decisions of coll/tuned that
@@ -48,7 +50,8 @@ static const char rules[] =
     RULE("allgather", "2048", "direct-messaging", "ring") ", "
     RULE("allgatherv", "40000", "ring", "sparbit") ", "
     RULE("gather", "4096", "binomial", "basic_linear") ", "
-    RULE("scatter", "4096", "binomial", "basic_linear") "}}\n";
+    RULE("scatter", "4096", "binomial", "basic_linear") ", "
+    RULE("alltoall", "2048", "pairwise", "linear") "}}\n";
 
 static int rank, size, nfail = 0;
 
@@ -84,19 +87,48 @@ static int *new_sendbuf(int n)
     return buf;
 }
 
-/* The count ints of buf must be first, first + 1, ... */
-static void check(const char *name, const int *buf, int first, int count)
+/* Report whether any process found bad data */
+static void report(const char *name, int bad)
 {
-    int bad = 0, total;
+    int total;
 
-    for (int i = 0; i < count; ++i) {
-        bad += (first + i != buf[i]);
-    }
     MPI_Allreduce(&bad, &total, 1, MPI_INT, MPI_SUM, MPI_COMM_WORLD);
     if (0 == rank) {
         printf("%s: %s\n", (0 == total) ? "PASS" : "FAIL", name);
     }
     nfail += (0 != total);
+}
+
+/* The count ints of buf must be first, first + 1, ... */
+static void check(const char *name, const int *buf, int first, int count)
+{
+    int bad = 0;
+
+    for (int i = 0; i < count; ++i) {
+        bad += (first + i != buf[i]);
+    }
+    report(name, bad);
+}
+
+/* Fill buf with the n ints that this process sends to each process */
+static void fill_alltoall(int *buf, int n)
+{
+    for (int i = 0; i < n * size; ++i) {
+        buf[i] = rank * size * n + i;
+    }
+}
+
+/* Block j of buf must hold the n ints that process j sent to this process */
+static void check_alltoall(const char *name, const int *buf, int n)
+{
+    int bad = 0;
+
+    for (int j = 0; j < size; ++j) {
+        for (int i = 0; i < n; ++i) {
+            bad += (j * size * n + rank * n + i != buf[j * n + i]);
+        }
+    }
+    report(name, bad);
 }
 
 /* Send 2n MPI_INT and receive them as n pairs: the send and receive counts
@@ -196,6 +228,81 @@ static void test_scatter(void)
     free(recvbuf);
 }
 
+/* The send count and datatype are ignored with MPI_IN_PLACE, so they may
+ * have any value. */
+static void test_alltoall(void)
+{
+    const int n = 1024;
+    int *recvbuf = new_recvbuf(n);
+
+    fill_alltoall(recvbuf, n);
+    MPI_Alltoall(MPI_IN_PLACE, (0 == rank) ? 7 * n : 0,
+                 (0 == rank) ? MPI_INT : MPI_DATATYPE_NULL, recvbuf, n, MPI_INT,
+                 MPI_COMM_WORLD);
+    check_alltoall("alltoall", recvbuf, n);
+    free(recvbuf);
+}
+
+/* Same as test_alltoall, with the nonblocking call. */
+static void test_ialltoall(void)
+{
+    const int n = 1024;
+    int *recvbuf = new_recvbuf(n);
+    MPI_Request req;
+
+    fill_alltoall(recvbuf, n);
+    MPI_Ialltoall(MPI_IN_PLACE, (0 == rank) ? 7 * n : 0,
+                  (0 == rank) ? MPI_INT : MPI_DATATYPE_NULL, recvbuf, n, MPI_INT,
+                  MPI_COMM_WORLD, &req);
+    MPI_Wait(&req, MPI_STATUS_IGNORE);
+    check_alltoall("ialltoall", recvbuf, n);
+    free(recvbuf);
+}
+
+/* The send counts, displacements and datatypes are ignored with
+ * MPI_IN_PLACE, so the arrays may be NULL. */
+static void test_alltoallv(void)
+{
+    const int n = 100;
+    int *recvbuf = new_recvbuf(n);
+    int *counts = malloc(size * sizeof(int)), *displs = malloc(size * sizeof(int));
+
+    for (int i = 0; i < size; ++i) {
+        counts[i] = n;
+        displs[i] = i * n;
+    }
+    fill_alltoall(recvbuf, n);
+    MPI_Alltoallv(MPI_IN_PLACE, NULL, NULL, MPI_DATATYPE_NULL, recvbuf, counts,
+                  displs, MPI_INT, MPI_COMM_WORLD);
+    check_alltoall("alltoallv", recvbuf, n);
+    free(recvbuf);
+    free(counts);
+    free(displs);
+}
+
+/* Same as test_alltoallv, with MPI_Alltoallw. */
+static void test_alltoallw(void)
+{
+    const int n = 100;
+    int *recvbuf = new_recvbuf(n);
+    int *counts = malloc(size * sizeof(int)), *displs = malloc(size * sizeof(int));
+    MPI_Datatype *types = malloc(size * sizeof(MPI_Datatype));
+
+    for (int i = 0; i < size; ++i) {
+        counts[i] = n;
+        displs[i] = i * n * (int) sizeof(int);
+        types[i] = MPI_INT;
+    }
+    fill_alltoall(recvbuf, n);
+    MPI_Alltoallw(MPI_IN_PLACE, NULL, NULL, NULL, recvbuf, counts, displs, types,
+                  MPI_COMM_WORLD);
+    check_alltoall("alltoallw", recvbuf, n);
+    free(recvbuf);
+    free(counts);
+    free(displs);
+    free(types);
+}
+
 int main(int argc, char *argv[])
 {
     const char *only = (argc > 1) ? argv[1] : NULL;
@@ -205,7 +312,9 @@ int main(int argc, char *argv[])
         const char *name;
         void (*fn)(void);
     } tests[] = {{"pairs", test_pairs}, {"in_place", test_in_place}, {"types", test_types},
-                 {"gather", test_gather}, {"scatter", test_scatter}};
+                 {"gather", test_gather}, {"scatter", test_scatter},
+                 {"alltoall", test_alltoall}, {"ialltoall", test_ialltoall},
+                 {"alltoallv", test_alltoallv}, {"alltoallw", test_alltoallw}};
 
     if (with_rules) {
         use_rules(filename);
