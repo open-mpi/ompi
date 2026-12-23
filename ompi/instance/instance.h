@@ -18,6 +18,7 @@
 #include "opal/util/info_subscriber.h"
 #include "ompi/errhandler/errhandler.h"
 #include "opal/mca/threads/mutex.h"
+#include "opal/mca/pmix/pmix-internal.h"
 #include "ompi/communicator/comm_request.h"
 
 #include "mpi.h"
@@ -180,6 +181,12 @@ OMPI_DECLSPEC int ompi_group_from_pset (ompi_instance_t *instance, const char *p
 OMPI_DECLSPEC int ompi_instance_get_num_psets (ompi_instance_t *instance, int *npset_names);
 OMPI_DECLSPEC int ompi_instance_get_nth_pset (ompi_instance_t *instance, int n, int *len, char *pset_name);
 OMPI_DECLSPEC int ompi_instance_get_pset_info (ompi_instance_t *instance, const char *pset_name, opal_info_t **info_used);
+
+/**
+ * @brief Find a key in the results of PMIx_Query_info: at the top level, or
+ * in the PMIX_QUERY_RESULTS array of a query as the PMIx Standard describes.
+ */
+pmix_info_t *ompi_instance_query_find (pmix_info_t *info, size_t ninfo, const char *key);
 
 /**
  * @brief current number of active instances
