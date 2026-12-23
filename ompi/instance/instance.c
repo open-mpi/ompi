@@ -1563,8 +1563,11 @@ pmix_status_t ompi_instance_pset_members (const char *pset_name, pmix_proc_t **m
     *nmembers = 0;
 
     /* first look in the local PMIx cache, then ask the server: a set that
-     * another process just created reaches it after a delay */
-    for (int ms = -10 ; ms <= ompi_mpi_pset_timeout ; ms += 10) {
+     * another process just created reaches it after a delay. Without DPP
+     * no process creates sets, so ask once. */
+    int timeout = ompi_mpi_dpp ? ompi_mpi_pset_timeout : 0;
+
+    for (int ms = -10 ; ms <= timeout ; ms += 10) {
         PMIX_QUERY_CONSTRUCT(&query);
         PMIX_ARGV_APPEND(rc, query.keys, PMIX_QUERY_PSET_MEMBERSHIP);
         query.nqual = (0 > ms) ? 1 : 2;

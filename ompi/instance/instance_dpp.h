@@ -39,8 +39,10 @@
 #include "ompi/instance/instance.h"
 #include "ompi/request/request.h"
 
-/* the PMIx has the PSetOp interfaces */
-#if defined(PMIX_ALLOC_SETOP) && defined(PMIX_PSETOP_TYPE) && defined(PMIX_QUERY_PSET_SOURCE_OP)
+/* DPP is built (--enable-dpp) and the PMIx has the PSetOp interfaces;
+ * otherwise only stubs are built. At run time, mpi_dpp turns it off. */
+#if OMPI_ENABLE_DPP && defined(PMIX_ALLOC_SETOP) && defined(PMIX_PSETOP_TYPE) && \
+    defined(PMIX_QUERY_PSET_SOURCE_OP)
 #define OMPI_HAVE_DPP 1
 #else
 #define OMPI_HAVE_DPP 0

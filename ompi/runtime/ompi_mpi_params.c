@@ -77,6 +77,7 @@ bool ompi_use_sparse_group_storage = OPAL_INT_TO_BOOL(OMPI_GROUP_SPARSE);
 bool ompi_mpi_yield_when_idle = OPAL_THREAD_YIELD_WHEN_IDLE_DEFAULT;
 int ompi_mpi_event_tick_rate = -1;
 int ompi_mpi_pset_timeout = 5000;
+bool ompi_mpi_dpp = (bool) OMPI_ENABLE_DPP;
 char *ompi_mpi_show_mca_params_string = NULL;
 bool ompi_mpi_have_sparse_group_storage = !!(OMPI_GROUP_SPARSE);
 bool ompi_mpi_preconnect_mpi = false;
@@ -196,6 +197,21 @@ int ompi_mpi_register_params(void)
                                  OPAL_INFO_LVL_9,
                                  MCA_BASE_VAR_SCOPE_READONLY,
                                  &ompi_mpi_pset_timeout);
+
+#if OMPI_ENABLE_DPP
+    ompi_mpi_dpp = true;
+    (void) mca_base_var_register("ompi", "mpi", NULL, "dpp",
+                                 "Enable the Dynamic Processes with Process Sets (DPP) extensions "
+                                 "(MPI_Session_Ipsetop, MPI_Dict_*). When false they return "
+                                 "MPI_ERR_UNSUPPORTED_OPERATION, MPI_Session_get_pset_info adds no "
+                                 "DPP keys and process set lookups do not wait for unknown sets",
+                                 MCA_BASE_VAR_TYPE_BOOL, NULL, 0, 0,
+                                 OPAL_INFO_LVL_5,
+                                 MCA_BASE_VAR_SCOPE_READONLY,
+                                 &ompi_mpi_dpp);
+#else
+    ompi_mpi_dpp = false;
+#endif
 
     /* Whether or not to show MPI handle leaks */
     ompi_debug_show_handle_leaks = false;

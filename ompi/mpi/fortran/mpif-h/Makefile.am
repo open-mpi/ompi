@@ -499,8 +499,10 @@ lib@OMPI_LIBMPI_NAME@_mpifh_la_SOURCES = \
 
 # Dynamic Processes with Process Sets (DPP): Open MPI extensions, no
 # profiling interface
+if OMPI_ENABLE_DPP
 lib@OMPI_LIBMPI_NAME@_mpifh_la_SOURCES += \
         dpp_f.c
+endif
 
 # The following functions were removed from the MPI standard, but are
 # retained for ABI compliance reasons.  They are listed independently

@@ -209,6 +209,12 @@ OMPI_DECLSPEC extern int ompi_mpi_event_tick_rate;
  * in milliseconds
  */
 OMPI_DECLSPEC extern int ompi_mpi_pset_timeout;
+
+/**
+ * Whether the Dynamic Processes with Process Sets (DPP) extensions are
+ * enabled at run time (when they are built)
+ */
+OMPI_DECLSPEC extern bool ompi_mpi_dpp;
 OMPI_DECLSPEC extern bool ompi_mpi_yield_when_idle;
 
  /**

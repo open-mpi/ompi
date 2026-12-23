@@ -347,6 +347,9 @@ static int dpp_finish_psetop (dpp_request_t *req)
 
     if (dpp_declined (req->status)) {
         *req->pset_op = MPI_PSETOP_NULL;
+    } else if (PMIX_ERR_NOT_SUPPORTED == req->status) {
+        /* the runtime does not carry out set operations */
+        return MPI_ERR_UNSUPPORTED_OPERATION;
     } else if (PMIX_SUCCESS != req->status) {
         return opal_pmix_convert_status (req->status);
     } else if (NULL != (found = ompi_instance_query_find (req->res, req->nres, PMIX_PSETOP_OUTPUT)) &&
@@ -460,6 +463,9 @@ int ompi_instance_ipsetop (ompi_instance_t *instance, int *pset_op, const char *
                            ompi_info_t *col_info, char *output_psets, int output_size,
                            bool fortran, ompi_request_t **request)
 {
+    if (!ompi_mpi_dpp) {
+        return MPI_ERR_UNSUPPORTED_OPERATION;
+    }
     pmix_info_t *col = NULL;
     pmix_data_array_t darray;
     size_t ncol = 0;
@@ -534,6 +540,9 @@ int ompi_instance_ipsetop (ompi_instance_t *instance, int *pset_op, const char *
 
 int ompi_dict_create (const char *dictname, ompi_info_t *info)
 {
+    if (!ompi_mpi_dpp) {
+        return MPI_ERR_UNSUPPORTED_OPERATION;
+    }
     /* the runtime keeps data under any tag: there is nothing to set up */
     (void) info;
     return (NULL == dictname || '\0' == dictname[0]) ? OMPI_ERR_BAD_PARAM : OMPI_SUCCESS;
@@ -541,6 +550,9 @@ int ompi_dict_create (const char *dictname, ompi_info_t *info)
 
 int ompi_dict_remove (const char *dictname)
 {
+    if (!ompi_mpi_dpp) {
+        return MPI_ERR_UNSUPPORTED_OPERATION;
+    }
     pmix_info_t info;
     pmix_status_t rc;
 
@@ -554,6 +566,9 @@ int ompi_dict_remove (const char *dictname)
 
 int ompi_dict_data_publish (const char *dictname, ompi_info_t *keys_values, ompi_info_t *info)
 {
+    if (!ompi_mpi_dpp) {
+        return MPI_ERR_UNSUPPORTED_OPERATION;
+    }
     pmix_data_range_t range = dpp_scope (info);
     pmix_info_t *data, *publish;
     size_t ndata;
@@ -613,6 +628,9 @@ static void dpp_lookup_cb (pmix_status_t status, pmix_pdata_t data[], size_t nda
 int ompi_dict_data_lookup (const char *dictname, ompi_info_t *keys_values, ompi_info_t *info,
                            ompi_request_t **request)
 {
+    if (!ompi_mpi_dpp) {
+        return MPI_ERR_UNSUPPORTED_OPERATION;
+    }
     pmix_data_range_t range = dpp_scope (info);
     opal_cstring_t *key;
     dpp_request_t *req;
@@ -667,6 +685,9 @@ int ompi_dict_data_lookup (const char *dictname, ompi_info_t *keys_values, ompi_
 
 int ompi_dict_data_unpublish (const char *dictname, ompi_info_t *keys)
 {
+    if (!ompi_mpi_dpp) {
+        return MPI_ERR_UNSUPPORTED_OPERATION;
+    }
     char **names = NULL;
     opal_cstring_t *key;
     pmix_info_t info;
@@ -695,6 +716,9 @@ int ompi_dict_data_unpublish (const char *dictname, ompi_info_t *keys)
 
 int ompi_instance_dpp_pset_info (const char *pset_name, opal_info_t *info)
 {
+    if (!ompi_mpi_dpp) {
+        return OMPI_SUCCESS;
+    }
     bool world = (0 == strcasecmp (pset_name, "mpi://WORLD"));
     bool self = (0 == strcasecmp (pset_name, "mpi://SELF"));
     pmix_info_t *res = NULL, *found;
@@ -753,6 +777,9 @@ int ompi_instance_dpp_pset_info (const char *pset_name, opal_info_t *info)
 
 int ompi_instance_dpp_init (void)
 {
+    if (!ompi_mpi_dpp) {
+        return OMPI_SUCCESS;
+    }
     OBJ_CONSTRUCT(&dpp_lock, opal_mutex_t);
     OBJ_CONSTRUCT(&dpp_ready_list, opal_list_t);
     /* not low priority: an application polls its PSetOp with MPI_Test
@@ -798,33 +825,33 @@ int ompi_instance_ipsetop (ompi_instance_t *instance, int *pset_op, const char *
                            ompi_info_t *col_info, char *output_psets, int output_size,
                            bool fortran, ompi_request_t **request)
 {
-    return OMPI_ERR_NOT_SUPPORTED;
+    return MPI_ERR_UNSUPPORTED_OPERATION;
 }
 
 int ompi_dict_create (const char *dictname, ompi_info_t *info)
 {
-    return OMPI_ERR_NOT_SUPPORTED;
+    return MPI_ERR_UNSUPPORTED_OPERATION;
 }
 
 int ompi_dict_remove (const char *dictname)
 {
-    return OMPI_ERR_NOT_SUPPORTED;
+    return MPI_ERR_UNSUPPORTED_OPERATION;
 }
 
 int ompi_dict_data_publish (const char *dictname, ompi_info_t *keys_values, ompi_info_t *info)
 {
-    return OMPI_ERR_NOT_SUPPORTED;
+    return MPI_ERR_UNSUPPORTED_OPERATION;
 }
 
 int ompi_dict_data_lookup (const char *dictname, ompi_info_t *keys_values, ompi_info_t *info,
                            ompi_request_t **request)
 {
-    return OMPI_ERR_NOT_SUPPORTED;
+    return MPI_ERR_UNSUPPORTED_OPERATION;
 }
 
 int ompi_dict_data_unpublish (const char *dictname, ompi_info_t *keys)
 {
-    return OMPI_ERR_NOT_SUPPORTED;
+    return MPI_ERR_UNSUPPORTED_OPERATION;
 }
 
 #endif /* OMPI_HAVE_DPP */

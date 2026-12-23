@@ -173,6 +173,23 @@ AC_DEFINE_UNQUOTED([OMPI_ENABLE_MPI1_COMPAT], [$ompi_mpi1_support], [whether we 
 AC_SUBST([OMPI_ENABLE_MPI1_COMPAT], [$ompi_mpi1_support])
 AM_CONDITIONAL([OMPI_ENABLE_MPI1_COMPAT],[test $ompi_mpi1_support = 1])
 
+AC_ARG_ENABLE([dpp],
+    [AS_HELP_STRING([--enable-dpp],
+                    [Enable the Dynamic Processes with Process Sets (DPP) extensions: MPI_Session_Ipsetop and the MPI_Dict_* functions. They are not part of the MPI standard, and they also need a PMIx with the process set operation interfaces (default: disabled)])])
+
+AC_MSG_CHECKING([whether to build the DPP extensions])
+if test "x$enable_dpp" = "xyes" ; then
+ompi_enable_dpp=1
+AC_MSG_RESULT([yes])
+else
+ompi_enable_dpp=0
+AC_MSG_RESULT([no])
+fi
+
+AC_DEFINE_UNQUOTED([OMPI_ENABLE_DPP], [$ompi_enable_dpp],
+                   [Whether to build the Dynamic Processes with Process Sets (DPP) extensions])
+AM_CONDITIONAL([OMPI_ENABLE_DPP], [test $ompi_enable_dpp = 1])
+
 AC_ARG_ENABLE([grequest-extensions],
     [AS_HELP_STRING([--enable-grequest-extensions],
                     [Enable support for Grequest extensions (default: disabled)])])
