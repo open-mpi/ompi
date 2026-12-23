@@ -629,7 +629,7 @@ ompi_coll_portals4_scatter_intra_linear_bottom(struct ompi_communicator_t *comm,
         iov.iov_len = request->u.scatter.packed_size;
         if (request->u.scatter.my_rank == request->u.scatter.root_rank) {
             /* unpack my data from the location in scatter_buf where is was packed */
-            uint64_t offset = request->u.scatter.pack_src_extent * request->u.scatter.pack_src_count * request->u.scatter.my_rank;
+            uint64_t offset = request->u.scatter.packed_size * request->u.scatter.my_rank;
             iov.iov_base = (IOVBASE_TYPE *)((char *)request->u.scatter.scatter_buf + offset);
         } else {
             iov.iov_base = (IOVBASE_TYPE *)request->u.scatter.scatter_buf;
