@@ -38,13 +38,24 @@ setup_scatter_buffers_linear(struct ompi_communicator_t   *comm,
 
     int8_t i_am_root = (request->u.scatter.my_rank == request->u.scatter.root_rank);
 
-    ompi_coll_portals4_create_send_converter (&request->u.scatter.send_converter,
-                                              request->u.scatter.pack_src_buf,
-                                              ompi_comm_peer_lookup(comm, request->u.scatter.my_rank),
-                                              request->u.scatter.pack_src_count,
-                                              request->u.scatter.pack_src_dtype);
-    opal_convertor_get_packed_size(&request->u.scatter.send_converter, &request->u.scatter.packed_size);
-    OBJ_DESTRUCT(&request->u.scatter.send_converter);
+    /* The send arguments are significant only at the root */
+    if (i_am_root) {
+        ompi_coll_portals4_create_send_converter (&request->u.scatter.send_converter,
+                                                  request->u.scatter.pack_src_buf,
+                                                  ompi_comm_peer_lookup(comm, request->u.scatter.my_rank),
+                                                  request->u.scatter.pack_src_count,
+                                                  request->u.scatter.pack_src_dtype);
+        opal_convertor_get_packed_size(&request->u.scatter.send_converter, &request->u.scatter.packed_size);
+        OBJ_DESTRUCT(&request->u.scatter.send_converter);
+    } else {
+        ompi_coll_portals4_create_recv_converter (&request->u.scatter.recv_converter,
+                                                  request->u.scatter.unpack_dst_buf,
+                                                  ompi_comm_peer_lookup(comm, request->u.scatter.my_rank),
+                                                  request->u.scatter.unpack_dst_count,
+                                                  request->u.scatter.unpack_dst_dtype);
+        opal_convertor_get_packed_size(&request->u.scatter.recv_converter, &request->u.scatter.packed_size);
+        OBJ_DESTRUCT(&request->u.scatter.recv_converter);
+    }
 
     /**********************************/
     /* Setup Scatter Buffers           */
@@ -350,15 +361,22 @@ ompi_coll_portals4_scatter_intra_linear_top(const void *sbuf, size_t scount, str
     request->u.scatter.sbuf      = sbuf;
     request->u.scatter.rbuf      = rbuf;
 
-    request->u.scatter.pack_src_buf    = sbuf;
-    request->u.scatter.pack_src_count  = scount;
-    request->u.scatter.pack_src_dtype  = sdtype;
-    ompi_datatype_get_extent(request->u.scatter.pack_src_dtype,
-                             &request->u.scatter.pack_src_lb,
-                             &request->u.scatter.pack_src_extent);
-    ompi_datatype_get_true_extent(request->u.scatter.pack_src_dtype,
-                                  &request->u.scatter.pack_src_true_lb,
-                                  &request->u.scatter.pack_src_true_extent);
+    /* The send arguments are significant only at the root */
+    if (root == request->u.scatter.my_rank) {
+        request->u.scatter.pack_src_buf    = sbuf;
+        request->u.scatter.pack_src_count  = scount;
+        request->u.scatter.pack_src_dtype  = sdtype;
+        ompi_datatype_get_extent(request->u.scatter.pack_src_dtype,
+                                 &request->u.scatter.pack_src_lb,
+                                 &request->u.scatter.pack_src_extent);
+        ompi_datatype_get_true_extent(request->u.scatter.pack_src_dtype,
+                                      &request->u.scatter.pack_src_true_lb,
+                                      &request->u.scatter.pack_src_true_extent);
+    } else {
+        request->u.scatter.pack_src_buf    = NULL;
+        request->u.scatter.pack_src_count  = 0;
+        request->u.scatter.pack_src_dtype  = MPI_DATATYPE_NULL;
+    }
 
     if ((root == request->u.scatter.my_rank) && (rbuf == MPI_IN_PLACE)) {
         request->u.scatter.unpack_dst_buf   = NULL;
