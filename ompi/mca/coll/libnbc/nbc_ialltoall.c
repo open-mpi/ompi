@@ -78,6 +78,11 @@ static int nbc_alltoall_init(const void* sendbuf, size_t sendcount, MPI_Datatype
   int dev_id;
 
   NBC_IN_PLACE(sendbuf, recvbuf, inplace);
+  if (inplace) {
+    /* sendcount and sendtype are not significant with MPI_IN_PLACE */
+    sendtype = recvtype;
+    sendcount = recvcount;
+  }
 
   rank = ompi_comm_rank (comm);
   p = ompi_comm_size (comm);
