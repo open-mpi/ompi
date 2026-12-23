@@ -46,7 +46,7 @@ int mca_coll_acoll_gather_intra(const void *sbuf, size_t scount, struct ompi_dat
     MPI_Status status;
     MPI_Aint sextent, sgap = 0, ssize;
     MPI_Aint rextent = 0;
-    size_t total_recv = 0;
+    size_t total_recv = 0, dsize;
     int sg_cnt, node_cnt;
     int cur_sg, root_sg;
     int cur_node, root_node;
@@ -63,8 +63,17 @@ int mca_coll_acoll_gather_intra(const void *sbuf, size_t scount, struct ompi_dat
     sg_cnt = acoll_module->sg_cnt;
     node_cnt = acoll_module->node_cnt;
     num_nodes = (size + node_cnt - 1) / node_cnt;
+    /* The receive arguments are significant only at the root, and the send
+     * arguments are not significant at a root with MPI_IN_PLACE. */
+    if (rank == root) {
+        ompi_datatype_type_size(rdtype, &dsize);
+        dsize *= rcount;
+    } else {
+        ompi_datatype_type_size(sdtype, &dsize);
+        dsize *= scount;
+    }
     /* For small messages for nodes 8 and above, fall back to normal */
-    if (num_nodes >= 8 && (rcount < 262144)) {
+    if (num_nodes >= 8 && (dsize < 262144)) {
         node_cnt = size;
         sg_cnt = size;
         num_nodes = 1;
@@ -107,8 +116,8 @@ int mca_coll_acoll_gather_intra(const void *sbuf, size_t scount, struct ompi_dat
                 return OMPI_ERR_OUT_OF_RESOURCE;
             }
             wkg = workbuf - sgap;
-            tmprecv = wkg + sextent * (ptrdiff_t) (rcount * (rank - startr));
-            /* local copy to workbuf */
+            /* local copy to workbuf, where a base rank's block comes first */
+            tmprecv = wkg;
             err = ompi_datatype_sndrcv((void *) sbuf, scount, sdtype, tmprecv, scount, sdtype);
             if (MPI_SUCCESS != err) {
 
