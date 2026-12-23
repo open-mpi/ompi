@@ -86,6 +86,34 @@ static inline ucc_datatype_t ompi_dtype_to_ucc_dtype(ompi_datatype_t *dtype)
     return COLL_UCC_DT_UNSUPPORTED;
 }
 
+/*
+ * Describe count elements of dtype at *buf to a collective that only moves
+ * data.  Processes may describe the same data with different datatypes, e.g.
+ * a contiguous derived datatype on some and a predefined one on others, and
+ * all of them must take the same decision to use UCC.  So when the datatype
+ * is not a supported predefined one but its data is contiguous, give UCC the
+ * data as bytes: *ucc_count becomes the number of bytes and *buf the address
+ * of the first one.
+ */
+static inline ucc_datatype_t mca_coll_ucc_data_dtype(ompi_datatype_t *dtype, size_t count,
+                                                     size_t *ucc_count, void **buf)
+{
+    ucc_datatype_t ucc_dt = ompi_dtype_to_ucc_dtype(dtype);
+    size_t size;
+
+    *ucc_count = count;
+    if (COLL_UCC_DT_UNSUPPORTED != ucc_dt) {
+        return ucc_dt;
+    }
+    if (!ompi_datatype_is_contiguous_memory_layout(dtype, count)) {
+        return COLL_UCC_DT_UNSUPPORTED;
+    }
+    ompi_datatype_type_size(dtype, &size);
+    *ucc_count = count * size;
+    *buf = (char *) *buf + dtype->super.true_lb;
+    return UCC_DT_UINT8;
+}
+
 static ucc_reduction_op_t ompi_op_to_ucc_op_map[OMPI_OP_BASE_FORTRAN_OP_MAX + 1] = {
    COLL_UCC_OP_UNSUPPORTED,     /* OMPI_OP_BASE_FORTRAN_NULL = 0 */
    UCC_OP_MAX,                  /* OMPI_OP_BASE_FORTRAN_MAX */
