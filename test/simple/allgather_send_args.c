@@ -18,8 +18,10 @@
  * nodes or without coll/tuned, some or all tests also passed before the
  * fixes, and gather and scatter only failed with the rules.  The alltoall
  * tests also exercise other components, e.g. coll/acoll with an odd number
- * of processes, or coll/monitoring.  A call that hangs is stopped after 60
- * seconds.
+ * of processes, or coll/monitoring.  The recv_types test needs coll/han on
+ * several nodes, with processes mapped by node and
+ * --mca coll_han_use_allgather_algorithm simple.  A call that hangs is
+ * stopped after 60 seconds.
  *
  *   allgather_send_args [<name>]         use the default decisions
  *   allgather_send_args rules [<name>]   use the decisions of coll/tuned that
@@ -189,6 +191,38 @@ static void test_types(void)
     free(displs);
 }
 
+/* The processes receive the same data with different datatypes: process 0
+ * as one block of n ints, process 1 as n ints spaced out in memory, and the
+ * others as n MPI_INT. */
+static void test_recv_types(void)
+{
+    const int n = 262144;
+    int *sendbuf = new_sendbuf(n), *recvbuf = malloc(2 * (size_t) n * size * sizeof(int));
+    int count = n, stride = 1, bad = 0;
+    MPI_Datatype block, spaced, type = MPI_INT;
+
+    MPI_Type_contiguous(n, MPI_INT, &block);
+    MPI_Type_commit(&block);
+    MPI_Type_create_resized(MPI_INT, 0, 2 * sizeof(int), &spaced);
+    MPI_Type_commit(&spaced);
+    if (0 == rank) {
+        type = block;
+        count = 1;
+    } else if (1 == rank) {
+        type = spaced;
+        stride = 2;
+    }
+    MPI_Allgather(sendbuf, n, MPI_INT, recvbuf, count, type, MPI_COMM_WORLD);
+    MPI_Type_free(&block);
+    MPI_Type_free(&spaced);
+    for (int i = 0; i < n * size; ++i) {
+        bad += (i != recvbuf[stride * i]);
+    }
+    report("recv_types", bad);
+    free(sendbuf);
+    free(recvbuf);
+}
+
 /* The send count and datatype are ignored at a root with MPI_IN_PLACE. */
 static void test_gather(void)
 {
@@ -349,6 +383,7 @@ int main(int argc, char *argv[])
         const char *name;
         void (*fn)(void);
     } tests[] = {{"pairs", test_pairs}, {"in_place", test_in_place}, {"types", test_types},
+                 {"recv_types", test_recv_types},
                  {"gather", test_gather}, {"scatter", test_scatter},
                  {"alltoall", test_alltoall}, {"ialltoall", test_ialltoall},
                  {"alltoallv", test_alltoallv}, {"alltoallw", test_alltoallw},

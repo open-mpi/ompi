@@ -856,11 +856,14 @@ mca_coll_han_allgather_intra_simple(const void *sbuf, size_t scount,
      * enough that pipeline/mapbycore benefit outweighs setup overhead.
      * With MIN_PIPELINE_FRAGS=4, the threshold ensures at least 4
      * fragments worth of data, so the pipeline has enough stages to
-     * overlap igather and ibcast effectively. */
+     * overlap igather and ibcast effectively.  Processes may describe
+     * their blocks with different datatypes, so measure them in bytes for
+     * all of them to take the same path. */
     size_t frag_size = mca_coll_han_component.han_fragment_size;
-    ptrdiff_t rextent_check;
-    ompi_datatype_type_extent(rdtype, &rextent_check);
-    size_t gathered_size = (size_t)rcount * (size_t)low_size * (size_t)rextent_check;
+    size_t rtype_size;
+    ompi_datatype_type_size(rdtype, &rtype_size);
+    size_t block_bytes = rcount * rtype_size;
+    size_t gathered_size = block_bytes * (size_t)low_size;
     if (frag_size == 0 || gathered_size <= (HAN_MIN_PIPELINE_FRAGS * frag_size)) {
         /*
          * Simple path: gather to tmp_buf, allgather between leaders,
@@ -973,50 +976,83 @@ mca_coll_han_allgather_intra_simple(const void *sbuf, size_t scount,
         /*
          * Freelist path: uses pre-allocated buffers and mapbycore/pipeline
          * optimizations for large messages.
+         *
+         * The fragments must be the same on all processes, whatever datatype
+         * each one uses, so run it in place on bytes: in rbuf when its data
+         * is contiguous, else in a packed copy of it.
          */
-        ptrdiff_t rextent;
+        struct ompi_datatype_t *byte_type = &ompi_mpi_byte.dt;
+        struct ompi_datatype_t *packed_type = &ompi_mpi_packed.dt;
+        size_t w_size = (size_t)ompi_comm_size(comm);
+        char *packed = NULL, *bytes;
         size_t frag_count;
         size_t num_frags;
         size_t max_elems;
+        int rc = OMPI_SUCCESS;
 
-        ompi_datatype_type_extent(rdtype, &rextent);
-
-        if (MPI_IN_PLACE == sbuf) {
-            scount = rcount;
-            sdtype = rdtype;
+        if (ompi_datatype_is_contiguous_memory_layout(rdtype, rcount * w_size)) {
+            bytes = (char *)rbuf + rdtype->super.true_lb;
+        } else {
+            packed = malloc(block_bytes * w_size);
+            if (NULL == packed) {
+                return OMPI_ERR_OUT_OF_RESOURCE;
+            }
+            bytes = packed;
+        }
+        if (MPI_IN_PLACE != sbuf) {
+            rc = ompi_datatype_sndrcv(sbuf, scount, sdtype,
+                                      bytes + w_rank * block_bytes, block_bytes, packed_type);
+        } else if (NULL != packed) {
+            ptrdiff_t rlb, rext;
+            ompi_datatype_get_extent(rdtype, &rlb, &rext);
+            rc = ompi_datatype_sndrcv((char *)rbuf + (ptrdiff_t)w_rank * (ptrdiff_t)rcount * rext,
+                                      rcount, rdtype,
+                                      bytes + w_rank * block_bytes, block_bytes, packed_type);
+        }
+        if (MPI_SUCCESS != rc) {
+            free(packed);
+            return rc;
         }
 
-        /* Compute per-fragment element count */
-        frag_count = rcount;
-        if (frag_size > 0 && rextent > 0) {
-            max_elems = frag_size / ((size_t)low_size * (size_t)rextent);
+        /* Compute per-fragment byte count */
+        frag_count = block_bytes;
+        if (frag_size > 0) {
+            max_elems = frag_size / (size_t)low_size;
             if (max_elems < 1) max_elems = 1;
-            if (max_elems < rcount) frag_count = max_elems;
+            if (max_elems < block_bytes) frag_count = max_elems;
         }
-        num_frags = (rcount + frag_count - 1) / frag_count;
+        num_frags = (block_bytes + frag_count - 1) / frag_count;
 
         if (han_module->is_mapbycore) {
-            return han_allgather_mapbycore(sbuf, scount, sdtype, rbuf, rcount,
-                rdtype, up_comm, low_comm, w_rank, low_rank, up_rank,
+            rc = han_allgather_mapbycore(MPI_IN_PLACE, block_bytes, byte_type, bytes,
+                block_bytes, byte_type, up_comm, low_comm, w_rank, low_rank, up_rank,
                 low_size, up_size, root_low_rank);
         } else if (num_frags == 1) {
-            return han_allgather_single_frag(sbuf, scount, sdtype, rbuf, rcount,
-                rdtype, han_module, up_comm, low_comm, comm,
+            rc = han_allgather_single_frag(MPI_IN_PLACE, block_bytes, byte_type, bytes,
+                block_bytes, byte_type, han_module, up_comm, low_comm, comm,
                 w_rank, low_rank, up_rank, low_size, up_size,
                 root_low_rank, frag_size, topo);
         } else {
-            int rc = han_allgather_pipeline(sbuf, scount, sdtype, rbuf, rcount,
-                rdtype, han_module, up_comm, low_comm,
+            rc = han_allgather_pipeline(MPI_IN_PLACE, block_bytes, byte_type, bytes,
+                block_bytes, byte_type, han_module, up_comm, low_comm,
                 w_rank, low_rank, low_size, up_size,
                 root_low_rank, frag_size, frag_count, num_frags, topo);
             if (OMPI_ERR_NOT_SUPPORTED == rc) {
-                return han_allgather_single_frag(sbuf, scount, sdtype, rbuf, rcount,
-                    rdtype, han_module, up_comm, low_comm, comm,
+                rc = han_allgather_single_frag(MPI_IN_PLACE, block_bytes, byte_type, bytes,
+                    block_bytes, byte_type, han_module, up_comm, low_comm, comm,
                     w_rank, low_rank, up_rank, low_size, up_size,
                     root_low_rank, frag_size, topo);
             }
-            return rc;
         }
+
+        if (NULL != packed) {
+            if (OMPI_SUCCESS == rc) {
+                rc = ompi_datatype_sndrcv(packed, block_bytes * w_size, packed_type,
+                                          rbuf, rcount * w_size, rdtype);
+            }
+            free(packed);
+        }
+        return rc;
     }
 
     return OMPI_SUCCESS;
