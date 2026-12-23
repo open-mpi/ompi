@@ -303,6 +303,43 @@ static void test_alltoallw(void)
     free(types);
 }
 
+/* Process 0 describes no data as one element of an empty datatype, the
+ * others as 0 MPI_INT.  All must return without exchanging anything. */
+static void test_empty(void)
+{
+    const int n = 4;
+    int sendbuf[4] = {0, 0, 0, 0}, *recvbuf = new_recvbuf(n), bad = 0;
+    int *counts = malloc(size * sizeof(int)), *displs = calloc(size, sizeof(int));
+    int count = (0 == rank) ? 1 : 0;
+    MPI_Datatype empty, type;
+    MPI_Request req;
+
+    MPI_Type_contiguous(0, MPI_INT, &empty);
+    MPI_Type_commit(&empty);
+    type = (0 == rank) ? empty : MPI_INT;
+    for (int i = 0; i < size; ++i) {
+        counts[i] = count;
+    }
+    MPI_Allgather(sendbuf, count, type, recvbuf, count, type, MPI_COMM_WORLD);
+    MPI_Allgatherv(sendbuf, count, type, recvbuf, counts, displs, type, MPI_COMM_WORLD);
+    MPI_Gather(sendbuf, count, type, recvbuf, count, type, 0, MPI_COMM_WORLD);
+    MPI_Scatter(recvbuf, count, type, sendbuf, count, type, 0, MPI_COMM_WORLD);
+    MPI_Ialltoall(MPI_IN_PLACE, 0, MPI_DATATYPE_NULL, recvbuf, count, type,
+                  MPI_COMM_WORLD, &req);
+    MPI_Wait(&req, MPI_STATUS_IGNORE);
+    MPI_Type_free(&empty);
+    for (int i = 0; i < n * size; ++i) {
+        bad += (-1 != recvbuf[i]);
+    }
+    for (int i = 0; i < n; ++i) {
+        bad += (0 != sendbuf[i]);
+    }
+    report("empty", bad);
+    free(recvbuf);
+    free(counts);
+    free(displs);
+}
+
 int main(int argc, char *argv[])
 {
     const char *only = (argc > 1) ? argv[1] : NULL;
@@ -314,7 +351,8 @@ int main(int argc, char *argv[])
     } tests[] = {{"pairs", test_pairs}, {"in_place", test_in_place}, {"types", test_types},
                  {"gather", test_gather}, {"scatter", test_scatter},
                  {"alltoall", test_alltoall}, {"ialltoall", test_ialltoall},
-                 {"alltoallv", test_alltoallv}, {"alltoallw", test_alltoallw}};
+                 {"alltoallv", test_alltoallv}, {"alltoallw", test_alltoallw},
+                 {"empty", test_empty}};
 
     if (with_rules) {
         use_rules(filename);
