@@ -48,6 +48,7 @@
 #include "opal/util/proc.h"
 #include "opal/util/show_help.h"
 #include "opal/util/string_copy.h"
+#include "opal/mca/base/mca_base_ini.h"
 #include "opal/mca/hwloc/base/base.h"
 #include "opal/mca/pmix/base/base.h"
 #include "opal/mca/threads/tsd.h"
@@ -781,7 +782,29 @@ int ompi_rte_init(int *pargc, char ***pargv)
                                    &pname, &u32ptr, PMIX_UINT32);
     if (PMIX_SUCCESS == rc) {
         opal_process_info.num_local_peers = u32 - 1;  // want number besides ourselves
+        (void) mca_base_ini_key_register_number("ppn", u32);
+    } else {
+        /* Not known: without a value, the conditions on it are false
+           (a value that the environment of mpirun gave is kept) */
+        (void) mca_base_ini_key_register_unavailable("ppn", MCA_BASE_INI_KEY_NUMBER);
     }
+
+    /* Tell the conditional MCA parameter files (INI format) what PMIx
+     * knows.  The sections that depend on it are decided now, so that
+     * the parameters that are registered from this point on (the
+     * components of the pml, btl, coll, ... frameworks) see their
+     * values.  The value of a key never changes: what the environment
+     * of mpirun told earlier (ppn, job_size) is kept. */
+    (void) mca_base_ini_key_register_number("job_size", opal_process_info.num_procs);
+    OPAL_MODEX_RECV_VALUE_OPTIONAL(rc, PMIX_NUM_NODES,
+                                   &pname, &u32ptr, PMIX_UINT32);
+    if (PMIX_SUCCESS == rc) {
+        (void) mca_base_ini_key_register_number("nnodes", u32);
+    } else {
+        (void) mca_base_ini_key_register_unavailable("nnodes", MCA_BASE_INI_KEY_NUMBER);
+    }
+    mca_base_ini_keys_publish();
+    opal_hwloc_base_publish_ini_keys();
 
     /* retrieve temp directories info */
     val = NULL;

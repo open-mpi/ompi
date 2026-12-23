@@ -137,3 +137,12 @@ The following environment variable was not found in the environment:
 An invalid value was supplied for an MCA variable "mca_base_env_list_delimiter".
 The "mca_base_env_list" variable will be ignored.
   Value:     %s
+#
+[ini-problem]
+WARNING: A problem was found in an MCA parameter file in INI format.
+The affected line, section or file was ignored.
+
+  Location:      %s
+  Included from: %s
+  Problem:       %s
+  Text:          %s

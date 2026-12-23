@@ -74,6 +74,9 @@ CHAR        [A-Za-z0-9_\-\.]
 <comment>"*"+"/"    { BEGIN(INITIAL); /* Done with Block Comment */
                       return OPAL_UTIL_KEYVAL_PARSE_NEWLINE; }
 
+^{WHITE}*"["[^\n]*   { /* The header of a section, as written (the parser checks it) */
+                      return OPAL_UTIL_KEYVAL_PARSE_SECTION; }
+
 {WHITE}*"="{WHITE}* { BEGIN(VALUE); return OPAL_UTIL_KEYVAL_PARSE_EQUAL; }
 {WHITE}+            ; /* whitespace */
 {CHAR}+             { return OPAL_UTIL_KEYVAL_PARSE_SINGLE_WORD; }

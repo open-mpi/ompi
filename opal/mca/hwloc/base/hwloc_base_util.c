@@ -51,6 +51,7 @@
 #endif
 
 #include "opal/constants.h"
+#include "opal/mca/base/mca_base_ini.h"
 #include "opal/mca/pmix/pmix-internal.h"
 #include "opal/mca/threads/tsd.h"
 #include "opal/runtime/opal.h"
@@ -187,6 +188,44 @@ static void opal_hwloc_base_set_local_cpuset(void)
             hwloc_bitmap_copy(opal_hwloc_my_cpuset, root->cpuset);
         }
     }
+}
+
+/* Register a count of hwloc objects.  hwloc reports 0 if there is no
+   such object, and a negative number if the level is not unique: the
+   key has no value then, which makes the conditions that use it false
+   instead of leaving them waiting for a value that will never come. */
+static void publish_ini_count(const char *name, int count)
+{
+    if (count > 0) {
+        (void) mca_base_ini_key_register_number(name, count);
+    } else {
+        (void) mca_base_ini_key_register_unavailable(name, MCA_BASE_INI_KEY_NUMBER);
+    }
+}
+
+void opal_hwloc_base_publish_ini_keys(void)
+{
+    int sockets = 0, numa_nodes = 0, cores = 0;
+
+    /* Loading the topology is not free: only do it if a section of the
+       conditional MCA parameter files (INI format) refers to what it tells */
+    if (!mca_base_ini_key_wanted("sockets") && !mca_base_ini_key_wanted("numa_nodes")
+        && !mca_base_ini_key_wanted("cores")) {
+        return;
+    }
+
+    /* If the topology cannot be loaded, the keys have no value: they
+       are registered as such below */
+    if (OPAL_SUCCESS == opal_hwloc_base_get_topology() && NULL != opal_hwloc_topology) {
+        sockets = hwloc_get_nbobjs_by_type(opal_hwloc_topology, HWLOC_OBJ_PACKAGE);
+        numa_nodes = hwloc_get_nbobjs_by_type(opal_hwloc_topology, HWLOC_OBJ_NUMANODE);
+        cores = hwloc_get_nbobjs_by_type(opal_hwloc_topology, HWLOC_OBJ_CORE);
+    }
+    publish_ini_count("sockets", sockets);
+    publish_ini_count("numa_nodes", numa_nodes);
+    publish_ini_count("cores", cores);
+
+    mca_base_ini_keys_publish();
 }
 
 int opal_hwloc_base_get_topology(void)

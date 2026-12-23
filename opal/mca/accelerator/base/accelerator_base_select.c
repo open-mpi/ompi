@@ -33,6 +33,7 @@
 #include "opal/class/opal_list.h"
 #include "opal/constants.h"
 #include "opal/mca/base/base.h"
+#include "opal/mca/base/mca_base_ini.h"
 #include "opal/mca/mca.h"
 #include "opal/util/output.h"
 #include "opal/util/show_help.h"
@@ -45,6 +46,7 @@ typedef struct accelerator_list_item_t {
 } accelerator_list_item_t;
 
 static void multiple_accelerators_found_help_message(opal_list_t *components);
+static void accelerator_publish_ini_keys(void);
 
 int opal_accelerator_base_select(void)
 {
@@ -157,7 +159,103 @@ int opal_accelerator_base_select(void)
     OBJ_DESTRUCT(&ordered_list);
     OBJ_DESTRUCT(&initialized_list);
 
+    accelerator_publish_ini_keys();
+
     return OPAL_SUCCESS;
+}
+
+/*
+ * Tell the conditional MCA parameter files (INI format) what was
+ * selected, so that sections such as "[accelerator == cuda]" or
+ * "[accelerator_model == h100]" can be evaluated.  The parameters
+ * that were registered before this point (the ones of the
+ * accelerator components, for instance) have read their value
+ * already.
+ */
+/* PCI vendor of the devices that a component drives (0: unknown) */
+static unsigned int accelerator_component_vendor(const char *name)
+{
+    if (0 == strcmp(name, "cuda")) {
+        return 0x10de;
+    }
+    if (0 == strcmp(name, "rocm")) {
+        return 0x1002;
+    }
+    if (0 == strcmp(name, "ze")) {
+        return 0x8086;
+    }
+    return 0;
+}
+
+static void accelerator_publish_ini_keys(void)
+{
+    const char *name = opal_accelerator_base_selected_component.base_version.mca_component_name;
+    int num_devices = 0;
+    unsigned int vendor_id = 0, device_id = 0;
+    bool have_ids = false;
+    const char *model = NULL;
+
+    /* Nobody refers to these keys: do not query the devices */
+    if (!mca_base_ini_key_wanted("accelerator")) {
+        return;
+    }
+
+    (void) mca_base_ini_key_register_string("accelerator", name);
+
+    if (NULL != opal_accelerator.num_devices) {
+        if (OPAL_SUCCESS != opal_accelerator.num_devices(&num_devices) || num_devices < 0) {
+            num_devices = 0;
+        }
+    }
+
+    /* The accelerator interface does not give the model: find it
+       from the PCI identifiers of the first device */
+    if (num_devices > 0 && NULL != opal_accelerator.get_device_pci_attr) {
+        opal_accelerator_pci_attr_t attr;
+
+        if (OPAL_SUCCESS == opal_accelerator.get_device_pci_attr(0, &attr)
+            && OPAL_SUCCESS
+                   == mca_base_ini_pci_ids(attr.domain_id, attr.bus_id, attr.device_id,
+                                           attr.function_id, &vendor_id, &device_id)) {
+            have_ids = true;
+        }
+    }
+
+    /* Some components (cuda) only know their devices once the
+       application has initialized the runtime library, which has not
+       happened yet in most processes.  Then, look at the hardware of
+       the vendor of the component. */
+    if (0 != strcmp(name, "null") && !have_ids) {
+        unsigned int component_vendor = accelerator_component_vendor(name);
+        unsigned int first_device_id = 0;
+        int count = 0;
+
+        if (0 != component_vendor
+            && OPAL_SUCCESS
+                   == mca_base_ini_pci_accelerators(component_vendor, &count, &first_device_id)) {
+            vendor_id = component_vendor;
+            device_id = first_device_id;
+            have_ids = true;
+        }
+    }
+
+    if (have_ids) {
+        (void) mca_base_ini_key_register_number("accelerator_pci_vendor", vendor_id);
+        (void) mca_base_ini_key_register_number("accelerator_pci_device", device_id);
+        model = mca_base_ini_accelerator_model(vendor_id, device_id);
+    } else {
+        /* The identifiers are not known (no accelerator, or no sysfs):
+           register the keys without a value, so that the conditions that
+           use them are false instead of waiting for a value that will
+           never come */
+        (void) mca_base_ini_key_register_unavailable("accelerator_pci_vendor",
+                                                     MCA_BASE_INI_KEY_NUMBER);
+        (void) mca_base_ini_key_register_unavailable("accelerator_pci_device",
+                                                     MCA_BASE_INI_KEY_NUMBER);
+    }
+    (void) mca_base_ini_key_register_string("accelerator_model", model);
+
+    mca_base_ini_keys_publish();
 }
 
 static void multiple_accelerators_found_help_message(opal_list_t *components)

@@ -50,6 +50,7 @@
 #include "opal/include/opal_stdint.h"
 #include "opal/mca/base/mca_base_alias.h"
 #include "opal/mca/base/mca_base_event.h"
+#include "opal/mca/base/mca_base_ini.h"
 #include "opal/mca/base/mca_base_vari.h"
 #include "opal/mca/installdirs/installdirs.h"
 #include "opal/mca/mca.h"
@@ -238,6 +239,11 @@ static char *append_filename_to_list(const char *filename)
 
     /* *#@*? */
     return NULL;
+}
+
+const char *mca_base_var_intern_filename(const char *filename)
+{
+    return append_filename_to_list(filename);
 }
 
 void mca_base_tool_lock(void)
@@ -598,6 +604,15 @@ int mca_base_var_cache_files(bool rel_path_search)
     }
     read_files(mca_base_envar_files, &mca_base_envar_file_values, ',');
 
+    /* Read the INI files (if any).  This has to happen after the
+       classic files, so that the list of INI files can itself be set
+       in one of them and so that the values of the INI files take
+       precedence over theirs. */
+    ret = mca_base_ini_init(&mca_base_var_file_values);
+    if (0 > ret) {
+        return ret;
+    }
+
     if (0 == access(mca_base_var_override_file, F_OK)) {
         read_files(mca_base_var_override_file, &mca_base_var_override_values, OPAL_ENV_SEP);
     }
@@ -636,6 +651,35 @@ int mca_base_var_get_value(int vari, const void *value, mca_base_var_source_t *s
 
     if (NULL != source_file) {
         *source_file = mca_base_var_source_file(var);
+    }
+
+    return OPAL_SUCCESS;
+}
+
+int mca_base_var_get_source_location(int vari, const char **source_file, int *source_lineno)
+{
+    mca_base_var_t *var;
+    mca_base_var_file_value_t *fv;
+    int ret;
+
+    ret = var_get(vari, &var, true);
+    if (OPAL_SUCCESS != ret) {
+        return ret;
+    }
+
+    if (!VAR_IS_VALID(var[0])) {
+        return OPAL_ERR_NOT_FOUND;
+    }
+
+    if (NULL != source_file) {
+        *source_file = mca_base_var_source_file(var);
+    }
+
+    if (NULL != source_lineno) {
+        fv = (mca_base_var_file_value_t *) var->mbv_file_value;
+        /* The line is only known for the values that were read from
+           a file by the MCA parameter file parsers */
+        *source_lineno = (NULL != fv && NULL == var->mbv_source_file) ? fv->mbvfv_lineno : 0;
     }
 
     return OPAL_SUCCESS;
@@ -1214,6 +1258,9 @@ static void mca_base_var_finalize(void)
     int size, i;
 
     if (mca_base_var_initialized) {
+        /* The INI files refer to the list of file values that is released below */
+        mca_base_ini_finalize();
+
         size = opal_pointer_array_get_size(&mca_base_vars);
         for (i = 0; i < size; ++i) {
             object = opal_pointer_array_get_item(&mca_base_vars, i);
@@ -2050,6 +2097,8 @@ static void fv_destructor(mca_base_var_file_value_t *f)
     if (NULL != f->mbvfv_value) {
         free(f->mbvfv_value);
     }
+    free(f->mbvfv_section);
+    free(f->mbvfv_included_from);
     /* the file name is stored in mca_*/
     fv_constructor(f);
 }
@@ -2064,7 +2113,27 @@ static char *source_name(mca_base_var_t *var)
         int rc;
 
         if (fv) {
-            rc = opal_asprintf(&ret, "file (%s:%d)", fv->mbvfv_file, fv->mbvfv_lineno);
+            if (NULL != fv->mbvfv_section || NULL != fv->mbvfv_included_from) {
+                /* Value read from an INI file: also report the section
+                   and the include chain */
+                char *section = NULL, *included_from = NULL;
+
+                if (NULL != fv->mbvfv_section) {
+                    (void) opal_asprintf(&section, ", section \"%s\" at line %d",
+                                         fv->mbvfv_section, fv->mbvfv_section_lineno);
+                }
+                if (NULL != fv->mbvfv_included_from) {
+                    (void) opal_asprintf(&included_from, ", included from %s",
+                                         fv->mbvfv_included_from);
+                }
+                rc = opal_asprintf(&ret, "file (%s:%d%s%s)", fv->mbvfv_file, fv->mbvfv_lineno,
+                                   (NULL != section) ? section : "",
+                                   (NULL != included_from) ? included_from : "");
+                free(section);
+                free(included_from);
+            } else {
+                rc = opal_asprintf(&ret, "file (%s:%d)", fv->mbvfv_file, fv->mbvfv_lineno);
+            }
         } else {
             rc = opal_asprintf(&ret, "file (%s)", var->mbv_source_file);
         }
