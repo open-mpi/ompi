@@ -36,7 +36,8 @@ AC_DEFUN([MCA_opal_dl_dlopen_CONFIG],[
               [opal_dl_dlopen_happy=no])
 
     AS_IF([test "$opal_dl_dlopen_happy" = "yes"],
-          [$1],
+          [dl_dlopen_WRAPPER_EXTRA_LIBS="$opal_dl_dlopen_LIBS"
+           $1],
           [$2])
 
     AC_SUBST(opal_dl_dlopen_LIBS)
