@@ -383,8 +383,9 @@ int mca_coll_han_allgather_uag_task(void *task_args)
             reorder_rbuf = reorder_buf - rgap;
         }
 
-        /* Inter node allgather */
-        t->up_comm->c_coll->coll_allgather((char *) t->sbuf, t->scount * low_size, t->sdtype,
+        /* Inter node allgather, from the buffer gathered with the receive
+         * arguments */
+        t->up_comm->c_coll->coll_allgather((char *) t->sbuf, t->rcount * low_size, t->rdtype,
                                            reorder_rbuf, t->rcount * low_size, t->rdtype,
                                            t->up_comm, t->up_comm->c_coll->coll_allgather_module);
 
@@ -640,6 +641,18 @@ han_allgather_pipeline(const void *sbuf, size_t scount,
         return OMPI_ERR_NOT_SUPPORTED;
     }
 
+    /* The fragments are described with the receive arguments, which may
+     * differ from the send arguments: copy the local block to rbuf and
+     * proceed as with MPI_IN_PLACE. */
+    if (MPI_IN_PLACE != sbuf) {
+        int err = ompi_datatype_sndrcv((void *)sbuf, scount, sdtype,
+                                       (char *)rbuf + (ptrdiff_t)w_rank * (ptrdiff_t)rcount * rext,
+                                       rcount, rdtype);
+        if (MPI_SUCCESS != err) {
+            return err;
+        }
+    }
+
     /* Allocate double-buffered reorder buffers */
     char *frag_reorder[2] = {NULL, NULL};
     opal_free_list_item_t *frag_reorder_item[2] = {NULL, NULL};
@@ -714,31 +727,22 @@ han_allgather_pipeline(const void *sbuf, size_t scount,
                 }
                 return OMPI_ERR_OUT_OF_RESOURCE;
             }
-            if (MPI_IN_PLACE == sbuf) {
-                char *my_data = ((char*)rbuf)
-                    + ((ptrdiff_t)w_rank * (ptrdiff_t)rcount + (ptrdiff_t)frag_offset) * rext;
-                ompi_datatype_copy_content_same_ddt(rdtype, this_count,
-                    gather_buf, my_data);
-            }
+            char *my_data = ((char*)rbuf)
+                + ((ptrdiff_t)w_rank * (ptrdiff_t)rcount + (ptrdiff_t)frag_offset) * rext;
+            ompi_datatype_copy_content_same_ddt(rdtype, this_count,
+                gather_buf, my_data);
         }
 
         /* ALL ranks: blocking low_comm gather — SYNC POINT */
-        if (MPI_IN_PLACE == sbuf) {
-            if (low_rank == root_low_rank) {
-                low_comm->c_coll->coll_gather(MPI_IN_PLACE, this_count, rdtype,
-                    gather_buf, this_count, rdtype, root_low_rank,
-                    low_comm, low_comm->c_coll->coll_gather_module);
-            } else {
-                char *my_data = ((char*)rbuf)
-                    + ((ptrdiff_t)w_rank * (ptrdiff_t)rcount + (ptrdiff_t)frag_offset) * rext;
-                low_comm->c_coll->coll_gather(my_data, this_count, rdtype,
-                    NULL, this_count, rdtype, root_low_rank,
-                    low_comm, low_comm->c_coll->coll_gather_module);
-            }
-        } else {
-            low_comm->c_coll->coll_gather(
-                (char *)sbuf + (ptrdiff_t)frag_offset * rext, this_count, sdtype,
+        if (low_rank == root_low_rank) {
+            low_comm->c_coll->coll_gather(MPI_IN_PLACE, this_count, rdtype,
                 gather_buf, this_count, rdtype, root_low_rank,
+                low_comm, low_comm->c_coll->coll_gather_module);
+        } else {
+            char *my_data = ((char*)rbuf)
+                + ((ptrdiff_t)w_rank * (ptrdiff_t)rcount + (ptrdiff_t)frag_offset) * rext;
+            low_comm->c_coll->coll_gather(my_data, this_count, rdtype,
+                NULL, this_count, rdtype, root_low_rank,
                 low_comm, low_comm->c_coll->coll_gather_module);
         }
 
@@ -932,8 +936,9 @@ mca_coll_han_allgather_intra_simple(const void *sbuf, size_t scount,
                 reorder_buf_start = reorder_buf - rgap;
             }
 
-            /* 2a. inter node allgather */
-            up_comm->c_coll->coll_allgather(tmp_buf_start, scount*low_size, sdtype,
+            /* 2a. inter node allgather, from the buffer gathered with the
+             * receive arguments */
+            up_comm->c_coll->coll_allgather(tmp_buf_start, rcount*low_size, rdtype,
                                             reorder_buf_start, rcount*low_size, rdtype,
                                             up_comm, up_comm->c_coll->coll_allgather_module);
 

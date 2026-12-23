@@ -687,6 +687,8 @@ static int decide_to_use_smsc_alg(
                 "Continue with SMSC? ==> no.\n");
         }
         *use_smsc = 0;
+        /* the send arguments used below are not significant */
+        return OMPI_SUCCESS;
    }
 
     /* some magic in the count: if we pick 1, need_buffers() might not be
