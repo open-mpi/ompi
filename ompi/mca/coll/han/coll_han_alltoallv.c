@@ -817,7 +817,7 @@ int mca_coll_han_alltoallv_using_smsc(
 
     int w_size = ompi_comm_size(comm);
 
-    int use_smsc;
+    int use_smsc = 0;
     if (sbuf == MPI_IN_PLACE) {
         return han_module->previous_alltoallv(sbuf, scounts, sdispls, sdtype, rbuf, rcounts, rdispls, rdtype,
                                              comm, han_module->previous_alltoallv_module);
