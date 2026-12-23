@@ -60,7 +60,7 @@ PROTOTYPE ERROR_CLASS gather(BUFFER_CONST sendbuf, COUNT sendcount, DATATYPE sen
                 ompi_datatype_type_extent(recvtype, &ext);
                 if (MPI_IN_PLACE == sendbuf) {
                   memchecker_call(&opal_memchecker_base_isdefined,
-                                  (char *)(recvbuf)+rank*ext,
+                                  (char *)(recvbuf)+rank*recvcount*ext,
                                   recvcount, recvtype);
                 } else {
                     memchecker_datatype(sendtype);
