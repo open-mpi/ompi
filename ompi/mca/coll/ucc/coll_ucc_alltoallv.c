@@ -38,9 +38,10 @@ mca_coll_ucc_alltoallv_init_common(const void *sbuf, ompi_count_array_t scounts,
         goto fallback;
     }
 
-    /* Assumes that send counts/displs and recv counts/displs are both 32-bit or both 64-bit */
-    flags = (ompi_count_array_is_64bit(scounts) ? UCC_COLL_ARGS_FLAG_COUNT_64BIT : 0) |
-            (ompi_disp_array_is_64bit(sdisps) ? UCC_COLL_ARGS_FLAG_DISPLACEMENTS_64BIT : 0) |
+    /* Assumes that send counts/displs and recv counts/displs are both 32-bit
+     * or both 64-bit. Only the receive ones are significant with MPI_IN_PLACE. */
+    flags = (ompi_count_array_is_64bit(rcounts) ? UCC_COLL_ARGS_FLAG_COUNT_64BIT : 0) |
+            (ompi_disp_array_is_64bit(rdisps) ? UCC_COLL_ARGS_FLAG_DISPLACEMENTS_64BIT : 0) |
             (is_inplace ? UCC_COLL_ARGS_FLAG_IN_PLACE : 0) |
             (persistent ? UCC_COLL_ARGS_FLAG_PERSISTENT : 0);
 
