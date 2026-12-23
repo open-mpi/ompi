@@ -32,13 +32,15 @@ AC_DEFUN([MCA_ompi_common_ubcl_CONFIG],[
     # An mca parameter is exposed to select a specific UBCL path that is dlopen
     # at runtime.
     AS_IF([test "$compile_mode" = "dso"],
-          [common_ubcl_LDFLAGS=""],
+          [ompi_common_ubcl_LDFLAGS=""],
           [AC_MSG_WARN([Only DSO mode of common/ubcl is tested (see --enable-mca-dso)])])
 
     AC_REQUIRE([MCA_opal_common_ubcl_CONFIG])
 
     AS_IF([test "$common_ubcl_happy" = "yes"],
-          [$1],
+          [common_ubcl_WRAPPER_EXTRA_LDFLAGS="$ompi_common_ubcl_LDFLAGS"
+           common_ubcl_WRAPPER_EXTRA_LIBS="$ompi_common_ubcl_LIBS"
+           $1],
           [$2])
 
     # substitute in the things needed to build ubcl
