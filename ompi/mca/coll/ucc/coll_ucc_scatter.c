@@ -24,17 +24,14 @@ mca_coll_ucc_scatter_init_common(const void *sbuf, size_t scount,
     bool is_inplace = (MPI_IN_PLACE == rbuf);
     int comm_rank = ompi_comm_rank(ucc_module->comm);
     int comm_size = ompi_comm_size(ucc_module->comm);
+    void *ucc_sbuf = (void *) sbuf, *ucc_rbuf = rbuf;
+    size_t ucc_scount = scount * comm_size, ucc_rcount = rcount;
     uint64_t flags = 0;
 
     if (comm_rank == root) {
-        if (!(is_inplace || ompi_datatype_is_contiguous_memory_layout(rdtype, rcount)) ||
-            !ompi_datatype_is_contiguous_memory_layout(sdtype, scount * comm_size)) {
-            goto fallback;
-        }
-
-        ucc_sdt = ompi_dtype_to_ucc_dtype(sdtype);
+        ucc_sdt = mca_coll_ucc_data_dtype(sdtype, scount * comm_size, &ucc_scount, &ucc_sbuf);
         if (!is_inplace) {
-            ucc_rdt = ompi_dtype_to_ucc_dtype(rdtype);
+            ucc_rdt = mca_coll_ucc_data_dtype(rdtype, rcount, &ucc_rcount, &ucc_rbuf);
         }
 
         if ((COLL_UCC_DT_UNSUPPORTED == ucc_sdt) ||
@@ -45,11 +42,7 @@ mca_coll_ucc_scatter_init_common(const void *sbuf, size_t scount,
             goto fallback;
         }
     } else {
-        if (!ompi_datatype_is_contiguous_memory_layout(rdtype, rcount)) {
-            goto fallback;
-        }
-
-        ucc_rdt = ompi_dtype_to_ucc_dtype(rdtype);
+        ucc_rdt = mca_coll_ucc_data_dtype(rdtype, rcount, &ucc_rcount, &ucc_rbuf);
         if (COLL_UCC_DT_UNSUPPORTED == ucc_rdt) {
             UCC_VERBOSE(5, "ompi_datatype is not supported: dtype = %s",
                         rdtype->super.name);
@@ -66,14 +59,14 @@ mca_coll_ucc_scatter_init_common(const void *sbuf, size_t scount,
         .coll_type = UCC_COLL_TYPE_SCATTER,
         .root      = root,
         .src.info  = {
-            .buffer   = (void*)sbuf,
-            .count    = scount * comm_size,
+            .buffer   = ucc_sbuf,
+            .count    = ucc_scount,
             .datatype = ucc_sdt,
             .mem_type = UCC_MEMORY_TYPE_UNKNOWN
         },
         .dst.info = {
-            .buffer   = (void*)rbuf,
-            .count    = rcount,
+            .buffer   = ucc_rbuf,
+            .count    = ucc_rcount,
             .datatype = ucc_rdt,
             .mem_type = UCC_MEMORY_TYPE_UNKNOWN
         },

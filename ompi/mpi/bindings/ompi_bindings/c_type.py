@@ -696,7 +696,12 @@ class TypeDatatypeArrayStandard(StandardABIType):
         else:
             code = [f'MPI_Count size_{self.tmpname} = {self.count_param};']
         code.append(f'MPI_Datatype *{self.tmpname} = NULL;')
-        code.append('if('+f'{self.name}' + '!= NULL)' + '{')
+        condition = f'{self.name} != NULL'
+        if self.name == 'sendtypes':
+            # The send types are not significant, and may not even be valid
+            # handles, with MPI_IN_PLACE. The send buffer is converted first.
+            condition += f' && MPI_IN_PLACE != {util.abi_tmp_name("sendbuf")}'
+        code.append(f'if ({condition})' + '{')
         code.append(f'{self.tmpname} = (MPI_Datatype *)ompi_abi_malloc(size_{self.tmpname}, sizeof(MPI_Datatype));')
         code.append(f'if (NULL == {self.tmpname}) return ompi_convert_intern_error_abi_error(MPI_ERR_NO_MEM);')
         code.append(f'for(MPI_Count i=0;i<size_{self.tmpname};i++)' + '{')

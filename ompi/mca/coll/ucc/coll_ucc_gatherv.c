@@ -23,12 +23,14 @@ mca_coll_ucc_gatherv_init_common(const void *sbuf, size_t scount, struct ompi_da
     ucc_datatype_t ucc_sdt = UCC_DT_INT8, ucc_rdt = UCC_DT_INT8;
     bool is_inplace = (MPI_IN_PLACE == sbuf);
     int comm_rank = ompi_comm_rank(ucc_module->comm);
+    void *ucc_sbuf = (void *) sbuf;
+    size_t ucc_scount = scount;
     uint64_t flags = 0;
 
     if (comm_rank == root) {
         ucc_rdt = ompi_dtype_to_ucc_dtype(rdtype);
         if (!is_inplace) {
-            ucc_sdt = ompi_dtype_to_ucc_dtype(sdtype);
+            ucc_sdt = mca_coll_ucc_data_dtype(sdtype, scount, &ucc_scount, &ucc_sbuf);
         }
         if ((COLL_UCC_DT_UNSUPPORTED == ucc_sdt) ||
             (COLL_UCC_DT_UNSUPPORTED == ucc_rdt)) {
@@ -38,7 +40,7 @@ mca_coll_ucc_gatherv_init_common(const void *sbuf, size_t scount, struct ompi_da
             goto fallback;
         }
     } else {
-        ucc_sdt = ompi_dtype_to_ucc_dtype(sdtype);
+        ucc_sdt = mca_coll_ucc_data_dtype(sdtype, scount, &ucc_scount, &ucc_sbuf);
         if (COLL_UCC_DT_UNSUPPORTED == ucc_sdt) {
             UCC_VERBOSE(5, "ompi_datatype is not supported: dtype = %s",
                         sdtype->super.name);
@@ -57,8 +59,8 @@ mca_coll_ucc_gatherv_init_common(const void *sbuf, size_t scount, struct ompi_da
         .coll_type = UCC_COLL_TYPE_GATHERV,
         .root      = root,
         .src.info = {
-            .buffer   = (void*)sbuf,
-            .count    = scount,
+            .buffer   = ucc_sbuf,
+            .count    = ucc_scount,
             .datatype = ucc_sdt,
             .mem_type = UCC_MEMORY_TYPE_UNKNOWN
         },
