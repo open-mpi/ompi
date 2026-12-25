@@ -8,6 +8,35 @@ Open MPI version v6.1.0
 --------------------------
 :Date: ...fill me in...
 
+- Fixed several predefined reduction operations that gave wrong results:
+
+  - ``MPI_MAX`` and ``MPI_MIN`` on negative ``MPI_OFFSET`` values, in
+    both collective and one-sided communication.  Thanks to GitHub user
+    @Robertboy18 for the report.
+
+  - ``MPI_MAX`` and ``MPI_MIN`` on negative values of the 1 byte type
+    from ``MPI_Type_create_f90_integer``.
+
+  - ``MPI_LAND``, ``MPI_LOR``, and ``MPI_LXOR`` in ``MPI_Accumulate``,
+    ``MPI_Fetch_and_op``, and similar functions.  With the ``rdma``
+    one-sided component, these could leave 32 and 64 bit integers at the
+    target unchanged.
+
+  - ``MPI_MAX`` and ``MPI_MIN`` in the same functions, also with the
+    ``rdma`` one-sided component.  Large values of unsigned types were
+    treated as negative numbers or, with the ``ofi`` BTL, negative values
+    of signed types were treated as large numbers.
+
+  - One-sided atomic operations on 4 byte types on big endian systems,
+    with the ``rdma`` one-sided component.
+
+  - ``MPI_Compare_and_swap`` and ``MPI_Fetch_and_op`` on 4 byte types,
+    with the ``rdma`` one-sided component and the ``uct`` BTL.  These
+    could overwrite the 4 bytes after the result.
+
+  - ``MPI_MIN`` in one-sided communication with the ``ubcl`` one-sided
+    component.
+
 - ``coll/tuned``: ``MPI_Allgather`` and ``MPI_Allgatherv`` no longer hang,
   fail or return wrong data when the send and receive counts differ, when
   processes pass different send counts and datatypes for the same data,
