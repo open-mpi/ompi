@@ -46,6 +46,7 @@ EXTRA_DIST = \
         coll_accelerator_host_bufs.c \
         comm_idup_overlap.c \
         late_first_contact.c \
+        rma_op_types.c \
         session_first_touch.c \
         session_partial_batch.c \
         spawn_first_touch.c \
@@ -270,6 +271,16 @@ check-mpirun:
 	        $(mpirun_runner) --mca btl self,sm ./thread_sendrecv; \
 	    echo "=== threads sharing a communicator, tcp only ==="; \
 	    run $(tcp_runner) ./thread_sendrecv; \
+	    $(MPICC) -g "$(srcdir)/rma_op_types.c" -o rma_op_types; \
+	    echo "=== RMA operations and types, shared memory only ==="; \
+	    run $(mpirun_runner) --mca osc rdma --mca btl self,sm ./rma_op_types; \
+	    echo "=== RMA operations and types, default transports ==="; \
+	    run $(mpirun_runner) ./rma_op_types; \
+	    echo "=== RMA operations and types, tcp only ==="; \
+	    run $(tcp_runner) --mca osc rdma ./rma_op_types; \
+	    echo "=== RMA operations and types, no network atomics ==="; \
+	    run $(mpirun_runner) --mca osc rdma --mca osc_rdma_acc_use_amo 0 \
+	        ./rma_op_types; \
 	    $(MPICC) -g "$(srcdir)/session_first_touch.c" -o session_first_touch -lpthread; \
 	    echo "=== session first touch, direct modex, shared memory only ==="; \
 	    run env $(DIRECT_MODEX) \
@@ -325,6 +336,7 @@ clean-local:
 	    coll_accelerator_host_bufs coll_accelerator_host_bufs.dSYM \
 	    comm_idup_overlap comm_idup_overlap.dSYM \
 	    late_first_contact late_first_contact.dSYM \
+	    rma_op_types rma_op_types.dSYM \
 	    session_first_touch session_first_touch.dSYM \
 	    session_partial_batch session_partial_batch.dSYM \
 	    spawn_first_touch spawn_first_touch.dSYM \

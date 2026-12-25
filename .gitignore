@@ -416,6 +416,7 @@ ompi/test/mpirun/any_source_oneway
 ompi/test/mpirun/coll_accelerator_host_bufs
 ompi/test/mpirun/comm_idup_overlap
 ompi/test/mpirun/late_first_contact
+ompi/test/mpirun/rma_op_types
 ompi/test/mpirun/session_first_touch
 ompi/test/mpirun/session_partial_batch
 ompi/test/mpirun/spawn_first_touch
