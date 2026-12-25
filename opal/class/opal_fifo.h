@@ -253,10 +253,10 @@ static inline opal_list_item_t *opal_fifo_pop_atomic(opal_fifo_t *fifo)
             break;
         }
 
-        opal_atomic_wmb();
+        opal_atomic_rmb();
     } while (1);
 
-    opal_atomic_wmb();
+    opal_atomic_rmb();
 
     item = opal_fifo_head(fifo);
     if (ghost == item) {

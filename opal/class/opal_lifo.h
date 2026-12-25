@@ -249,7 +249,7 @@ static inline opal_list_item_t *opal_lifo_pop_atomic(opal_lifo_t *lifo)
             continue;
         }
 
-        opal_atomic_wmb();
+        opal_atomic_rmb();
 
         head = item;
         /* try to swap out the head pointer */
