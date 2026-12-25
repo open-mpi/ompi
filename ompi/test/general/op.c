@@ -27,6 +27,7 @@
 
 static void test_predefined_commutative(void);
 static void test_reduce_local_intrinsic(void);
+static void test_reduce_local_signed(void);
 static void test_user_op(void);
 
 int main(int argc, char *argv[])
@@ -38,6 +39,7 @@ int main(int argc, char *argv[])
 
     test_predefined_commutative();
     test_reduce_local_intrinsic();
+    test_reduce_local_signed();
     test_user_op();
 
     int r = test_finalize();
@@ -94,6 +96,37 @@ static void test_reduce_local_intrinsic(void)
     int la = 1, lb = 0;
     MPI_Reduce_local(&la, &lb, 1, MPI_INT, MPI_LAND);
     test_verify("MPI_LAND: 1 && 0 == 0", 0 == lb);
+}
+
+/* ------------------------------------------------------------------ */
+
+/* MPI_AINT, MPI_OFFSET, and MPI_COUNT are signed, and are valid with
+ * MPI_MAX and MPI_MIN (MPI-5.0 section 6.9.2).  Use enough elements that
+ * vectorized reduction functions are used, too. */
+#define TEST_SIGNED(ctype, mpitype)                                           \
+    do {                                                                      \
+        ctype in[67], max[67], min[67];                                       \
+        for (int i = 0; i < 67; ++i) {                                        \
+            in[i] = (0 == i % 2) ? -1 - i : i;                                \
+            max[i] = min[i] = (0 == i % 3) ? -10 : 10;                        \
+        }                                                                     \
+        MPI_Reduce_local(in, max, 67, mpitype, MPI_MAX);                      \
+        MPI_Reduce_local(in, min, 67, mpitype, MPI_MIN);                      \
+        int max_ok = 1, min_ok = 1;                                           \
+        for (int i = 0; i < 67; ++i) {                                        \
+            const ctype orig = (0 == i % 3) ? -10 : 10;                       \
+            max_ok = max_ok && max[i] == (in[i] > orig ? in[i] : orig);       \
+            min_ok = min_ok && min[i] == (in[i] < orig ? in[i] : orig);       \
+        }                                                                     \
+        test_verify("MPI_MAX of negative " #mpitype " values", max_ok);       \
+        test_verify("MPI_MIN of negative " #mpitype " values", min_ok);       \
+    } while (0)
+
+static void test_reduce_local_signed(void)
+{
+    TEST_SIGNED(MPI_Aint, MPI_AINT);
+    TEST_SIGNED(MPI_Offset, MPI_OFFSET);
+    TEST_SIGNED(MPI_Count, MPI_COUNT);
 }
 
 /* ------------------------------------------------------------------ */
