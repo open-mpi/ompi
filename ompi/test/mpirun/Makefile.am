@@ -46,6 +46,7 @@ EXTRA_DIST = \
         coll_accelerator_host_bufs.c \
         comm_idup_overlap.c \
         late_first_contact.c \
+        reduce_op_types.c \
         rma_op_types.c \
         session_first_touch.c \
         session_partial_batch.c \
@@ -271,6 +272,9 @@ check-mpirun:
 	        $(mpirun_runner) --mca btl self,sm ./thread_sendrecv; \
 	    echo "=== threads sharing a communicator, tcp only ==="; \
 	    run $(tcp_runner) ./thread_sendrecv; \
+	    $(MPICC) -g "$(srcdir)/reduce_op_types.c" -o reduce_op_types; \
+	    echo "=== reduction operations and types ==="; \
+	    run $(mpirun_runner) ./reduce_op_types; \
 	    $(MPICC) -g "$(srcdir)/rma_op_types.c" -o rma_op_types; \
 	    echo "=== RMA operations and types, shared memory only ==="; \
 	    run $(mpirun_runner) --mca osc rdma --mca btl self,sm ./rma_op_types; \
@@ -336,6 +340,7 @@ clean-local:
 	    coll_accelerator_host_bufs coll_accelerator_host_bufs.dSYM \
 	    comm_idup_overlap comm_idup_overlap.dSYM \
 	    late_first_contact late_first_contact.dSYM \
+	    reduce_op_types reduce_op_types.dSYM \
 	    rma_op_types rma_op_types.dSYM \
 	    session_first_touch session_first_touch.dSYM \
 	    session_partial_batch session_partial_batch.dSYM \
