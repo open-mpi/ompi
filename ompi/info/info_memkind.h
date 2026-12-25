@@ -72,7 +72,7 @@ OMPI_DECLSPEC int ompi_info_memkind_copy_or_set (opal_infosubscriber_t *parent,
 OMPI_DECLSPEC void ompi_info_memkind_free_available (void);
 
 /*
-** Callback function used when registering memkind info object
+** Callback function for info keys that keep the first value set
 */
 OMPI_DECLSPEC const char *ompi_info_memkind_cb (opal_infosubscriber_t *obj, const char *key, const char *value);
 

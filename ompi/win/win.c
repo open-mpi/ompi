@@ -174,6 +174,10 @@ static int alloc_window(struct ompi_communicator_t *comm, opal_info_t *info, int
     ompi_info_memkind_assert_type type;
     ompi_info_memkind_copy_or_set (&comm->instance->super, &win->super, info, &type);
 
+    /* only read at creation, so this callback keeps the initial value */
+    opal_infosubscribe_subscribe(&win->super, "accumulate_ops", "same_op_no_op", ompi_info_memkind_cb);
+    opal_infosubscribe_subscribe(&win->super, "accumulate_order", "rar,war,raw,waw", ompi_info_memkind_cb);
+
     ret = opal_info_get_value_enum (win->super.s_info, "accumulate_ops", &acc_ops,
                                     OMPI_WIN_ACCUMULATE_OPS_SAME_OP_NO_OP,
                                     ompi_win_accumulate_ops, &flag);

@@ -362,6 +362,12 @@ Open MPI version v6.1.0
   ``flag`` parameter of ``MPI_Parrived`` in the ``use mpi`` Fortran
   bindings.
 
+- ``MPI_Win_get_info`` now also reports the default values of the
+  ``accumulate_ops``, ``accumulate_order``, ``same_size``,
+  ``same_disp_unit`` and ``acc_single_intrinsic`` hints, where the
+  window supports them, as MPI-5.0 section 12.2.7 requires.
+  ``MPI_Win_set_info`` no longer hides these hints.
+
 - Adjusted many Fortran ``use mpi`` API bindings to use the argument
   names as defined by the standard. Calling these functions using
   argument keywords will now require the standard-conformant naming
