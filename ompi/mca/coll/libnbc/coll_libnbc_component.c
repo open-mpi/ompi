@@ -87,6 +87,7 @@ static mca_base_var_enum_value_t iexscan_algorithms[] = {
 };
 
 int libnbc_ireduce_algorithm = 0;            /* ireduce user forced algorithm */
+size_t libnbc_ireduce_chain_segsize = 1048576; /* bytes per chain ireduce segment */
 static mca_base_var_enum_value_t ireduce_algorithms[] = {
     {0, "ignore"},
     {1, "chain"},
@@ -274,6 +275,16 @@ libnbc_register(void)
                                     OPAL_INFO_LVL_5, MCA_BASE_VAR_SCOPE_ALL,
                                     &libnbc_ireduce_algorithm);
     OBJ_RELEASE(new_enum);
+
+    /* 8 KiB used to be hard-coded: an 8 MiB reduce then became a thousand dependent small
+     * messages, which made the chain several times slower than one large transfer */
+    libnbc_ireduce_chain_segsize = 1048576;
+    mca_base_component_var_register(&mca_coll_libnbc_component.super.collm_version,
+                                    "ireduce_chain_segsize",
+                                    "Bytes per segment of the chain ireduce algorithm (default: 1 MiB)",
+                                    MCA_BASE_VAR_TYPE_SIZE_T, NULL, 0, MCA_BASE_VAR_FLAG_SETTABLE,
+                                    OPAL_INFO_LVL_5, MCA_BASE_VAR_SCOPE_ALL,
+                                    &libnbc_ireduce_chain_segsize);
 
     libnbc_iscan_algorithm = 0;
     (void) mca_base_var_enum_create("coll_libnbc_iscan_algorithms", iscan_algorithms, &new_enum);

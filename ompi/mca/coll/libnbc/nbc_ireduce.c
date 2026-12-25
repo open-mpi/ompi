@@ -21,6 +21,8 @@
  */
 
 #include "ompi_config.h"
+
+#include <limits.h>
 #include "opal/align.h"
 #include "opal/util/bit_ops.h"
 #include "ompi/op/op.h"
@@ -63,7 +65,7 @@ int NBC_Reduce_args_compare(NBC_Reduce_args *a, NBC_Reduce_args *b, void *param)
 static int nbc_reduce_init(const void* sendbuf, void* recvbuf, size_t count, MPI_Datatype datatype,
                            MPI_Op op, int root, struct ompi_communicator_t *comm, ompi_request_t ** request,
                            mca_coll_base_module_t *module, bool persistent) {
-  int rank, p, res, segsize;
+  int rank, p, res, segsize = 0; /* set below for the chain algorithm, the only one that uses it */
   size_t size;
   MPI_Aint ext;
   NBC_Schedule *schedule;
@@ -141,7 +143,10 @@ static int nbc_reduce_init(const void* sendbuf, void* recvbuf, size_t count, MPI
     }
   } else {
     tmpbuf = malloc (span);
-    segsize = 16384/2;
+    /* the parameter can be set at run time: a segment size of 0, or one that does not fit the
+     * schedule's int arithmetic, falls back to the default */
+    segsize = (0 < libnbc_ireduce_chain_segsize && libnbc_ireduce_chain_segsize <= INT_MAX)
+                  ? (int) libnbc_ireduce_chain_segsize : 1048576;
   }
 
   if (OPAL_UNLIKELY(NULL == tmpbuf)) {
