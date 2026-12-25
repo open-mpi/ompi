@@ -15,6 +15,7 @@
 # Copyright (c) 2010 Cisco Systems, Inc.  All rights reserved.
 # Copyright (c) 2016      Research Organization for Information Science
 #                         and Technology (RIST). All rights reserved.
+# Copyright (c) 2026      Jeffrey M. Squyres.  All rights reserved.
 # $COPYRIGHT$
 #
 # Additional copyrights may follow
@@ -25,7 +26,8 @@
 
 headers = \
         ompi_datatype.h \
-        ompi_datatype_internal.h
+        ompi_datatype_internal.h \
+        ompi_datatype_kind.h
 
 noinst_LTLIBRARIES = \
         libdatatype.la
