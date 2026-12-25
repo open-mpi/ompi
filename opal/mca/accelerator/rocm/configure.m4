@@ -21,7 +21,9 @@ AC_DEFUN([MCA_opal_accelerator_rocm_CONFIG],[
     OPAL_SUMMARY_ADD([Accelerators], [ROCm support], [], [$opal_rocm_happy])
 
     AS_IF([test "$opal_rocm_happy" = "yes"],
-	  [$1],
+          [accelerator_rocm_WRAPPER_EXTRA_LDFLAGS="$opal_rocm_LDFLAGS"
+           accelerator_rocm_WRAPPER_EXTRA_LIBS="$opal_rocm_LIBS"
+           $1],
 	  [$2])
     AC_SUBST([opal_rocm_LDFLAGS])
     AC_SUBST([opal_rocm_LIBS])
