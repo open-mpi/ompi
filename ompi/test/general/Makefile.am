@@ -51,6 +51,7 @@ check_PROGRAMS = \
 	keyval_free_ref \
 	errhandler \
 	request \
+	request_errors \
 	win \
 	instance \
 	file \
@@ -78,6 +79,7 @@ check_PROGRAMS = \
 	errhandler \
 	info_mpi \
 	request \
+	request_errors \
 	win \
 	instance \
 	file \
@@ -166,6 +168,10 @@ info_mpi_DEPENDENCIES = $(ompi_test_ldadd)
 request_SOURCES = request.c
 request_LDADD = $(ompi_test_ldadd)
 request_DEPENDENCIES = $(ompi_test_ldadd)
+
+request_errors_SOURCES = request_errors.c
+request_errors_LDADD = $(ompi_test_ldadd)
+request_errors_DEPENDENCIES = $(ompi_test_ldadd)
 
 win_SOURCES = win.c
 win_LDADD = $(ompi_test_ldadd)
