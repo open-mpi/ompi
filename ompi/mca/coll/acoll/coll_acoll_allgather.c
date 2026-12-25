@@ -487,7 +487,7 @@ int mca_coll_acoll_allgather(const void *sbuf, size_t scount, struct ompi_dataty
     ompi_communicator_t *intra_comm;
 
     /* Obtain the subcomms structure */
-    err = check_and_create_subc(comm, acoll_module, &subc);
+    check_and_create_subc(comm, acoll_module, &subc);
     /* Fallback to ring if subc is not obtained */
     if (NULL == subc) {
         return ompi_coll_base_allgather_intra_ring(sbuf, scount, sdtype, rbuf, rcount, rdtype, comm,

@@ -62,7 +62,9 @@ static inline int mca_coll_acoll_reduce_smsc_h(const void *sbuf, void *rbuf, siz
     coll_acoll_init(module, comm, subc->data, subc, 0);
     coll_acoll_data_t *data = subc->data;
     if (NULL == data) {
-        return -1;
+        const void *fb_sbuf = ((MPI_IN_PLACE == sbuf) && (0 != ompi_comm_rank(comm))) ? rbuf : sbuf;
+        return ompi_coll_base_reduce_intra_binomial(fb_sbuf, rbuf, count, dtype, op, 0, comm,
+                                                    module, 0, 0);
     }
 
     size = ompi_comm_size(comm);
@@ -202,7 +204,8 @@ static inline int mca_coll_acoll_allreduce_smsc_f(const void *sbuf, void *rbuf, 
     coll_acoll_init(module, comm, subc->data, subc, 0);
     coll_acoll_data_t *data = subc->data;
     if (NULL == data) {
-        return -1;
+        return ompi_coll_base_allreduce_intra_redscat_allgather(sbuf, rbuf, count, dtype, op, comm,
+                                                                module);
     }
 
     size = ompi_comm_size(comm);
@@ -379,7 +382,8 @@ int mca_coll_acoll_allreduce_small_msgs_h(const void *sbuf, void *rbuf, size_t c
     coll_acoll_init(module, comm, subc->data, subc, 0);
     coll_acoll_data_t *data = subc->data;
     if (NULL == data) {
-        return -1;
+        return ompi_coll_base_allreduce_intra_recursivedoubling(sbuf, rbuf, count, dtype, op, comm,
+                                                                module);
     }
 
     int rank = ompi_comm_rank(comm);
@@ -457,7 +461,7 @@ int mca_coll_acoll_allreduce_intra(const void *sbuf, void *rbuf, size_t count,
                                    struct ompi_datatype_t *dtype, struct ompi_op_t *op,
                                    struct ompi_communicator_t *comm, mca_coll_base_module_t *module)
 {
-    int size, alg, err;
+    int size, alg, err = MPI_SUCCESS;
     int num_nodes;
     size_t total_dsize, dsize;
     mca_coll_acoll_module_t *acoll_module = (mca_coll_acoll_module_t *) module;
@@ -494,11 +498,7 @@ int mca_coll_acoll_allreduce_intra(const void *sbuf, void *rbuf, size_t count,
 
     /* Obtain the subcomms structure */
     coll_acoll_subcomms_t *subc = NULL;
-    err = check_and_create_subc(comm, acoll_module, &subc);
-
-    if (MPI_SUCCESS != err) {
-        return err;
-    }
+    check_and_create_subc(comm, acoll_module, &subc);
 
     /* Fallback to knomial if subc is not obtained */
     if (NULL == subc) {
@@ -507,8 +507,9 @@ int mca_coll_acoll_allreduce_intra(const void *sbuf, void *rbuf, size_t count,
     }
     if (!subc->initialized) {
         err = mca_coll_acoll_comm_split_init(comm, acoll_module, subc, 0);
-        if (MPI_SUCCESS != err)
+        if (MPI_SUCCESS != err) {
             return err;
+        }
     }
 
     num_nodes = subc->num_nodes;
@@ -534,12 +535,13 @@ int mca_coll_acoll_allreduce_intra(const void *sbuf, void *rbuf, size_t count,
                                                                     comm, module);
         }
 
-        err = check_and_create_subc(soc_comm, acoll_module, &soc_subc);
+        check_and_create_subc(soc_comm, acoll_module, &soc_subc);
         if (NULL != soc_subc) {
             if (!soc_subc->initialized || (soc_root != soc_subc->prev_init_root)) {
                 err = mca_coll_acoll_comm_split_init(soc_comm, acoll_module, soc_subc, soc_root);
-                if (MPI_SUCCESS != err)
+                if (MPI_SUCCESS != err) {
                     return err;
+                }
             }
             char *inplacebuf_free = NULL, *inplacebuf = NULL;
             void *tmp_rbuf = rbuf;
@@ -638,7 +640,11 @@ int mca_coll_acoll_allreduce_intra(const void *sbuf, void *rbuf, size_t count,
         } else if (total_dsize <= 16777216) {
             if (((0 != subc->smsc_use_sr_buf) || (subc->smsc_buf_size > 2 * total_dsize))
                 && (1 != subc->without_smsc) && is_opt) {
-                mca_coll_acoll_reduce_smsc_h(sbuf, rbuf, count, dtype, op, comm, module, subc);
+                err = mca_coll_acoll_reduce_smsc_h(sbuf, rbuf, count, dtype, op, comm, module,
+                                                   subc);
+                if (MPI_SUCCESS != err) {
+                    return err;
+                }
                 return mca_coll_acoll_bcast(rbuf, count, dtype, 0, comm, module);
             } else {
                 return ompi_coll_base_allreduce_intra_redscat_allgather(sbuf, rbuf, count, dtype,
