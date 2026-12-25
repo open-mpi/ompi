@@ -119,7 +119,7 @@ static void flush_and_invalidate_cache(unsigned long a)
                      "dsb ish\n\t"
                      "ic ivau, %0\n\t"
                      "dsb ish\n\t"
-                     "isb" ::"r"(a));
+                     "isb" ::"r"(a) : "memory");
 #    endif
 }
 #endif // !HAVE___CLEAR_CACHE
