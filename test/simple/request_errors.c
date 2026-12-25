@@ -75,25 +75,77 @@ static int index_of(int count, const int *indices, int wanted)
 }
 
 /*
+ * MPI_{Wait,Test}any and MPI_Request_get_status_any may complete either
+ * request first (MPI-4.1 section 3.7.5: "If more than one operation is
+ * enabled and can terminate, one is arbitrarily chosen"), so the error of
+ * the *any call depends on the index it reports.  These check the reported
+ * request only, and report whether the failed (truncated) request was the
+ * one selected.
+ */
+static int expect_any_result(const char *what, int rc, int index, int failed_index,
+                             int expected_error)
+{
+    char label[128];
+
+    snprintf(label, sizeof(label), "%s: index in range", what);
+    expect(label, 0 <= index && index < 2, 1);
+    if (index < 0 || index >= 2) {
+        return -1;
+    }
+    if (failed_index == index) {
+        snprintf(label, sizeof(label), "%s: failed request selected", what);
+        expect(label, rc, expected_error);
+        return 1;
+    }
+    snprintf(label, sizeof(label), "%s: good request selected", what);
+    expect(label, rc, MPI_SUCCESS);
+    return 0;
+}
+
+/*
+ * Bounds the polling loops below.  Reaching the limit means the library never
+ * completed a request, which is a failure of this test rather than a slow
+ * machine.  Abort the test instead of spinning forever or continuing with a
+ * pending receive.
+ */
+#define SPIN_LIMIT 10000000
+
+static void spin_until_complete(MPI_Request request)
+{
+    int flag = 0;
+
+    for (int spin = 0; !flag && spin < SPIN_LIMIT; ++spin) {
+        /* the return code is irrelevant here, only the completion matters */
+        MPI_Request_get_status(request, &flag, MPI_STATUS_IGNORE);
+    }
+    if (!flag) {
+        fprintf(stderr, "FAIL: request did not complete in %d polls\n", SPIN_LIMIT);
+        MPI_Abort(MPI_COMM_WORLD, EXIT_FAILURE);
+    }
+}
+
+/*
+ * Receives for the truncated cases.  Kept out of post_truncated() so that a
+ * pending receive can never target a dead stack frame.
+ */
+static int trunc_bad_recv, trunc_good_recv;
+
+/*
  * Truncated receives.  requests[0] is a receive of one int matched by a
  * message of two ints, and fails; requests[1] is a regular receive.  Both
- * are completed when this function returns.
+ * are completed when this function returns, because the two sends match the
+ * two receives in the order they were posted.
  */
 static void post_truncated(MPI_Request requests[2])
 {
-    int bad_send[2] = {1, 2}, bad_recv, good_send = 3, good_recv, flag = 0;
+    int bad_send[2] = {1, 2}, good_send = 3;
 
-    MPI_Irecv(&bad_recv, 1, MPI_INT, 0, 1, MPI_COMM_SELF, &requests[0]);
-    MPI_Irecv(&good_recv, 1, MPI_INT, 0, 2, MPI_COMM_SELF, &requests[1]);
+    MPI_Irecv(&trunc_bad_recv, 1, MPI_INT, 0, 1, MPI_COMM_SELF, &requests[0]);
+    MPI_Irecv(&trunc_good_recv, 1, MPI_INT, 0, 2, MPI_COMM_SELF, &requests[1]);
     MPI_Send(bad_send, 2, MPI_INT, 0, 1, MPI_COMM_SELF);
     MPI_Send(&good_send, 1, MPI_INT, 0, 2, MPI_COMM_SELF);
-    for (int i = 0; i < 2; ++i) {
-        /* the return code is irrelevant here, wait for the completion */
-        for (int spin = 0; !flag && spin < 10000000; ++spin) {
-            MPI_Request_get_status(requests[i], &flag, MPI_STATUS_IGNORE);
-        }
-        flag = 0;
-    }
+    spin_until_complete(requests[0]);
+    spin_until_complete(requests[1]);
 }
 
 static void drain(MPI_Request requests[2])
@@ -125,14 +177,24 @@ static void test_truncated_completion(void)
 
     post_truncated(r);
     rc = MPI_Waitany(2, r, &k, MPI_STATUS_IGNORE);
-    expect("Waitany: error", rc, MPI_ERR_TRUNCATE);
-    expect("Waitany: handle released", MPI_REQUEST_NULL == r[k], 1);
+    if (0 == expect_any_result("Waitany", rc, k, 0, MPI_ERR_TRUNCATE)) {
+        /* The good request was released.  Collect the failed request too, so
+           its error is checked even when it was not selected first. */
+        rc = MPI_Waitany(2, r, &k, MPI_STATUS_IGNORE);
+        expect_any_result("Waitany: failed request", rc, k, 0, MPI_ERR_TRUNCATE);
+    }
+    expect("Waitany: reported handle released",
+           0 <= k && k < 2 && MPI_REQUEST_NULL == r[k], 1);
     drain(r);
 
     post_truncated(r);
     rc = MPI_Testany(2, r, &k, &flag, MPI_STATUS_IGNORE);
-    expect("Testany: error", rc, MPI_ERR_TRUNCATE);
-    expect("Testany: handle released", MPI_REQUEST_NULL == r[k], 1);
+    if (0 == expect_any_result("Testany", rc, k, 0, MPI_ERR_TRUNCATE)) {
+        rc = MPI_Testany(2, r, &k, &flag, MPI_STATUS_IGNORE);
+        expect_any_result("Testany: failed request", rc, k, 0, MPI_ERR_TRUNCATE);
+    }
+    expect("Testany: reported handle released",
+           0 <= k && k < 2 && MPI_REQUEST_NULL == r[k], 1);
     drain(r);
 
     /* arrays, without statuses */
@@ -206,7 +268,7 @@ static void test_truncated_get_status(void)
     expect("get_status: good request", rc, MPI_SUCCESS);
 
     rc = MPI_Request_get_status_any(2, r, &index, &flag, MPI_STATUS_IGNORE);
-    expect("get_status_any: error", rc, MPI_ERR_TRUNCATE);
+    (void) expect_any_result("get_status_any", rc, index, 0, MPI_ERR_TRUNCATE);
 
     rc = MPI_Request_get_status_all(2, r, &flag, MPI_STATUSES_IGNORE);
     expect("get_status_all/STATUSES_IGNORE", rc, MPI_ERR_IN_STATUS);
@@ -244,10 +306,10 @@ static void test_truncated_get_status(void)
         MPI_Irecv(&out, 1, MPI_INT, 0, 5, MPI_COMM_SELF, &q[0]);
         q[1] = MPI_REQUEST_NULL;
         MPI_Send(&in, 1, MPI_INT, 0, 5, MPI_COMM_SELF);
-        do {
-            rc = MPI_Request_get_status_all(2, q, &flag, MPI_STATUSES_IGNORE);
-        } while (!flag);
+        spin_until_complete(q[0]);
+        rc = MPI_Request_get_status_all(2, q, &flag, MPI_STATUSES_IGNORE);
         expect("get_status_all: no error", rc, MPI_SUCCESS);
+        expect("get_status_all: completed", flag, 1);
         MPI_Wait(&q[0], MPI_STATUS_IGNORE);
     }
 }
@@ -370,13 +432,26 @@ static void test_greq_free_failure(void)
     expect("Grequest_complete: free_fn error", rc, MPI_ERR_OTHER);
     expect("Grequest_complete: free_fn calls", free_calls, 1);
 
-    /* query_fn fails (so does free_fn): the error of query_fn is reported */
+    /* query_fn fails (so does free_fn): plain Wait/Test currently report
+       query_fn's error.  MPI-4.1 section 13.2 puts the last-callback rule
+       on MPI_WAITANY/MPI_TESTANY, not SOME/ALL.  Those *any cases are not
+       pinned here: the standard requires free_fn's error, while Open MPI
+       currently returns query_fn's, and #14982 tracks that library fix. */
     free_calls = 0;
     r = completed_greq(query_failing, free_failing);
     rc = MPI_Wait(&r, MPI_STATUS_IGNORE);
     expect("greq Wait, query_fn fails", rc, MPI_ERR_TRUNCATE);
     expect("greq Wait, query_fn fails: handle released", MPI_REQUEST_NULL == r, 1);
     expect("greq Wait, query_fn fails: free_fn calls", free_calls, 1);
+
+    /* the same combination through Test: same answer as Wait, so a change in
+       the precedence shows up however the completion is collected */
+    free_calls = 0;
+    r = completed_greq(query_failing, free_failing);
+    rc = MPI_Test(&r, &flag, MPI_STATUS_IGNORE);
+    expect("greq Test, query_fn fails", rc, MPI_ERR_TRUNCATE);
+    expect("greq Test, query_fn fails: handle released", MPI_REQUEST_NULL == r, 1);
+    expect("greq Test, query_fn fails: free_fn calls", free_calls, 1);
 
     /* arrays: the error is in the status of the failing request, and the
        other requests are processed */
@@ -482,6 +557,22 @@ static void test_greq_error_handler(void)
     MPI_Errhandler_free(&handler);
 }
 
+/*
+ * Only the failing receive is completed, so that an *any call has exactly one
+ * request to report and the error handler is invoked exactly once.  Used by
+ * the handler checks, which would otherwise depend on which of two completed
+ * requests the implementation happens to select.
+ */
+static void post_truncated_failing_only(MPI_Request requests[2])
+{
+    int bad_send[2] = {1, 2};
+
+    MPI_Irecv(&trunc_bad_recv, 1, MPI_INT, 0, 1, MPI_COMM_SELF, &requests[0]);
+    requests[1] = MPI_REQUEST_NULL;
+    MPI_Send(bad_send, 2, MPI_INT, 0, 1, MPI_COMM_SELF);
+    spin_until_complete(requests[0]);
+}
+
 /* The error handler is invoked once with the error of the failing request,
    never with MPI_ERR_IN_STATUS, whichever function reports it */
 #define HANDLER_CHECK(name, call, want)                                 \
@@ -496,6 +587,13 @@ static void test_greq_error_handler(void)
 #define TRUNCATED_CHECK(name, call)                                     \
     do {                                                                \
         post_truncated(r);                                              \
+        HANDLER_CHECK(name, call, MPI_ERR_TRUNCATE);                    \
+        drain(r);                                                       \
+    } while (0)
+
+#define TRUNCATED_ANY_CHECK(name, call)                                 \
+    do {                                                                \
+        post_truncated_failing_only(r);                                 \
         HANDLER_CHECK(name, call, MPI_ERR_TRUNCATE);                    \
         drain(r);                                                       \
     } while (0)
@@ -520,8 +618,8 @@ static void test_handler_codes(void)
     /* receives that fail with a truncation */
     TRUNCATED_CHECK("truncated Wait", MPI_Wait(&r[0], MPI_STATUS_IGNORE));
     TRUNCATED_CHECK("truncated Test", MPI_Test(&r[0], &flag, MPI_STATUS_IGNORE));
-    TRUNCATED_CHECK("truncated Waitany", MPI_Waitany(2, r, &index, MPI_STATUS_IGNORE));
-    TRUNCATED_CHECK("truncated Testany", MPI_Testany(2, r, &index, &flag, MPI_STATUS_IGNORE));
+    TRUNCATED_ANY_CHECK("truncated Waitany", MPI_Waitany(2, r, &index, MPI_STATUS_IGNORE));
+    TRUNCATED_ANY_CHECK("truncated Testany", MPI_Testany(2, r, &index, &flag, MPI_STATUS_IGNORE));
     TRUNCATED_CHECK("truncated Waitall/statuses", MPI_Waitall(2, r, st));
     TRUNCATED_CHECK("truncated Waitall/IGNORE", MPI_Waitall(2, r, MPI_STATUSES_IGNORE));
     TRUNCATED_CHECK("truncated Testall/statuses", MPI_Testall(2, r, &flag, st));
@@ -533,8 +631,8 @@ static void test_handler_codes(void)
     TRUNCATED_CHECK("truncated Testsome/IGNORE",
                     MPI_Testsome(2, r, &count, indices, MPI_STATUSES_IGNORE));
     TRUNCATED_CHECK("truncated get_status", MPI_Request_get_status(r[0], &flag, MPI_STATUS_IGNORE));
-    TRUNCATED_CHECK("truncated get_status_any",
-                    MPI_Request_get_status_any(2, r, &index, &flag, MPI_STATUS_IGNORE));
+    TRUNCATED_ANY_CHECK("truncated get_status_any",
+                        MPI_Request_get_status_any(2, r, &index, &flag, MPI_STATUS_IGNORE));
     TRUNCATED_CHECK("truncated get_status_some/statuses",
                     MPI_Request_get_status_some(2, r, &count, indices, st));
     TRUNCATED_CHECK("truncated get_status_some/IGNORE",
