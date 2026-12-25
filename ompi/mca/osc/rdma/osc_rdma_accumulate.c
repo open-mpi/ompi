@@ -12,7 +12,7 @@
  * Copyright (c) 2022      Cisco Systems, Inc.  All rights reserved
  * Copyright (c) 2022      Amazon.com, Inc. or its affiliates.
  *                         All Rights reserved.
- * Copyright (c) 2023      Jeffrey M. Squyres.  All rights reserved.
+ * Copyright (c) 2023-2026 Jeffrey M. Squyres.  All rights reserved.
  * Copyright (c) 2025      Stony Brook University.  All rights reserved.
  * $COPYRIGHT$
  *
@@ -25,6 +25,7 @@
 #include "ompi_config.h"
 
 #include "osc_rdma_accumulate.h"
+#include "osc_rdma_atomic.h"
 #include "osc_rdma_request.h"
 #include "osc_rdma_comm.h"
 #include "osc_rdma_lock.h"
@@ -204,60 +205,27 @@ out:
     return ret;
 }
 
-static int ompi_osc_rdma_op_mapping[OMPI_OP_NUM_OF_TYPES + 1] = {
-    [OMPI_OP_MAX] = MCA_BTL_ATOMIC_MAX,
-    [OMPI_OP_MIN] = MCA_BTL_ATOMIC_MIN,
-    [OMPI_OP_SUM] = MCA_BTL_ATOMIC_ADD,
-    [OMPI_OP_BAND] = MCA_BTL_ATOMIC_AND,
-    [OMPI_OP_BOR] = MCA_BTL_ATOMIC_OR,
-    [OMPI_OP_BXOR] = MCA_BTL_ATOMIC_XOR,
-    [OMPI_OP_LAND] = MCA_BTL_ATOMIC_LAND,
-    [OMPI_OP_LOR] = MCA_BTL_ATOMIC_LOR,
-    [OMPI_OP_LXOR] = MCA_BTL_ATOMIC_LXOR,
-    [OMPI_OP_REPLACE] = MCA_BTL_ATOMIC_SWAP,
-};
-
-/* set the appropriate flags for this atomic */
-static inline int ompi_osc_rdma_set_btl_flags(ompi_osc_rdma_module_t *module, ompi_datatype_t *dt, ptrdiff_t extent) {
-
-    int flags = 0;
-
-    if(4 == extent) {
-        flags = MCA_BTL_ATOMIC_FLAG_32BIT;
-    }
-
-    if (OMPI_DATATYPE_FLAG_DATA_FLOAT & dt->super.flags) {
-        flags |= MCA_BTL_ATOMIC_FLAG_FLOAT;
-    }
-
-    return flags;
-}
-
 static int ompi_osc_rdma_fetch_and_op_atomic (ompi_osc_rdma_sync_t *sync, const void *origin_addr, void *result_addr, ompi_datatype_t *dt,
                                               ptrdiff_t extent, ompi_osc_rdma_peer_t *peer, uint64_t target_address,
                                               mca_btl_base_registration_handle_t *target_handle, ompi_op_t *op, ompi_osc_rdma_request_t *req)
 {
     ompi_osc_rdma_module_t *module = sync->module;
-    int btl_op, flags, ret;
+    mca_btl_base_atomic_op_t btl_op;
+    int flags, ret;
     int64_t origin;
 
-    if ((8 != extent && !((MCA_BTL_ATOMIC_SUPPORTS_32BIT & module->atomic_flags) && 4 == extent)) ||
-        (!(OMPI_DATATYPE_FLAG_DATA_INT & dt->super.flags) && !(MCA_BTL_ATOMIC_SUPPORTS_FLOAT & module->atomic_flags)) ||
-        ((OMPI_DATATYPE_FLAG_DATA_COMPLEX & dt->super.flags) == OMPI_DATATYPE_FLAG_DATA_COMPLEX)  ||
-        !ompi_op_is_intrinsic (op) || (0 == ompi_osc_rdma_op_mapping[op->op_type])) {
+    if (!ompi_osc_rdma_get_btl_atomic (module->atomic_flags, op, dt, extent, &btl_op, &flags)) {
         return OMPI_ERR_NOT_SUPPORTED;
     }
 
-    btl_op = ompi_osc_rdma_op_mapping[op->op_type];
-
-    flags = ompi_osc_rdma_set_btl_flags(module, dt, extent);
-
-    OSC_RDMA_VERBOSE(MCA_BASE_VERBOSE_TRACE, "initiating fetch-and-op using %d-bit btl atomics. origin: 0x%" PRIx64,
-                     (4 == extent) ? 32 : 64, *((int64_t *) origin_addr));
     ret = osc_rdma_accelerator_mem_copy(&origin, origin_addr, extent);
     if (ret) {
         return ret;
     }
+    origin = ompi_osc_rdma_get_btl_operand (&origin, extent);
+
+    OSC_RDMA_VERBOSE(MCA_BASE_VERBOSE_TRACE, "initiating fetch-and-op using %d-bit btl atomics. origin: 0x%" PRIx64,
+                     (4 == extent) ? 32 : 64, origin);
 
     return ompi_osc_rdma_btl_fop (module, peer->data_btl_index, peer->data_endpoint, target_address, target_handle, btl_op, origin, flags,
                                  result_addr, true, NULL, NULL, NULL);
@@ -332,13 +300,11 @@ static int ompi_osc_rdma_acc_single_atomic (ompi_osc_rdma_sync_t *sync, const vo
                                             ompi_op_t *op, ompi_osc_rdma_request_t *req)
 {
     ompi_osc_rdma_module_t *module = sync->module;
-    int btl_op, flags, ret;
+    mca_btl_base_atomic_op_t btl_op;
+    int flags, ret;
     int64_t origin;
 
-    if ((8 != extent && !((MCA_BTL_ATOMIC_SUPPORTS_32BIT & module->atomic_flags) && 4 == extent)) ||
-        (!(OMPI_DATATYPE_FLAG_DATA_INT & dt->super.flags) && !(MCA_BTL_ATOMIC_SUPPORTS_FLOAT & module->atomic_flags)) ||
-        ((OMPI_DATATYPE_FLAG_DATA_COMPLEX & dt->super.flags) == OMPI_DATATYPE_FLAG_DATA_COMPLEX)  ||
-        !ompi_op_is_intrinsic (op) || (0 == ompi_osc_rdma_op_mapping[op->op_type])) {
+    if (!ompi_osc_rdma_get_btl_atomic (module->atomic_flags, op, dt, extent, &btl_op, &flags)) {
         return OMPI_ERR_NOT_SUPPORTED;
     }
 
@@ -346,13 +312,10 @@ static int ompi_osc_rdma_acc_single_atomic (ompi_osc_rdma_sync_t *sync, const vo
     if (ret) {
         return ret;
     }
-    /* set the appropriate flags for this atomic */
-    flags = ompi_osc_rdma_set_btl_flags(module, dt, extent);
+    origin = ompi_osc_rdma_get_btl_operand (&origin, extent);
 
-    btl_op = ompi_osc_rdma_op_mapping[op->op_type];
-
-    OSC_RDMA_VERBOSE(MCA_BASE_VERBOSE_TRACE, "initiating accumulate using 64-bit btl atomics. origin: 0x%" PRIx64,
-                     *((int64_t *) origin_addr));
+    OSC_RDMA_VERBOSE(MCA_BASE_VERBOSE_TRACE, "initiating accumulate using %d-bit btl atomics. origin: 0x%" PRIx64,
+                     (4 == extent) ? 32 : 64, origin);
 
     /* if we locked the peer its best to wait for completion before returning */
     return ompi_osc_rdma_btl_op (module, peer->data_btl_index, peer->data_endpoint, target_address, target_handle, btl_op, origin,
@@ -771,7 +734,7 @@ static inline int ompi_osc_rdma_cas_atomic (ompi_osc_rdma_sync_t *sync, const vo
     int64_t compare, source;
     int flags, ret;
 
-    if (8 != size && !(4 == size && (MCA_BTL_ATOMIC_SUPPORTS_32BIT & module->atomic_flags))) {
+    if (!ompi_osc_rdma_btl_supports_size (module->atomic_flags, size)) {
         return OMPI_ERR_NOT_SUPPORTED;
     }
 
@@ -783,11 +746,13 @@ static inline int ompi_osc_rdma_cas_atomic (ompi_osc_rdma_sync_t *sync, const vo
     if (ret) {
         return ret;
     }
+    compare = ompi_osc_rdma_get_btl_operand (&compare, size);
+    source = ompi_osc_rdma_get_btl_operand (&source, size);
 
-    flags = ompi_osc_rdma_set_btl_flags(module, datatype, size);
+    flags = ompi_osc_rdma_get_btl_atomic_flags (datatype, size);
 
     OSC_RDMA_VERBOSE(MCA_BASE_VERBOSE_TRACE, "initiating compare-and-swap using %d-bit btl atomics. compare: 0x%"
-                     PRIx64 ", origin: 0x%" PRIx64, (int) size * 8, *((int64_t *) compare_addr), *((int64_t *) source_addr));
+                     PRIx64 ", origin: 0x%" PRIx64, (int) size * 8, compare, source);
 
     ret = ompi_osc_rdma_btl_cswap (module, peer->data_btl_index, peer->data_endpoint, target_address, target_handle,
                                    compare, source, flags, result_addr);

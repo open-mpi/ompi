@@ -5,6 +5,7 @@
  *                         reserved.
  * Copyright (c) 2015-2017 Research Organization for Information Science
  *                         and Technology (RIST). All rights reserved.
+ * Copyright (c) 2026      Jeffrey M. Squyres.  All rights reserved.
  * $COPYRIGHT$
  *
  * Additional copyrights may follow
@@ -21,6 +22,9 @@
 
 #include "osc_portals4.h"
 #include "osc_portals4_request.h"
+
+/* needs portals4.h, which osc_portals4.h includes */
+#include "ompi/mca/mtl/portals4/mtl_portals4_datatype.h"
 
 
 static int
@@ -55,120 +59,19 @@ ompi_osc_portals4_get_op(struct ompi_op_t *op, ptl_op_t *ptl_op)
 
 
 static int
-get_sized_type(bool sign, size_t size, ptl_datatype_t *ptl_dt)
-{
-    if (sign) {
-        switch (size) {
-        case 1:
-            *ptl_dt = PTL_INT8_T;
-            break;
-        case 2:
-            *ptl_dt = PTL_INT16_T;
-            break;
-        case 4:
-            *ptl_dt = PTL_INT32_T;
-            break;
-        case 8:
-            *ptl_dt = PTL_INT64_T;
-            break;
-        default:
-            return OMPI_ERROR;
-        }
-    } else {
-        switch (size) {
-        case 1:
-            *ptl_dt = PTL_UINT8_T;
-            break;
-        case 2:
-            *ptl_dt = PTL_UINT16_T;
-            break;
-        case 4:
-            *ptl_dt = PTL_UINT32_T;
-            break;
-        case 8:
-            *ptl_dt = PTL_UINT64_T;
-            break;
-        default:
-            return OMPI_ERROR;
-        }
-    }
-
-    return OMPI_SUCCESS;
-}
-
-
-static int
 ompi_osc_portals4_get_dt(struct ompi_datatype_t *dt, ptl_datatype_t *ptl_dt)
 {
     ompi_datatype_t *base_dt = ompi_datatype_get_single_predefined_type_from_args(dt);
 
-    if (MPI_BYTE == base_dt) {
+    /* MPI_CHAR is not an integer type, but can be used with MPI_REPLACE.
+     * That is also true for other types that are not supported here, such as
+     * logical types and Fortran characters. */
+    if (MPI_CHAR == base_dt) {
         *ptl_dt = PTL_INT8_T;
-    } else if (MPI_CHAR == base_dt) {
-        *ptl_dt = PTL_INT8_T;
-    } else if (MPI_SHORT == base_dt) {
-        return get_sized_type(true, sizeof(short), ptl_dt);
-    } else if (MPI_INT == base_dt) {
-        return get_sized_type(true, sizeof(int), ptl_dt);
-    } else if (MPI_LONG == base_dt) {
-        return get_sized_type(true, sizeof(long), ptl_dt);
-    } else if (MPI_FLOAT == base_dt) {
-        *ptl_dt = PTL_FLOAT;
-    } else if (MPI_DOUBLE == base_dt) {
-        *ptl_dt = PTL_DOUBLE;
-    } else if (MPI_LONG_DOUBLE == base_dt) {
-        *ptl_dt = PTL_LONG_DOUBLE;
-    } else if (MPI_UNSIGNED_CHAR == base_dt) {
-        *ptl_dt = PTL_UINT8_T;
-    } else if (MPI_SIGNED_CHAR == base_dt) {
-        *ptl_dt = PTL_UINT8_T;
-    } else if (MPI_UNSIGNED_SHORT == base_dt) {
-        return get_sized_type(false, sizeof(short), ptl_dt);
-    } else if (MPI_UNSIGNED_LONG == base_dt) {
-        return get_sized_type(false, sizeof(long), ptl_dt);
-    } else if (MPI_UNSIGNED == base_dt) {
-        return get_sized_type(false, sizeof(int), ptl_dt);
-    } else if (MPI_LONG_LONG_INT == base_dt) {
-        return get_sized_type(true, sizeof(long long int), ptl_dt);
-    } else if (MPI_LONG_LONG == base_dt) {
-        return get_sized_type(true, sizeof(long long), ptl_dt);
-    } else if (MPI_INT8_T == base_dt) {
-        *ptl_dt = PTL_INT8_T;
-    } else if (MPI_UINT8_T == base_dt) {
-        *ptl_dt = PTL_UINT8_T;
-    } else if (MPI_INT16_T == base_dt) {
-        *ptl_dt = PTL_INT16_T;
-    } else if (MPI_UINT16_T == base_dt) {
-        *ptl_dt = PTL_UINT16_T;
-    } else if (MPI_INT32_T == base_dt) {
-        *ptl_dt = PTL_INT32_T;
-    } else if (MPI_UINT32_T == base_dt) {
-        *ptl_dt = PTL_UINT32_T;
-    } else if (MPI_INT64_T == base_dt) {
-        *ptl_dt = PTL_INT64_T;
-    } else if (MPI_UINT64_T == base_dt) {
-        *ptl_dt = PTL_UINT64_T;
-    } else if (MPI_C_COMPLEX == base_dt) {
-        *ptl_dt = PTL_DOUBLE_COMPLEX;
-    } else if (MPI_C_FLOAT_COMPLEX == base_dt) {
-        *ptl_dt = PTL_FLOAT_COMPLEX;
-    } else if (MPI_C_DOUBLE_COMPLEX == base_dt) {
-        *ptl_dt = PTL_DOUBLE_COMPLEX;
-    } else if (MPI_C_LONG_DOUBLE_COMPLEX == base_dt) {
-        *ptl_dt = PTL_LONG_DOUBLE_COMPLEX;
-    } else if (MPI_AINT == base_dt) {
-        if (sizeof(MPI_Aint) == 2) {
-            *ptl_dt = PTL_UINT16_T;
-        } else if (sizeof(MPI_Aint) == 4) {
-            *ptl_dt = PTL_UINT32_T;
-        } else if (sizeof(MPI_Aint) == 8) {
-            *ptl_dt = PTL_UINT64_T;
-        }
-    } else {
-        return OMPI_ERROR;
+        return OMPI_SUCCESS;
     }
 
-    return 0;
+    return ompi_mtl_portals4_get_datatype(base_dt, ptl_dt) ? OMPI_SUCCESS : OMPI_ERROR;
 }
 
 static  ptl_size_t
