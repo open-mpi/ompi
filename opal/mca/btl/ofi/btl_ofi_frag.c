@@ -17,6 +17,7 @@
 #include "btl_ofi.h"
 #include "btl_ofi_endpoint.h"
 #include "btl_ofi_rdma.h"
+#include "opal/mca/hwloc/hwloc-internal.h"
 
 static void mca_btl_ofi_base_frag_constructor(mca_btl_ofi_base_frag_t *frag)
 {
@@ -106,6 +107,27 @@ int mca_btl_ofi_send(mca_btl_base_module_t *btl, mca_btl_base_endpoint_t *endpoi
 
     context = get_ofi_context(ofi_btl);
     msg_sz = sizeof(mca_btl_ofi_header_t) + frag->hdr.len;
+
+    if (OPAL_UNLIKELY(NULL != frag->user_reg)) {
+        /* sent in place: the btl and PML headers from the fragment, then the user's buffer */
+        struct iovec iov[2] = {
+            {.iov_base = &frag->hdr,
+             .iov_len = sizeof(mca_btl_ofi_header_t) + frag->segments[0].seg_len},
+            {.iov_base = frag->segments[1].seg_addr.pval, .iov_len = frag->segments[1].seg_len}};
+        void *descs[2] = {NULL, fi_mr_desc(((mca_btl_ofi_reg_t *) frag->user_reg)->ur_mr)};
+        struct fi_msg msg = {.msg_iov = iov, .desc = descs, .iov_count = 2,
+                             .addr = ofi_ep->peer_addr};
+
+        comp = mca_btl_ofi_frag_completion_alloc(btl, context, frag, MCA_BTL_OFI_TYPE_SEND);
+        msg.context = &comp->comp_ctx;
+        rc = fi_sendmsg(context->tx_ctx, &msg, FI_COMPLETION);
+        if (OPAL_UNLIKELY(FI_SUCCESS != rc)) {
+            opal_free_list_return(comp->base.my_list, (opal_free_list_item_t *) comp);
+            return OPAL_ERR_OUT_OF_RESOURCE;
+        }
+        MCA_BTL_OFI_NUM_SEND_INC(ofi_btl);
+        return OPAL_SUCCESS;
+    }
 
     /*
      * If supported by the provider and not disabled by
@@ -217,6 +239,46 @@ struct mca_btl_base_descriptor_t *mca_btl_ofi_prepare_src(mca_btl_base_module_t 
     size_t length;
     uint32_t iov_count = 1;
     mca_btl_ofi_base_frag_t *frag;
+    mca_btl_ofi_module_t *ofi_btl = (mca_btl_ofi_module_t *) btl;
+
+    /* A contiguous device buffer is sent from device memory when the provider can read it:
+     * packing it would be a device-to-host copy, which costs more than the send itself. The
+     * fragment then holds only the reserve and the buffer follows as a second iovec entry.
+     * Not to a peer on this node: the provider may hand those sends to another provider
+     * (efa uses shm) that does not take entries in different kinds of memory. */
+    if (ofi_btl->device_send_inplace && 0 < *size && opal_convertor_on_device(convertor)
+        && !opal_convertor_need_buffers(convertor)
+        && !OPAL_PROC_ON_LOCAL_NODE(((mca_btl_ofi_endpoint_t *) endpoint)->ep_proc->proc_flags)) {
+        void *user = NULL;
+        mca_rcache_base_registration_t *reg = NULL;
+
+        if (*size > MCA_BTL_OFI_FRAG_SIZE - reserve) {
+            *size = MCA_BTL_OFI_FRAG_SIZE - reserve;
+        }
+        opal_convertor_get_current_pointer(convertor, &user);
+        if (OPAL_SUCCESS
+            == ofi_btl->rcache->rcache_register(ofi_btl->rcache, user, *size,
+                                                MCA_RCACHE_FLAGS_ACCELERATOR_MEM, 0, &reg)) {
+            frag = (mca_btl_ofi_base_frag_t *) mca_btl_ofi_alloc(btl, endpoint, order, reserve,
+                                                                 flags);
+            if (OPAL_UNLIKELY(NULL == frag)) {
+                (void) ofi_btl->rcache->rcache_deregister(ofi_btl->rcache, reg);
+                return NULL;
+            }
+            iov.iov_len = *size;
+            iov.iov_base = NULL;
+            (void) opal_convertor_pack(convertor, &iov, &iov_count, &length);
+
+            frag->user_reg = reg;
+            frag->base.des_segment_count = 2;
+            frag->base.order = MCA_BTL_NO_ORDER;
+            frag->segments[1].seg_addr.pval = iov.iov_base;
+            frag->segments[1].seg_len = length;
+            frag->hdr.len = reserve + length;
+            *size = length;
+            return &frag->base;
+        }
+    }
 
     /* allocate the frag with reserve. */
     frag = (mca_btl_ofi_base_frag_t *) mca_btl_ofi_alloc(btl, endpoint, order, reserve, flags);
