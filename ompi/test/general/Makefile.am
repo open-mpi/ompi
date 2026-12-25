@@ -86,7 +86,8 @@ check_PROGRAMS = \
 	hw_resource_info \
 	coll_self \
 	rma_atomic_result \
-	rma_atomics
+	rma_atomics \
+	datatype_kind
 endif
 
 TESTS = $(check_PROGRAMS)
@@ -204,6 +205,10 @@ rma_atomic_result_DEPENDENCIES = $(ompi_test_ldadd)
 rma_atomics_SOURCES = rma_atomics.c
 rma_atomics_LDADD = $(ompi_test_ldadd)
 rma_atomics_DEPENDENCIES = $(ompi_test_ldadd)
+
+datatype_kind_SOURCES = datatype_kind.c
+datatype_kind_LDADD = $(ompi_test_ldadd)
+datatype_kind_DEPENDENCIES = $(ompi_test_ldadd)
 
 # The Fortran attribute test drives the Fortran attribute back-end
 # (ompi_attr_create_keyval_fint / set_fint / get_fint), which is only

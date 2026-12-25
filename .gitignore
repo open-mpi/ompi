@@ -300,6 +300,7 @@ ompi/test/general/attribute
 ompi/test/general/coll_self
 ompi/test/general/communicator
 ompi/test/general/datatype
+ompi/test/general/datatype_kind
 ompi/test/general/errhandler
 ompi/test/general/file
 ompi/test/general/group

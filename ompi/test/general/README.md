@@ -16,7 +16,8 @@ they test is in an MCA component: `rma_atomics` and `rma_atomic_result`
 test how `osc/rdma`, `osc/ubcl`, `btl/ofi`, and the active message
 atomics in `opal/mca/btl/base` execute one-sided operations.  They include
 the relevant files of these components directly, so they do not depend on
-how (or if) the components are built.
+how (or if) the components are built.  `datatype_kind` does the same for
+the translation of datatypes in `mtl/portals4`.
 
 ## Running
 
