@@ -31,6 +31,7 @@
 #include "ompi/mca/coll/base/coll_tags.h"
 #include "ompi/mca/pml/pml.h"
 #include "coll_han_trigger.h"
+#include "ompi/mca/coll/base/coll_base_util.h"
 #include "opal/mca/smsc/smsc.h"
 #include "opal/mca/rcache/rcache.h"
 #include "ompi/mca/osc/base/base.h"
@@ -319,7 +320,7 @@ start_allgather:
                         }
                     }
                     if (!send_fl_item) {
-                        send_bounce = malloc(send_bytes_per_fan * fanout);
+                        send_bounce = ompi_coll_base_scratch_get(OMPI_COLL_BASE_SCRATCH_HOST, send_bytes_per_fan * fanout);
                         send_bounce_status = BOUNCE_IS_FROM_MALLOC;
                     }
                 }
@@ -564,7 +565,7 @@ cleanup:
         opal_free_list_return(&mca_coll_han_component.pack_buffers, send_fl_item);
     } else if (send_bounce_status == BOUNCE_IS_FROM_MALLOC
                && !mca_coll_han_component.han_use_persist_buffers) {
-        free(send_bounce);
+        ompi_coll_base_scratch_release(OMPI_COLL_BASE_SCRATCH_HOST, send_bounce);
     }
     free(inter_send_reqs);
     free(inter_recv_reqs);

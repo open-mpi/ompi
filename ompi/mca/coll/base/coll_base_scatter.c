@@ -111,7 +111,7 @@ ompi_coll_base_scatter_intra_binomial(
             opal_convertor_get_packed_size( &convertor, &packed_sizet );
             packed_size = packed_sizet;
             packed_sizet = packed_sizet / size;
-            ptmp = tempbuf = (char *)malloc(packed_size);
+            ptmp = tempbuf = (char *)ompi_coll_base_scratch_get(OMPI_COLL_BASE_SCRATCH_HOST, packed_size);
             if (NULL == tempbuf) {
                 err = OMPI_ERR_OUT_OF_RESOURCE; line = __LINE__; goto err_hndl;
             }
@@ -148,7 +148,7 @@ ompi_coll_base_scatter_intra_binomial(
             subtree_size = size - vrank;
         packed_size = scount * subtree_size;
 
-        ptmp = tempbuf = (char *)malloc(packed_size);
+        ptmp = tempbuf = (char *)ompi_coll_base_scratch_get(OMPI_COLL_BASE_SCRATCH_HOST, packed_size);
         if (NULL == tempbuf) {
             err = OMPI_ERR_OUT_OF_RESOURCE; line = __LINE__; goto err_hndl;
         }
@@ -186,13 +186,13 @@ ompi_coll_base_scatter_intra_binomial(
         curr_count -= send_count;
     }
     if (NULL != tempbuf)
-        free(tempbuf);
+        ompi_coll_base_scratch_release(OMPI_COLL_BASE_SCRATCH_HOST, tempbuf);
 
     return MPI_SUCCESS;
 
  err_hndl:
     if (NULL != tempbuf)
-        free(tempbuf);
+        ompi_coll_base_scratch_release(OMPI_COLL_BASE_SCRATCH_HOST, tempbuf);
 
     OPAL_OUTPUT((ompi_coll_base_framework.framework_output,  "%s:%4d\tError occurred %d, rank %2d",
                  __FILE__, line, err, rank));

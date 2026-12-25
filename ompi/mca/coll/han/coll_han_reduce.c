@@ -22,6 +22,7 @@
 
 #include "coll_han.h"
 #include "ompi/mca/coll/base/coll_base_functions.h"
+#include "ompi/mca/coll/base/coll_base_util.h"
 #include "ompi/mca/pml/pml.h"
 #include "coll_han_trigger.h"
 
@@ -151,7 +152,7 @@ mca_coll_han_reduce_intra(const void *sbuf,
     } else if (low_rank == root_low_rank) {
         /* allocate 2 temporary segments on node leaders that are not the global root */
         size_t needed = 2*extent*seg_count;
-        tmp_rbuf = malloc(needed);
+        tmp_rbuf = ompi_coll_base_scratch_get(OMPI_COLL_BASE_SCRATCH_HOST, needed);
         if (NULL == tmp_rbuf) return OMPI_ERR_OUT_OF_RESOURCE;
         is_tmp_rbuf = true;
     }
@@ -196,7 +197,7 @@ mca_coll_han_reduce_intra(const void *sbuf,
 
     free(t);
     if (is_tmp_rbuf) {
-        free(tmp_rbuf);
+        ompi_coll_base_scratch_release(OMPI_COLL_BASE_SCRATCH_HOST, tmp_rbuf);
     }
 
     return OMPI_SUCCESS;
@@ -363,7 +364,7 @@ mca_coll_han_reduce_intra_simple(const void *sbuf,
             }
         }
         if (tmp_buf == NULL) {
-            tmp_buf = malloc(rsize);
+            tmp_buf = ompi_coll_base_scratch_get(OMPI_COLL_BASE_SCRATCH_HOST, rsize);
             if (NULL == tmp_buf) {
                 return OMPI_ERROR;
             }
@@ -384,7 +385,7 @@ mca_coll_han_reduce_intra_simple(const void *sbuf,
             if (tmp_fl_item != NULL) {
                 opal_free_list_return(&han_module->fragment_freelist, tmp_fl_item);
             } else {
-                free(tmp_buf);
+                ompi_coll_base_scratch_release(OMPI_COLL_BASE_SCRATCH_HOST, tmp_buf);
             }
         }
         OPAL_OUTPUT_VERBOSE((30, mca_coll_han_component.han_output,
@@ -402,7 +403,7 @@ mca_coll_han_reduce_intra_simple(const void *sbuf,
             if (tmp_fl_item != NULL) {
                 opal_free_list_return(&han_module->fragment_freelist, tmp_fl_item);
             } else {
-                free(tmp_buf);
+                ompi_coll_base_scratch_release(OMPI_COLL_BASE_SCRATCH_HOST, tmp_buf);
             }
         } else {
             /* Take advantage of any optimisation made for IN_PLACE

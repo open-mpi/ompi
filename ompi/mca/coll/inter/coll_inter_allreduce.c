@@ -59,7 +59,7 @@ mca_coll_inter_allreduce_inter(const void *sbuf, void *rbuf, size_t count,
     /* Perform the reduction locally */
     span = opal_datatype_span(&dtype->super, count, &gap);
 
-    tmpbuf = (char *) malloc(span);
+    tmpbuf = (char *) ompi_coll_base_scratch_get(OMPI_COLL_BASE_SCRATCH_HOST, span);
     if (NULL == tmpbuf) {
         return OMPI_ERR_OUT_OF_RESOURCE;
     }
@@ -96,7 +96,7 @@ mca_coll_inter_allreduce_inter(const void *sbuf, void *rbuf, size_t count,
 
   exit:
     if (NULL != tmpbuf) {
-        free(tmpbuf);
+        ompi_coll_base_scratch_release(OMPI_COLL_BASE_SCRATCH_HOST, tmpbuf);
     }
 
     return err;

@@ -87,7 +87,7 @@ static int nbc_alltoallv_init(const void* sendbuf, ompi_count_array_t sendcounts
       ompi_coll_base_nbc_reserve_tags(comm, 1);
       return nbc_get_noop_request(persistent, request);
     }
-    tmpbuf = malloc(span);
+    tmpbuf = NBC_Tmpbuf_get(persistent, span);
     if (OPAL_UNLIKELY(NULL == tmpbuf)) {
       return OMPI_ERR_OUT_OF_RESOURCE;
     }
@@ -107,7 +107,7 @@ static int nbc_alltoallv_init(const void* sendbuf, ompi_count_array_t sendcounts
 
   schedule = OBJ_NEW(NBC_Schedule);
   if (OPAL_UNLIKELY(NULL == schedule)) {
-    free(tmpbuf);
+    NBC_Tmpbuf_release(tmpbuf);
     return OMPI_ERR_OUT_OF_RESOURCE;
   }
 
@@ -132,21 +132,21 @@ static int nbc_alltoallv_init(const void* sendbuf, ompi_count_array_t sendcounts
   }
   if (OPAL_UNLIKELY(OMPI_SUCCESS != res)) {
     OBJ_RELEASE(schedule);
-    free(tmpbuf);
+    NBC_Tmpbuf_release(tmpbuf);
     return res;
   }
 
   res = NBC_Sched_commit (schedule);
   if (OPAL_UNLIKELY(OMPI_SUCCESS != res)) {
     OBJ_RELEASE(schedule);
-    free(tmpbuf);
+    NBC_Tmpbuf_release(tmpbuf);
     return res;
   }
 
   res = NBC_Schedule_request(schedule, comm, libnbc_module, persistent, request, tmpbuf);
   if (OPAL_UNLIKELY(OMPI_SUCCESS != res)) {
     OBJ_RELEASE(schedule);
-    free(tmpbuf);
+    NBC_Tmpbuf_release(tmpbuf);
     return res;
   }
 

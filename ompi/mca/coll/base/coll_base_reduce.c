@@ -107,7 +107,7 @@ int ompi_coll_base_reduce_generic( const void* sendbuf, void* recvbuf, size_t or
         if( (NULL == accumbuf) || (root != rank) ) {
             /* Allocate temporary accumulator buffer. */
             size = opal_datatype_span(&datatype->super, original_count, &gap);
-            accumbuf_free = (char*)malloc(size);
+            accumbuf_free = (char*)ompi_coll_base_scratch_get(OMPI_COLL_BASE_SCRATCH_HOST, size);
             if (accumbuf_free == NULL) {
                 line = __LINE__; ret = -1; goto error_hndl;
             }
@@ -124,7 +124,7 @@ int ompi_coll_base_reduce_generic( const void* sendbuf, void* recvbuf, size_t or
         }
         /* Allocate two buffers for incoming segments */
         real_segment_size = opal_datatype_span(&datatype->super, count_by_segment, &gap);
-        inbuf_free[0] = (char*) malloc(real_segment_size);
+        inbuf_free[0] = (char*) ompi_coll_base_scratch_get(OMPI_COLL_BASE_SCRATCH_HOST, real_segment_size);
         if( inbuf_free[0] == NULL ) {
             line = __LINE__; ret = -1; goto error_hndl;
         }
@@ -132,7 +132,7 @@ int ompi_coll_base_reduce_generic( const void* sendbuf, void* recvbuf, size_t or
         /* if there is chance to overlap communication -
            allocate second buffer */
         if( (num_segments > 1) || (tree->tree_nextsize > 1) ) {
-            inbuf_free[1] = (char*) malloc(real_segment_size);
+            inbuf_free[1] = (char*) ompi_coll_base_scratch_get(OMPI_COLL_BASE_SCRATCH_HOST, real_segment_size);
             if( inbuf_free[1] == NULL ) {
                 line = __LINE__; ret = -1; goto error_hndl;
             }
@@ -243,9 +243,9 @@ int ompi_coll_base_reduce_generic( const void* sendbuf, void* recvbuf, size_t or
         } /* end of for each segment */
 
         /* clean up */
-        if( inbuf_free[0] != NULL) free(inbuf_free[0]);
-        if( inbuf_free[1] != NULL) free(inbuf_free[1]);
-        if( accumbuf_free != NULL ) free(accumbuf_free);
+        if( inbuf_free[0] != NULL) ompi_coll_base_scratch_release(OMPI_COLL_BASE_SCRATCH_HOST, inbuf_free[0]);
+        if( inbuf_free[1] != NULL) ompi_coll_base_scratch_release(OMPI_COLL_BASE_SCRATCH_HOST, inbuf_free[1]);
+        if( accumbuf_free != NULL ) ompi_coll_base_scratch_release(OMPI_COLL_BASE_SCRATCH_HOST, accumbuf_free);
     }
 
     /* leaf nodes
@@ -366,9 +366,9 @@ int ompi_coll_base_reduce_generic( const void* sendbuf, void* recvbuf, size_t or
         }
         ompi_coll_base_free_reqs(sreq, max_outstanding_reqs);
     }
-    if( inbuf_free[0] != NULL ) free(inbuf_free[0]);
-    if( inbuf_free[1] != NULL ) free(inbuf_free[1]);
-    if( accumbuf_free != NULL ) free(accumbuf_free);
+    if( inbuf_free[0] != NULL ) ompi_coll_base_scratch_release(OMPI_COLL_BASE_SCRATCH_HOST, inbuf_free[0]);
+    if( inbuf_free[1] != NULL ) ompi_coll_base_scratch_release(OMPI_COLL_BASE_SCRATCH_HOST, inbuf_free[1]);
+    if( accumbuf_free != NULL ) ompi_coll_base_scratch_release(OMPI_COLL_BASE_SCRATCH_HOST, accumbuf_free);
     OPAL_OUTPUT (( ompi_coll_base_framework.framework_output,
                    "ERROR_HNDL: node %d file %s line %d error %d\n",
                    rank, __FILE__, line, ret ));
@@ -561,7 +561,7 @@ int ompi_coll_base_reduce_intra_in_order_binary( const void *sendbuf, void *recv
         dsize = opal_datatype_span(&datatype->super, count, &gap);
 
         if ((root == rank) && (MPI_IN_PLACE == sendbuf)) {
-            tmpbuf_free = (char *) malloc(dsize);
+            tmpbuf_free = (char *) ompi_coll_base_scratch_get(OMPI_COLL_BASE_SCRATCH_HOST, dsize);
             if (NULL == tmpbuf_free) {
                 return MPI_ERR_INTERN;
             }
@@ -571,7 +571,7 @@ int ompi_coll_base_reduce_intra_in_order_binary( const void *sendbuf, void *recv
                                                 (char*)recvbuf);
             use_this_sendbuf = tmpbuf;
         } else if (io_root == rank) {
-            tmpbuf_free = (char *) malloc(dsize);
+            tmpbuf_free = (char *) ompi_coll_base_scratch_get(OMPI_COLL_BASE_SCRATCH_HOST, dsize);
             if (NULL == tmpbuf_free) {
                 return MPI_ERR_INTERN;
             }
@@ -586,7 +586,7 @@ int ompi_coll_base_reduce_intra_in_order_binary( const void *sendbuf, void *recv
                                           data->cached_in_order_bintree,
                                           segcount, max_outstanding_reqs );
     if (MPI_SUCCESS != ret) {
-        free(tmpbuf_free);
+        ompi_coll_base_scratch_release(OMPI_COLL_BASE_SCRATCH_HOST, tmpbuf_free);
         return ret;
     }
 
@@ -598,7 +598,7 @@ int ompi_coll_base_reduce_intra_in_order_binary( const void *sendbuf, void *recv
                                     MCA_COLL_BASE_TAG_REDUCE, comm,
                                     MPI_STATUS_IGNORE));
             if (MPI_SUCCESS != ret) {
-                free(tmpbuf_free);
+                ompi_coll_base_scratch_release(OMPI_COLL_BASE_SCRATCH_HOST, tmpbuf_free);
                 return ret;
             }
 
@@ -608,13 +608,13 @@ int ompi_coll_base_reduce_intra_in_order_binary( const void *sendbuf, void *recv
                                     MCA_COLL_BASE_TAG_REDUCE,
                                     MCA_PML_BASE_SEND_STANDARD, comm));
             if (MPI_SUCCESS != ret) {
-                free(tmpbuf_free);
+                ompi_coll_base_scratch_release(OMPI_COLL_BASE_SCRATCH_HOST, tmpbuf_free);
                 return ret;
             }
         }
     }
     if (NULL != tmpbuf_free) {
-        free(tmpbuf_free);
+        ompi_coll_base_scratch_release(OMPI_COLL_BASE_SCRATCH_HOST, tmpbuf_free);
     }
 
     return MPI_SUCCESS;
@@ -673,7 +673,7 @@ ompi_coll_base_reduce_intra_basic_linear(const void *sbuf, void *rbuf, size_t co
 
     if (MPI_IN_PLACE == sbuf) {
         sbuf = rbuf;
-        inplace_temp_free = (char*)malloc(dsize);
+        inplace_temp_free = (char*)ompi_coll_base_scratch_get(OMPI_COLL_BASE_SCRATCH_HOST, dsize);
         if (NULL == inplace_temp_free) {
             return OMPI_ERR_OUT_OF_RESOURCE;
         }
@@ -681,10 +681,10 @@ ompi_coll_base_reduce_intra_basic_linear(const void *sbuf, void *rbuf, size_t co
     }
 
     if (size > 1) {
-        free_buffer = (char*)malloc(dsize);
+        free_buffer = (char*)ompi_coll_base_scratch_get(OMPI_COLL_BASE_SCRATCH_HOST, dsize);
         if (NULL == free_buffer) {
             if (NULL != inplace_temp_free) {
-                free(inplace_temp_free);
+                ompi_coll_base_scratch_release(OMPI_COLL_BASE_SCRATCH_HOST, inplace_temp_free);
             }
             return OMPI_ERR_OUT_OF_RESOURCE;
         }
@@ -702,10 +702,10 @@ ompi_coll_base_reduce_intra_basic_linear(const void *sbuf, void *rbuf, size_t co
     }
     if (MPI_SUCCESS != err) {
         if (NULL != free_buffer) {
-            free(free_buffer);
+            ompi_coll_base_scratch_release(OMPI_COLL_BASE_SCRATCH_HOST, free_buffer);
         }
         if (NULL != inplace_temp_free) {
-            free(inplace_temp_free);
+            ompi_coll_base_scratch_release(OMPI_COLL_BASE_SCRATCH_HOST, inplace_temp_free);
         }
         return err;
     }
@@ -721,10 +721,10 @@ ompi_coll_base_reduce_intra_basic_linear(const void *sbuf, void *rbuf, size_t co
                                     MPI_STATUS_IGNORE));
             if (MPI_SUCCESS != err) {
                 if (NULL != free_buffer) {
-                    free(free_buffer);
+                    ompi_coll_base_scratch_release(OMPI_COLL_BASE_SCRATCH_HOST, free_buffer);
                 }
                 if (NULL != inplace_temp_free) {
-                    free(inplace_temp_free);
+                    ompi_coll_base_scratch_release(OMPI_COLL_BASE_SCRATCH_HOST, inplace_temp_free);
                 }
                 return err;
             }
@@ -739,10 +739,10 @@ ompi_coll_base_reduce_intra_basic_linear(const void *sbuf, void *rbuf, size_t co
 
     if (NULL != inplace_temp_free) {
         err = ompi_datatype_copy_content_same_ddt(dtype, count, (char*)sbuf, rbuf);
-        free(inplace_temp_free);
+        ompi_coll_base_scratch_release(OMPI_COLL_BASE_SCRATCH_HOST, inplace_temp_free);
     }
     if (NULL != free_buffer) {
-        free(free_buffer);
+        ompi_coll_base_scratch_release(OMPI_COLL_BASE_SCRATCH_HOST, free_buffer);
     }
 
     /* All done */
@@ -845,7 +845,7 @@ int ompi_coll_base_reduce_intra_redscat_gather(
 
     /* Temporary buffers */
     char *tmp_buf_raw = NULL, *rbuf_raw = NULL;
-    tmp_buf_raw = malloc(dsize);
+    tmp_buf_raw = ompi_coll_base_scratch_get(OMPI_COLL_BASE_SCRATCH_HOST, dsize);
     if (NULL == tmp_buf_raw) {
         err = OMPI_ERR_OUT_OF_RESOURCE;
         goto cleanup_and_return;
@@ -853,7 +853,7 @@ int ompi_coll_base_reduce_intra_redscat_gather(
     char *tmp_buf = tmp_buf_raw - gap;
 
     if (rank != root) {
-        rbuf_raw = malloc(dsize);
+        rbuf_raw = ompi_coll_base_scratch_get(OMPI_COLL_BASE_SCRATCH_HOST, dsize);
         if (NULL == rbuf_raw) {
             err = OMPI_ERR_OUT_OF_RESOURCE;
             goto cleanup_and_return;
@@ -1131,9 +1131,9 @@ int ompi_coll_base_reduce_intra_redscat_gather(
 
   cleanup_and_return:
     if (NULL != tmp_buf_raw)
-        free(tmp_buf_raw);
+        ompi_coll_base_scratch_release(OMPI_COLL_BASE_SCRATCH_HOST, tmp_buf_raw);
     if (NULL != rbuf_raw)
-        free(rbuf_raw);
+        ompi_coll_base_scratch_release(OMPI_COLL_BASE_SCRATCH_HOST, rbuf_raw);
     if (NULL != rindex)
         free(rindex);
     if (NULL != sindex)
@@ -1216,7 +1216,7 @@ int ompi_coll_base_reduce_intra_knomial( const void *sendbuf, void *recvbuf,
         sendtmpbuf = (char *)recvbuf;
     }
     buf_size = opal_datatype_span(&datatype->super, (int64_t)count, &gap);
-    reduce_buf = (char *)malloc(buf_size);
+    reduce_buf = (char *)ompi_coll_base_scratch_get(OMPI_COLL_BASE_SCRATCH_HOST, buf_size);
     reduce_buf_start = reduce_buf - gap;
     err = ompi_datatype_copy_content_same_ddt(datatype, count,
                                               (char*)reduce_buf_start,
@@ -1228,7 +1228,7 @@ int ompi_coll_base_reduce_intra_knomial( const void *sendbuf, void *recvbuf,
     max_reqs = num_children;
     if(!is_leaf) {
         buf_size = opal_datatype_span(&datatype->super, (int64_t)count * num_children, &gap);
-        child_buf = (char *)malloc(buf_size);
+        child_buf = (char *)ompi_coll_base_scratch_get(OMPI_COLL_BASE_SCRATCH_HOST, buf_size);
         child_buf_start = child_buf - gap;
         reqs = ompi_coll_base_comm_get_reqs(data, max_reqs);
     }
@@ -1276,18 +1276,18 @@ int ompi_coll_base_reduce_intra_knomial( const void *sendbuf, void *recvbuf,
         if (MPI_SUCCESS != err) { line = __LINE__; goto err_hndl; }
     }
 
-    if (NULL != child_buf) free(child_buf);
-    if (NULL != reduce_buf) free(reduce_buf);
+    if (NULL != child_buf) ompi_coll_base_scratch_release(OMPI_COLL_BASE_SCRATCH_HOST, child_buf);
+    if (NULL != reduce_buf) ompi_coll_base_scratch_release(OMPI_COLL_BASE_SCRATCH_HOST, reduce_buf);
     return MPI_SUCCESS;
 
  err_hndl:
     if (NULL != child_buf) {
-        free(child_buf);
+        ompi_coll_base_scratch_release(OMPI_COLL_BASE_SCRATCH_HOST, child_buf);
         child_buf = NULL;
         child_buf_start = NULL;
     }
     if (NULL != reduce_buf) {
-        free(reduce_buf);
+        ompi_coll_base_scratch_release(OMPI_COLL_BASE_SCRATCH_HOST, reduce_buf);
         reduce_buf = NULL;
         reduce_buf_start = NULL;
     }

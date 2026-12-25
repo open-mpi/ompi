@@ -31,6 +31,7 @@
 #include "ompi/mca/coll/coll.h"
 #include "ompi/mca/pml/pml.h"
 #include "ompi/mca/coll/base/coll_tags.h"
+#include "ompi/mca/coll/base/coll_base_util.h"
 #include "coll_basic.h"
 
 
@@ -109,7 +110,7 @@ mca_coll_basic_allgather_inter(const void *sbuf, size_t scount,
 
         /* Step 2: exchange the results between the root processes */
         span = opal_datatype_span(&sdtype->super, (int64_t)scount * (int64_t)size, &gap);
-        tmpbuf_free = (char *) malloc(span);
+        tmpbuf_free = (char *) ompi_coll_base_scratch_get(OMPI_COLL_BASE_SCRATCH_HOST, span);
         if (NULL == tmpbuf_free) { line = __LINE__; err = OMPI_ERR_OUT_OF_RESOURCE; goto exit; }
         tmpbuf = tmpbuf_free - gap;
 
@@ -162,7 +163,7 @@ mca_coll_basic_allgather_inter(const void *sbuf, size_t scount,
         if( NULL != reqs ) ompi_coll_base_free_reqs(reqs, rsize+1);
     }
     if (NULL != tmpbuf_free) {
-        free(tmpbuf_free);
+        ompi_coll_base_scratch_release(OMPI_COLL_BASE_SCRATCH_HOST, tmpbuf_free);
     }
 
     return err;
