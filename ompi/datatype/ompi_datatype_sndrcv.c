@@ -60,8 +60,8 @@ int32_t ompi_datatype_sndrcv( const void *sbuf, size_t scount, const ompi_dataty
 
     /* If same datatypes used, just copy. */
     if (sdtype == rdtype) {
-        int32_t count = ( scount < rcount ? scount : rcount );
-        opal_datatype_copy_content_same_ddt(&(rdtype->super), count, (char*)rbuf, (char*)sbuf);
+        size_t count = ( scount < rcount ? scount : rcount );
+        ompi_datatype_copy_content_same_ddt(rdtype, count, (char*)rbuf, (char*)sbuf);
         return ((scount > rcount) ? MPI_ERR_TRUNCATE : MPI_SUCCESS);
     }
 

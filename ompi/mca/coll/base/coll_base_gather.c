@@ -135,16 +135,17 @@ ompi_coll_base_gather_intra_binomial(const void *sbuf, size_t scount,
     if (!(vrank % 2)) {
         /* all non-leaf nodes recv from children */
         for (i = 0; i < bmtree->tree_nextsize; i++) {
-            int mycount = 0, vkid;
+            size_t mycount = 0;
+            int vkid;
             /* figure out how much data I have to send to this child */
             vkid = (bmtree->tree_next[i] - root + size) % size;
             mycount = vkid - vrank;
-            if (mycount > (size - vkid))
+            if (mycount > (size_t)(size - vkid))
                 mycount = size - vkid;
             mycount *= rcount;
 
             OPAL_OUTPUT((ompi_coll_base_framework.framework_output,
-                         "ompi_coll_base_gather_intra_binomial rank %d recv %d mycount = %d",
+                         "ompi_coll_base_gather_intra_binomial rank %d recv %d mycount = %zu",
                          rank, bmtree->tree_next[i], mycount));
 
             err = MCA_PML_CALL(recv(ptmp + total_recv*rextent, (ptrdiff_t)rcount * size - total_recv, rdtype,
@@ -216,7 +217,8 @@ ompi_coll_base_gather_intra_linear_sync(const void *sbuf, size_t scount,
                                          mca_coll_base_module_t *module,
                                          int first_segment_size)
 {
-    int i, ret, line, rank, size, first_segment_count;
+    int i, ret, line, rank, size;
+    size_t first_segment_count;
     ompi_request_t **reqs = NULL;
     MPI_Aint extent, lb;
     size_t typelng;
