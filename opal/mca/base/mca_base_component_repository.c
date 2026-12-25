@@ -216,8 +216,11 @@ int mca_base_component_repository_add(const char *path)
         goto done;
     }
     do {
-        if ((0 == strcmp(dir, "USER_DEFAULT") || 0 == strcmp(dir, "USR_DEFAULT"))
-            && NULL != mca_base_user_default_path) {
+        if (0 == strcmp(dir, "USER_DEFAULT") || 0 == strcmp(dir, "USR_DEFAULT")) {
+            if (NULL == mca_base_user_default_path) {
+                /* there is no user default path. skip */
+                continue;
+            }
             dir = mca_base_user_default_path;
         } else if (0 == strcmp(dir, "SYS_DEFAULT") || 0 == strcmp(dir, "SYSTEM_DEFAULT")) {
             dir = mca_base_system_default_path;
