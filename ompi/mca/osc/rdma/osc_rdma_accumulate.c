@@ -12,7 +12,7 @@
  * Copyright (c) 2022      Cisco Systems, Inc.  All rights reserved
  * Copyright (c) 2022      Amazon.com, Inc. or its affiliates.
  *                         All Rights reserved.
- * Copyright (c) 2023      Jeffrey M. Squyres.  All rights reserved.
+ * Copyright (c) 2023-2026 Jeffrey M. Squyres.  All rights reserved.
  * Copyright (c) 2025      Stony Brook University.  All rights reserved.
  * $COPYRIGHT$
  *
@@ -31,6 +31,7 @@
 #include "osc_rdma_btl_comm.h"
 
 #include "opal/util/minmax.h"
+#include "opal/datatype/opal_datatype_internal.h"
 #include "ompi/mca/osc/base/base.h"
 #include "ompi/mca/osc/base/osc_base_obj_convert.h"
 
@@ -228,6 +229,12 @@ static inline int ompi_osc_rdma_set_btl_flags(ompi_osc_rdma_module_t *module, om
 
     if (OMPI_DATATYPE_FLAG_DATA_FLOAT & dt->super.flags) {
         flags |= MCA_BTL_ATOMIC_FLAG_FLOAT;
+    }
+
+    /* only 4 and 8 byte types can get here */
+    if (OPAL_DATATYPE_UINT4 == dt->super.id || OPAL_DATATYPE_UINT8 == dt->super.id ||
+        OPAL_DATATYPE_UNSIGNED_LONG == dt->super.id) {
+        flags |= MCA_BTL_ATOMIC_FLAG_UNSIGNED;
     }
 
     return flags;

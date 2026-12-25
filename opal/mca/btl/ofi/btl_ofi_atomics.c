@@ -3,7 +3,7 @@
  * Copyright (c) 2014-2018 Los Alamos National Security, LLC. All rights
  *                         reserved.
  * Copyright (c) 2018      Intel, Inc, All rights reserved
- *
+ * Copyright (c) 2026      Jeffrey M. Squyres.  All rights reserved.
  * $COPYRIGHT$
  *
  * Additional copyrights may follow
@@ -48,6 +48,19 @@ static inline int to_fi_op(mca_btl_base_atomic_op_t op)
     }
 }
 
+static inline int to_fi_datatype(mca_btl_base_atomic_op_t op, int flags)
+{
+    /* Signedness only matters for min and max */
+    const bool is_signed = (MCA_BTL_ATOMIC_MIN == op || MCA_BTL_ATOMIC_MAX == op)
+                           && !(flags & MCA_BTL_ATOMIC_FLAG_UNSIGNED);
+
+    if (flags & MCA_BTL_ATOMIC_FLAG_32BIT) {
+        return is_signed ? FI_INT32 : FI_UINT32;
+    }
+
+    return is_signed ? FI_INT64 : FI_UINT64;
+}
+
 int mca_btl_ofi_afop(struct mca_btl_base_module_t *btl, struct mca_btl_base_endpoint_t *endpoint,
                      void *local_address, uint64_t remote_address,
                      mca_btl_base_registration_handle_t *local_handle,
@@ -56,7 +69,7 @@ int mca_btl_ofi_afop(struct mca_btl_base_module_t *btl, struct mca_btl_base_endp
                      mca_btl_base_rdma_completion_fn_t cbfunc, void *cbcontext, void *cbdata)
 {
     int rc;
-    int fi_datatype = FI_UINT64;
+    int fi_datatype;
     int fi_op;
 
     mca_btl_ofi_module_t *ofi_btl = (mca_btl_ofi_module_t *) btl;
@@ -67,10 +80,7 @@ int mca_btl_ofi_afop(struct mca_btl_base_module_t *btl, struct mca_btl_base_endp
     MCA_BTL_OFI_NUM_RDMA_INC(ofi_btl);
     ofi_context = get_ofi_context(ofi_btl);
 
-    if (flags & MCA_BTL_ATOMIC_FLAG_32BIT) {
-        fi_datatype = FI_UINT32;
-    }
-
+    fi_datatype = to_fi_datatype(op, flags);
     fi_op = to_fi_op(op);
 
     comp = mca_btl_ofi_rdma_completion_alloc(btl, endpoint, ofi_context, local_address,
@@ -108,7 +118,7 @@ int mca_btl_ofi_aop(struct mca_btl_base_module_t *btl, mca_btl_base_endpoint_t *
                     mca_btl_base_rdma_completion_fn_t cbfunc, void *cbcontext, void *cbdata)
 {
     int rc;
-    int fi_datatype = FI_UINT64;
+    int fi_datatype;
     int fi_op;
 
     mca_btl_ofi_module_t *ofi_btl = (mca_btl_ofi_module_t *) btl;
@@ -119,10 +129,7 @@ int mca_btl_ofi_aop(struct mca_btl_base_module_t *btl, mca_btl_base_endpoint_t *
     MCA_BTL_OFI_NUM_RDMA_INC(ofi_btl);
     ofi_context = get_ofi_context(ofi_btl);
 
-    if (flags & MCA_BTL_ATOMIC_FLAG_32BIT) {
-        fi_datatype = FI_UINT32;
-    }
-
+    fi_datatype = to_fi_datatype(op, flags);
     fi_op = to_fi_op(op);
 
     comp = mca_btl_ofi_rdma_completion_alloc(btl, endpoint, ofi_context, NULL, NULL, cbfunc,
