@@ -496,3 +496,13 @@ Open MPI version v6.1.0
   including an option to enable registration of CXI counters as MPI_T
   performance variables without affecting collection or reporting (it
   requires ``hook_hwpc_cxi_counter_report`` of ``1`` or higher).
+
+- The ``btl/uct`` component now supports GPU (accelerator) buffers.
+  Contiguous device buffers no longer crash the send path, and when the
+  memory domain can register GPU memory (for example InfiniBand with
+  ``nvidia_peermem``) the component advertises accelerator RDMA get, so
+  that the ob1 PML fetches large messages straight from the sender's
+  device memory (GPUDirect RDMA) instead of staging them through host
+  memory.  Ranks on different network devices can now also reach each
+  other: the remote modex entry is matched by transport when the device
+  names differ.
