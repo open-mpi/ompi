@@ -127,6 +127,23 @@ static void test_reduce_local_signed(void)
     TEST_SIGNED(MPI_Aint, MPI_AINT);
     TEST_SIGNED(MPI_Offset, MPI_OFFSET);
     TEST_SIGNED(MPI_Count, MPI_COUNT);
+
+    /* The same is true for Fortran integers, of any size */
+    MPI_Datatype f90_integer_r2, f90_integer_r4, f90_integer_r9;
+    MPI_Type_create_f90_integer(2, &f90_integer_r2);
+    MPI_Type_create_f90_integer(4, &f90_integer_r4);
+    MPI_Type_create_f90_integer(9, &f90_integer_r9);
+    TEST_SIGNED(signed char, f90_integer_r2);
+    TEST_SIGNED(short, f90_integer_r4);
+    TEST_SIGNED(int, f90_integer_r9);
+
+#if OMPI_HAVE_FORTRAN_INTEGER16
+    MPI_Datatype f90_integer_r19;
+    int f90_size;
+    MPI_Type_create_f90_integer(19, &f90_integer_r19);
+    MPI_Type_size(f90_integer_r19, &f90_size);
+    test_verify("Fortran integers with 19 digits have 16 bytes", 16 == f90_size);
+#endif
 }
 
 /* ------------------------------------------------------------------ */
