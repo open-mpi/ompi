@@ -22,6 +22,10 @@ Open MPI version v6.1.0
   Since v5.0.0 it used the average per process, so existing files may
   need new limits.
 
+- ``coll/han``: ``MPI_Gather`` no longer returns wrong data for the
+  root's own block when the send and receive datatypes have different
+  layouts.
+
 - ``MPI_T_pvar_handle_alloc``, ``MPI_T_pvar_start``,
   ``MPI_T_pvar_stop``, and ``MPI_T_pvar_reset`` no longer crash when
   given ``MPI_T_PVAR_SESSION_NULL`` or ``MPI_T_PVAR_HANDLE_NULL``.  They
