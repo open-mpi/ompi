@@ -516,6 +516,8 @@ ompi_attribute_keyval_construct(ompi_attribute_keyval_t *keyval)
     keyval->delete_attr_fn.attr_communicator_copy_fn = NULL;
     keyval->extra_state.c_ptr = NULL;
     keyval->bindings_extra_state = NULL;
+    keyval->user_destructor = NULL;
+    keyval->user_extra_state = NULL;
 
     /* Set the keyval->key value to an invalid value so that we can know
        if it has been initialized with a proper value or not.
@@ -535,9 +537,44 @@ ompi_attribute_keyval_destruct(ompi_attribute_keyval_t *keyval)
             free(keyval->bindings_extra_state);
         }
 
+        /* The user destructor (MPIX_*_create_keyval_x) is not run
+           here: this runs with attribute_lock held.  See
+           attr_keyval_release(). */
+
         opal_hash_table_remove_value_uint32(attr_subsys->keyval_hash, keyval->key);
         FREE_KEY(keyval->key);
     }
+}
+
+
+/*
+ * Drop a reference on a keyval.  Must be called with attribute_lock
+ * held.
+ *
+ * If this drops the last reference and the keyval has a user
+ * destructor (MPIX_*_create_keyval_x), the destructor and its extra
+ * state are detached from the keyval and returned in *destructor and
+ * *extra_state; the caller must invoke the destructor after releasing
+ * attribute_lock.  Like the copy and delete callbacks, the destructor
+ * is user code that may call back into MPI, so it must not run with
+ * the lock held.  Otherwise, *destructor is set to NULL.
+ */
+static void attr_keyval_release(ompi_attribute_keyval_t *keyval,
+                                ompi_user_destructor_fn_t **destructor,
+                                void **extra_state)
+{
+    *destructor = NULL;
+
+    /* Every keyval retain/release happens with attribute_lock held,
+       so the reference count cannot change underneath us. */
+    if (1 == keyval->super.obj_reference_count &&
+        NULL != keyval->user_destructor) {
+        *destructor = keyval->user_destructor;
+        *extra_state = keyval->user_extra_state;
+        keyval->user_destructor = NULL;
+    }
+
+    OBJ_RELEASE(keyval);
 }
 
 
@@ -751,6 +788,58 @@ int ompi_attr_create_keyval_aint(ompi_attribute_type_t type,
                                         bindings_extra_state);
 }
 
+int ompi_attr_create_keyval_x(ompi_attribute_type_t type,
+                               ompi_attribute_fn_ptr_union_t copy_attr_fn,
+                               ompi_attribute_fn_ptr_union_t delete_attr_fn,
+                               int *key,
+                               void *extra_state,
+                               int flags,
+                               void *bindings_extra_state,
+                               ompi_user_destructor_fn_t *user_destructor,
+                               void *user_extra_state)
+{
+    ompi_attribute_keyval_t *keyval;
+    ompi_attribute_fortran_ptr_t es_tmp;
+    int ret;
+    bool is_predefined = flags & OMPI_KEYVAL_PREDEFINED;
+
+    /* Predefined attributes are created as part of the instance creation,
+     * so do not retain the instance to avoid a circular dependency */
+    if (!is_predefined) {
+        ret = ompi_mpi_instance_retain ();
+        if (OPAL_UNLIKELY(OMPI_SUCCESS != ret)) {
+            return ret;
+        }
+    }
+
+    /* Create the keyval using the standard implementation */
+    es_tmp.c_ptr = extra_state;
+    ret = ompi_attr_create_keyval_impl(type, copy_attr_fn, delete_attr_fn,
+                                       key, &es_tmp, flags,
+                                       bindings_extra_state);
+
+    if (OMPI_SUCCESS == ret) {
+        /* Retrieve the newly created keyval and set the user destructor fields */
+        OPAL_THREAD_LOCK(&attribute_lock);
+        ret = opal_hash_table_get_value_uint32(attr_subsys->keyval_hash, *key,
+                                               (void **) &keyval);
+        if (OMPI_SUCCESS == ret && NULL != keyval) {
+            keyval->user_destructor = user_destructor;
+            keyval->user_extra_state = user_extra_state;
+        } else {
+            /* This should not happen - keyval was just created */
+            ret = OMPI_ERR_NOT_FOUND;
+        }
+        OPAL_THREAD_UNLOCK(&attribute_lock);
+    }
+
+    if (OPAL_UNLIKELY(OMPI_SUCCESS != ret) && !is_predefined) {
+        ompi_mpi_instance_release ();
+    }
+
+    return ret;
+}
+
 /*****************************************************************************/
 
 int ompi_attr_free_keyval(ompi_attribute_type_t type, int *key,
@@ -759,6 +848,8 @@ int ompi_attr_free_keyval(ompi_attribute_type_t type, int *key,
     int ret;
     bool release_instance = false;
     ompi_attribute_keyval_t *keyval;
+    ompi_user_destructor_fn_t *destructor = NULL;
+    void *destructor_extra_state = NULL;
 
     /* Find the key-value pair */
     OPAL_THREAD_LOCK(&attribute_lock);
@@ -780,11 +871,18 @@ int ompi_attr_free_keyval(ompi_attribute_type_t type, int *key,
     if (!keyval->was_freed) {
         keyval->was_freed = true;
         release_instance = !predefined;
-        OBJ_RELEASE(keyval);
+        attr_keyval_release(keyval, &destructor, &destructor_extra_state);
     }
 
     opal_atomic_wmb();
     OPAL_THREAD_UNLOCK(&attribute_lock);
+
+    /* Run the user destructor, if any, without attribute_lock held
+       (and before the instance release below, so that it may still
+       call MPI) */
+    if (NULL != destructor) {
+        destructor(destructor_extra_state);
+    }
 
     /* balance out retain in keyval_create
      * predefined attributes do not retain the instance so do not release it either
@@ -1177,7 +1275,18 @@ static int ompi_attr_delete_impl(ompi_attribute_type_t type, void *object,
        here if MPI_*_FREE_KEYVAL was previously invoked and we just
        freed the last attribute that was using the keyval. */
     if (OMPI_SUCCESS == ret) {
-        OBJ_RELEASE(keyval);
+        ompi_user_destructor_fn_t *destructor;
+        void *destructor_extra_state;
+
+        attr_keyval_release(keyval, &destructor, &destructor_extra_state);
+
+        /* As with DELETE_ATTR_CALLBACKS, drop attribute_lock while
+           running the user destructor */
+        if (NULL != destructor) {
+            OPAL_THREAD_UNLOCK(&attribute_lock);
+            destructor(destructor_extra_state);
+            OPAL_THREAD_LOCK(&attribute_lock);
+        }
     }
 
     return ret;

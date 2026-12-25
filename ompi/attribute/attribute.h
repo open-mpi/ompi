@@ -40,6 +40,7 @@
 
 #include "ompi_config.h"
 #include "ompi/constants.h"
+#include "ompi/xcallbacks.h"
 #include "opal/class/opal_object.h"
 #include "opal/class/opal_hash_table.h"
 
@@ -150,6 +151,17 @@ struct ompi_attribute_keyval_t {
     /** Extra state for bindings to hang data on.  If non-NULL, will be
         freed by the C base when the keyval is destroyed. */
     void *bindings_extra_state;
+
+    /** User destructor for extended callback APIs (MPIX_*_create_keyval_x).
+        Invoked exactly once, with user_extra_state, when the last
+        reference to the keyval is released.  It is invoked without
+        attribute_lock held, so that it may call back into MPI. */
+    ompi_user_destructor_fn_t *user_destructor;
+
+    /** Extra state passed to the user destructor: the application's
+        extra_state, which differs from extra_state.c_ptr when the
+        bindings wrap it (e.g., the MPI Forum standard ABI bindings). */
+    void *user_extra_state;
 };
 
 typedef struct ompi_attribute_keyval_t ompi_attribute_keyval_t;
@@ -256,6 +268,34 @@ OMPI_DECLSPEC int ompi_attr_create_keyval_aint(ompi_attribute_type_t type,
                                                ompi_attribute_fn_ptr_union_t delete_attr_fn,
                                                int *key, MPI_Aint extra_state, int flags,
                                                void *bindings_extra_state);
+
+/**
+ * Create a keyval with extended callback support (destructor).
+ *
+ * Same as ompi_attr_create_keyval, but accepts an additional user
+ * destructor function and destructor_extra_state that are invoked
+ * when the keyval is destroyed.
+ *
+ * @param type           Type of attribute (COMM/WIN/DTYPE) (IN)
+ * @param copy_attr_fn   Union variable containing the copy function pointer (IN)
+ * @param delete_attr_fn Union variable containing the delete function pointer (IN)
+ * @param key            The newly created key is returned here (OUT)
+ * @param extra_state    Extra state for copy/delete and destructor callbacks (IN)
+ * @param flags          Flags for the key (OMPI_KEYVAL_F77, OMPI_KEYVAL_PREDEFINED)
+ * @param bindings_extra_state Extra state that will be free()'ed when keyval is destroyed (IN)
+ * @param user_destructor User destructor invoked when keyval is destroyed (IN)
+ * @param user_extra_state Extra state passed to user_destructor (IN)
+ *
+ * @return OMPI return code
+ */
+
+OMPI_DECLSPEC int ompi_attr_create_keyval_x(ompi_attribute_type_t type,
+                                            ompi_attribute_fn_ptr_union_t copy_attr_fn,
+                                            ompi_attribute_fn_ptr_union_t delete_attr_fn,
+                                            int *key, void *extra_state, int flags,
+                                            void *bindings_extra_state,
+                                            ompi_user_destructor_fn_t *user_destructor,
+                                            void *user_extra_state);
 
 /**
  * Free an attribute keyval
