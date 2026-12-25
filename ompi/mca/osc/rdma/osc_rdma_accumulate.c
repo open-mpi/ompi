@@ -32,7 +32,6 @@
 #include "osc_rdma_btl_comm.h"
 
 #include "opal/util/minmax.h"
-#include "opal/datatype/opal_datatype_internal.h"
 #include "ompi/mca/osc/base/base.h"
 #include "ompi/mca/osc/base/osc_base_obj_convert.h"
 
@@ -225,6 +224,7 @@ static int ompi_osc_rdma_fetch_and_op_atomic (ompi_osc_rdma_sync_t *sync, const 
     if (ret) {
         return ret;
     }
+    origin = ompi_osc_rdma_get_btl_operand (&origin, extent);
 
     return ompi_osc_rdma_btl_fop (module, peer->data_btl_index, peer->data_endpoint, target_address, target_handle, btl_op, origin, flags,
                                  result_addr, true, NULL, NULL, NULL);
@@ -311,6 +311,7 @@ static int ompi_osc_rdma_acc_single_atomic (ompi_osc_rdma_sync_t *sync, const vo
     if (ret) {
         return ret;
     }
+    origin = ompi_osc_rdma_get_btl_operand (&origin, extent);
 
     OSC_RDMA_VERBOSE(MCA_BASE_VERBOSE_TRACE, "initiating accumulate using 64-bit btl atomics. origin: 0x%" PRIx64,
                      *((int64_t *) origin_addr));
@@ -744,6 +745,8 @@ static inline int ompi_osc_rdma_cas_atomic (ompi_osc_rdma_sync_t *sync, const vo
     if (ret) {
         return ret;
     }
+    compare = ompi_osc_rdma_get_btl_operand (&compare, size);
+    source = ompi_osc_rdma_get_btl_operand (&source, size);
 
     flags = ompi_osc_rdma_get_btl_atomic_flags (datatype, size);
 

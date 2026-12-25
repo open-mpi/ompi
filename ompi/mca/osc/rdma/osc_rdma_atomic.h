@@ -28,11 +28,34 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
+#include <string.h>
 
 #include "ompi/datatype/ompi_datatype.h"
 #include "ompi/op/op.h"
 #include "opal/datatype/opal_datatype_internal.h"
 #include "opal/mca/btl/btl.h"
+
+/**
+ * Get the operand of a BTL atomic operation
+ *
+ * The BTLs take the value of the operand as a 64 bit integer, even if the
+ * operation is on 4 bytes.
+ *
+ * @param[in] value   value in host memory
+ * @param[in] extent  extent of the value, which must be 4 or 8
+ */
+static inline int64_t ompi_osc_rdma_get_btl_operand (const void *value, ptrdiff_t extent)
+{
+    if (4 == extent) {
+        int32_t operand;
+        memcpy (&operand, value, sizeof (operand));
+        return operand;
+    }
+
+    int64_t operand;
+    memcpy (&operand, value, sizeof (operand));
+    return operand;
+}
 
 /**
  * Check whether the BTL has atomic operations for elements of this size

@@ -431,7 +431,8 @@ enum {
 };
 
 enum {
-    /** Use 32-bit atomics */
+    /** Use 32-bit atomics. The operands are still passed by value as 64-bit
+     * integers, of which the btl must use the 32 least significant bits. */
     MCA_BTL_ATOMIC_FLAG_32BIT = 0x00000001,
     /** Use floating-point atomics */
     MCA_BTL_ATOMIC_FLAG_FLOAT = 0x00000002,

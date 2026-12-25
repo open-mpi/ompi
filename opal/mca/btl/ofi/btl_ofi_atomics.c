@@ -61,6 +61,17 @@ static inline int to_fi_datatype(mca_btl_base_atomic_op_t op, int flags)
     return is_signed ? FI_INT64 : FI_UINT64;
 }
 
+/* libfabric reads 32 bit operands from the start of the buffer */
+static inline void store_operand(uint64_t *buffer, uint64_t operand, int flags)
+{
+    if (flags & MCA_BTL_ATOMIC_FLAG_32BIT) {
+        const uint32_t operand32 = (uint32_t) operand;
+        memcpy(buffer, &operand32, sizeof(operand32));
+    } else {
+        *buffer = operand;
+    }
+}
+
 void mca_btl_ofi_query_atomics(mca_btl_ofi_module_t *module)
 {
     /* Users of this BTL have another way to execute these.  64 bit addition
@@ -145,7 +156,7 @@ int mca_btl_ofi_afop(struct mca_btl_base_module_t *btl, struct mca_btl_base_endp
                                              MCA_BTL_OFI_TYPE_AFOP);
 
     /* copy the operand because it might get freed from upper layer */
-    comp->operand = (uint64_t) operand;
+    store_operand(&comp->operand, operand, flags);
 
     remote_address = (remote_address - (uint64_t) remote_handle->base_addr);
 
@@ -193,7 +204,7 @@ int mca_btl_ofi_aop(struct mca_btl_base_module_t *btl, mca_btl_base_endpoint_t *
                                              cbcontext, cbdata, MCA_BTL_OFI_TYPE_AOP);
 
     /* copy the operand because it might get freed from upper layer */
-    comp->operand = (uint64_t) operand;
+    store_operand(&comp->operand, operand, flags);
 
     remote_address = (remote_address - (uint64_t) remote_handle->base_addr);
 
@@ -244,8 +255,8 @@ int mca_btl_ofi_acswap(struct mca_btl_base_module_t *btl, struct mca_btl_base_en
                                              MCA_BTL_OFI_TYPE_CSWAP);
 
     /* copy the operand because it might get freed from upper layer */
-    comp->operand = (uint64_t) value;
-    comp->compare = (uint64_t) compare;
+    store_operand(&comp->operand, value, flags);
+    store_operand(&comp->compare, compare, flags);
 
     remote_address = (remote_address - (uint64_t) remote_handle->base_addr);
 

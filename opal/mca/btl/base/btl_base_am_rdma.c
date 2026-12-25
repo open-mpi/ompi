@@ -1091,7 +1091,8 @@ static void am_rdma_process_atomic(mca_btl_base_module_t *btl,
             int32_t tmp = (int32_t) atomic_response;
             ret = am_rdma_atomic_32(&tmp, (opal_atomic_int32_t *) hdr->target_address,
                                     hdr->data.atomic.op, hdr->data.atomic.flags);
-            atomic_response = tmp;
+            /* the response is the first 4 bytes, on any endianness */
+            memcpy(&atomic_response, &tmp, sizeof(tmp));
         } else if (8 == hdr->data.atomic.size) {
             int64_t tmp = (int64_t) atomic_response;
             ret = am_rdma_atomic_64(&tmp,
@@ -1109,7 +1110,7 @@ static void am_rdma_process_atomic(mca_btl_base_module_t *btl,
             int32_t tmp = (int32_t) atomic_response;
             opal_atomic_compare_exchange_strong_32((opal_atomic_int32_t *) hdr->target_address,
                                                    &tmp, (int32_t) hdr->data.atomic.operand[1]);
-            atomic_response = tmp;
+            memcpy(&atomic_response, &tmp, sizeof(tmp));
         } else if (8 == hdr->data.atomic.size) {
             int64_t tmp = (int64_t) atomic_response;
             opal_atomic_compare_exchange_strong_64((opal_atomic_int64_t *) hdr->target_address,
