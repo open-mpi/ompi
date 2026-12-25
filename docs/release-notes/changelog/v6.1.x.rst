@@ -37,6 +37,9 @@ Open MPI version v6.1.0
   - ``MPI_MIN`` in one-sided communication with the ``ubcl`` one-sided
     component.
 
+  - Several datatypes, such as ``MPI_LONG`` and ``MPI_AINT``, with the
+    ``portals4`` collective and one-sided components.
+
 - ``coll/tuned``: ``MPI_Allgather`` and ``MPI_Allgatherv`` no longer hang,
   fail or return wrong data when the send and receive counts differ, when
   processes pass different send counts and datatypes for the same data,
