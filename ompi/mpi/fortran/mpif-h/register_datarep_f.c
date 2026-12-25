@@ -75,10 +75,6 @@ OMPI_GENERATE_WEAK_F77_BINDINGS (MPI_REGISTER_DATAREP,
 
 static const char FUNC_NAME[] = "MPI_REGISTER_DATAREP";
 
-/* Protects ompi_registered_datareps against concurrent registrations
-   from multiple threads. */
-static opal_mutex_t registered_datareps_lock = OPAL_MUTEX_STATIC_INIT;
-
 /* Intercept functions used below (see below for explanations in
    comments) */
 static int read_intercept_fn(void *userbuf, MPI_Datatype type_c, int count_c,
@@ -162,9 +158,9 @@ void ompi_register_datarep_f(char *datarep,
        track these extra resources in a global list so that they can
        be freed during MPI_FINALIZE (so that memory-tracking debuggers
        won't show MPI as leaking memory). */
-    OPAL_THREAD_LOCK(&registered_datareps_lock);
+    OPAL_THREAD_LOCK(&ompi_registered_datareps_lock);
     opal_list_append(&ompi_registered_datareps, &(intercept->base));
-    OPAL_THREAD_UNLOCK(&registered_datareps_lock);
+    OPAL_THREAD_UNLOCK(&ompi_registered_datareps_lock);
 
     /* Convert the fortran string */
     if (OMPI_SUCCESS != (ret = ompi_fortran_string_f2c(datarep, datarep_len,

@@ -23,7 +23,7 @@
  * SPDX-License-Identifier: BSD-3-Clause-Open-MPI
  */
 
-PROTOTYPE VOID file_read_at_all_end(FILE fh, BUFFER_ASYNC x,
+PROTOTYPE VOID file_read_at_all_end(FILE fh, BUFFER_ASYNC_OUT x,
                                     STATUS_OUT status)
 {
     int c_ierr;

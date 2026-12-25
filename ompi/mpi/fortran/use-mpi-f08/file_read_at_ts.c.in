@@ -23,7 +23,7 @@
  * SPDX-License-Identifier: BSD-3-Clause-Open-MPI
  */
 
-PROTOTYPE VOID file_read_at(FILE fh, OFFSET offset, BUFFER x,
+PROTOTYPE VOID file_read_at(FILE fh, OFFSET offset, BUFFER_OUT x,
                             COUNT count, DATATYPE datatype,
                             STATUS_OUT status)
 {
@@ -47,7 +47,7 @@ PROTOTYPE VOID file_read_at(FILE fh, OFFSET offset, BUFFER x,
                           c_datatype, c_status);
 
     if (c_datatype != c_type) {
-        ompi_datatype_destroy(&c_datatype);
+        PMPI_Type_free(&c_datatype);
     }
     if (NULL != ierr) *ierr = OMPI_INT_2_FINT(c_ierr);
 

@@ -164,6 +164,13 @@ you need to change a binding's behavior, change the **generator,
 templates, or the back-end implementation** — never the emitted `.c`/`.h`
 files.
 
+Before adding or changing a binding template, read
+[`docs/developers/bindings.rst`](docs/developers/bindings.rst). In
+particular, the C code of a `use mpi_f08` template
+(`ompi/mpi/fortran/use-mpi-f08/*.c.in`) never sees a Fortran `LOGICAL`:
+the generated Fortran converts `LOGICAL` arguments to integers first, so
+do not apply the `mpif.h` `OMPI_LOGICAL_2_INT()`-style macros there.
+
 When you edit the generator itself (any file under
 `ompi/mpi/bindings/`), the generated bindings will automatically be
 regenerated on the next `make`. You do not need to manually delete or
@@ -439,6 +446,11 @@ Open MPI builds and installs multiple shared libraries with different purposes:
 * ABI wrapper `mpicc_abi` links **only** `-lmpi_abi`. The `libmpi_abi.so`
   library itself has `libopen_mpi` as a link-time dependency, so
   applications don't need to explicitly link it.
+* `libmpi_usempi_ignore_tkr` is a **static archive on macOS** (`-static`
+  in `config/ompi_setup_fc.m4`), and a static archive does not record the
+  libraries it depends on. Code in that archive must not reference OPAL or
+  internal OMPI symbols directly. Put such code in a shared library, such
+  as `libmpi_mpifh`, which resolves its own dependencies at link time.
 
 **pkg-config files:**
 
