@@ -373,6 +373,12 @@ int mca_btl_ofi_acswap(struct mca_btl_base_module_t *btl, struct mca_btl_base_en
                        uint64_t value, int flags, int order,
                        mca_btl_base_rdma_completion_fn_t cbfunc, void *cbcontext, void *cbdata);
 
+/**
+ * Remove optional atomic operations that the provider does not support from
+ * btl_atomic_flags.  The transmit contexts must be enabled.
+ */
+void mca_btl_ofi_query_atomics(mca_btl_ofi_module_t *module);
+
 int mca_btl_ofi_flush(struct mca_btl_base_module_t *btl, struct mca_btl_base_endpoint_t *endpoint);
 
 int mca_btl_ofi_finalize(mca_btl_base_module_t *btl);

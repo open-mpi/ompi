@@ -30,6 +30,7 @@ rdma_sources = \
 	osc_rdma_comm.c \
 	osc_rdma_accumulate.c \
 	osc_rdma_accumulate.h \
+	osc_rdma_atomic.h \
         osc_rdma_component.c \
 	osc_rdma_frag.h \
 	osc_rdma_frag.c \

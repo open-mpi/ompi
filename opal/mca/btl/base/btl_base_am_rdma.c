@@ -1073,6 +1073,7 @@ static void am_rdma_process_atomic(mca_btl_base_module_t *btl,
     const am_rdma_hdr_t *hdr = (am_rdma_hdr_t *) desc->des_segments[0]
                                              .seg_addr.pval;
     uint64_t atomic_response = hdr->data.atomic.operand[0];
+    int ret = OPAL_SUCCESS;
 
     if (4 != hdr->data.atomic.size && 8 != hdr->data.atomic.size) {
         BTL_ERROR(("Unexpected atomic operation size: %hu", hdr->data.atomic.size));
@@ -1088,15 +1089,19 @@ static void am_rdma_process_atomic(mca_btl_base_module_t *btl,
     case MCA_BTL_BASE_AM_ATOMIC:
         if (4 == hdr->data.atomic.size) {
             int32_t tmp = (int32_t) atomic_response;
-            am_rdma_atomic_32(&tmp, (opal_atomic_int32_t *) hdr->target_address,
-                              hdr->data.atomic.op, hdr->data.atomic.flags);
+            ret = am_rdma_atomic_32(&tmp, (opal_atomic_int32_t *) hdr->target_address,
+                                    hdr->data.atomic.op, hdr->data.atomic.flags);
             atomic_response = tmp;
         } else if (8 == hdr->data.atomic.size) {
             int64_t tmp = (int64_t) atomic_response;
-            am_rdma_atomic_64(&tmp,
-                              (opal_atomic_int64_t *) hdr->target_address,
-                              hdr->data.atomic.op, hdr->data.atomic.flags);
+            ret = am_rdma_atomic_64(&tmp,
+                                    (opal_atomic_int64_t *) hdr->target_address,
+                                    hdr->data.atomic.op, hdr->data.atomic.flags);
             atomic_response = tmp;
+        }
+        if (OPAL_SUCCESS != ret) {
+            BTL_ERROR(("Unsupported atomic operation: 0x%x", (unsigned int) hdr->data.atomic.op));
+            abort();
         }
         break;
     case MCA_BTL_BASE_AM_CAS:
@@ -1118,7 +1123,7 @@ static void am_rdma_process_atomic(mca_btl_base_module_t *btl,
     }
 
     mca_btl_base_descriptor_t *descriptor = NULL;
-    int ret = am_rdma_respond(btl, desc->endpoint, &descriptor, &atomic_response, hdr);
+    ret = am_rdma_respond(btl, desc->endpoint, &descriptor, &atomic_response, hdr);
     if (OPAL_SUCCESS != ret) {
         am_rdma_queue_operation(btl, desc->endpoint, descriptor, atomic_response, hdr,
                                           NULL);

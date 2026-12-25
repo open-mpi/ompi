@@ -61,6 +61,63 @@ static inline int to_fi_datatype(mca_btl_base_atomic_op_t op, int flags)
     return is_signed ? FI_INT64 : FI_UINT64;
 }
 
+void mca_btl_ofi_query_atomics(mca_btl_ofi_module_t *module)
+{
+    /* Users of this BTL have another way to execute these.  64 bit addition
+     * and compare-and-swap are always advertised: users need them. */
+    static const struct {
+        uint32_t support_flag;
+        mca_btl_base_atomic_op_t op;
+    } optional[] = {
+        {MCA_BTL_ATOMIC_SUPPORTS_SWAP, MCA_BTL_ATOMIC_SWAP},
+        {MCA_BTL_ATOMIC_SUPPORTS_AND, MCA_BTL_ATOMIC_AND},
+        {MCA_BTL_ATOMIC_SUPPORTS_OR, MCA_BTL_ATOMIC_OR},
+        {MCA_BTL_ATOMIC_SUPPORTS_XOR, MCA_BTL_ATOMIC_XOR},
+        {MCA_BTL_ATOMIC_SUPPORTS_LAND, MCA_BTL_ATOMIC_LAND},
+        {MCA_BTL_ATOMIC_SUPPORTS_LOR, MCA_BTL_ATOMIC_LOR},
+        {MCA_BTL_ATOMIC_SUPPORTS_LXOR, MCA_BTL_ATOMIC_LXOR},
+        {MCA_BTL_ATOMIC_SUPPORTS_MIN, MCA_BTL_ATOMIC_MIN},
+        {MCA_BTL_ATOMIC_SUPPORTS_MAX, MCA_BTL_ATOMIC_MAX},
+    };
+    static const int flags[] = {
+        0,
+        MCA_BTL_ATOMIC_FLAG_UNSIGNED,
+        MCA_BTL_ATOMIC_FLAG_32BIT,
+        MCA_BTL_ATOMIC_FLAG_32BIT | MCA_BTL_ATOMIC_FLAG_UNSIGNED,
+    };
+    struct fid_ep *ep = module->contexts[0].tx_ctx;
+    size_t count = 0;
+
+    if (0 != fi_atomicvalid(ep, FI_UINT32, FI_SUM, &count) || 0 == count
+        || 0 != fi_fetch_atomicvalid(ep, FI_UINT32, FI_SUM, &count) || 0 == count
+        || 0 != fi_compare_atomicvalid(ep, FI_UINT32, FI_CSWAP, &count) || 0 == count) {
+        BTL_VERBOSE(("provider does not support 32 bit atomic operations"));
+        module->super.btl_atomic_flags &= ~MCA_BTL_ATOMIC_SUPPORTS_32BIT;
+    }
+
+    for (size_t i = 0; i < sizeof(optional) / sizeof(optional[0]); ++i) {
+        const int fi_op = to_fi_op(optional[i].op);
+
+        /* There is one flag per operation, so all datatypes must work */
+        for (size_t j = 0; j < sizeof(flags) / sizeof(flags[0]); ++j) {
+            if ((flags[j] & MCA_BTL_ATOMIC_FLAG_32BIT)
+                && !(module->super.btl_atomic_flags & MCA_BTL_ATOMIC_SUPPORTS_32BIT)) {
+                continue;
+            }
+
+            const int fi_datatype = to_fi_datatype(optional[i].op, flags[j]);
+
+            if (0 != fi_atomicvalid(ep, fi_datatype, fi_op, &count) || 0 == count
+                || 0 != fi_fetch_atomicvalid(ep, fi_datatype, fi_op, &count) || 0 == count) {
+                BTL_VERBOSE(("provider does not support atomic operation %d on datatype %d",
+                             fi_op, fi_datatype));
+                module->super.btl_atomic_flags &= ~optional[i].support_flag;
+                break;
+            }
+        }
+    }
+}
+
 int mca_btl_ofi_afop(struct mca_btl_base_module_t *btl, struct mca_btl_base_endpoint_t *endpoint,
                      void *local_address, uint64_t remote_address,
                      mca_btl_base_registration_handle_t *local_handle,
