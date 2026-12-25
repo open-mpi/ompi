@@ -44,6 +44,7 @@ EXTRA_DIST = \
         async_modex_wireup.c \
         any_source_oneway.c \
         coll_accelerator_host_bufs.c \
+        coll_basic_scatterv.c \
         comm_idup_overlap.c \
         late_first_contact.c \
         session_first_touch.c \
@@ -317,12 +318,19 @@ check-mpirun:
 	    else \
 	        echo "SKIP: coll/accelerator is not built"; \
 	    fi; \
+	    $(MPICC) -g "$(srcdir)/coll_basic_scatterv.c" -o coll_basic_scatterv; \
+	    for btl in self,sm self,tcp; do \
+	        echo "=== coll/basic scatterv, btl $$btl ==="; \
+	        run $(oversub_runner) --mca coll basic,libnbc,self --mca btl $$btl \
+	            ./coll_basic_scatterv; \
+	    done; \
 	fi
 
 clean-local:
 	rm -rf async_modex_wireup async_modex_wireup.dSYM \
 	    any_source_oneway any_source_oneway.dSYM \
 	    coll_accelerator_host_bufs coll_accelerator_host_bufs.dSYM \
+	    coll_basic_scatterv coll_basic_scatterv.dSYM \
 	    comm_idup_overlap comm_idup_overlap.dSYM \
 	    late_first_contact late_first_contact.dSYM \
 	    session_first_touch session_first_touch.dSYM \

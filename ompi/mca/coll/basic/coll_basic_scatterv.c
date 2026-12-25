@@ -28,6 +28,7 @@
 #include "ompi/datatype/ompi_datatype.h"
 #include "ompi/mca/coll/coll.h"
 #include "ompi/mca/coll/base/coll_tags.h"
+#include "ompi/mca/coll/base/coll_base_functions.h"
 #include "ompi/mca/pml/pml.h"
 #include "coll_basic.h"
 
@@ -47,10 +48,12 @@ mca_coll_basic_scatterv_intra(const void *sbuf, ompi_count_array_t scounts,
                               struct ompi_communicator_t *comm,
                               mca_coll_base_module_t *module)
 {
-    int i, rank, size, err;
+    int i, rank, size, err = MPI_SUCCESS, copy_err = MPI_SUCCESS;
+    int max_reqs, oldest, nposted;
     char *ptmp;
     ptrdiff_t lb, extent;
     size_t sdsize;
+    ompi_request_t **reqs;
 
     /* Initialize */
 
@@ -84,36 +87,69 @@ mca_coll_basic_scatterv_intra(const void *sbuf, ompi_count_array_t scounts,
         return OMPI_ERROR;
     }
 
+    /* Start the sends before waiting for them: a blocking send of a rendezvous message waits
+     * for its receiver, and the receivers after it would wait in turn. At most
+     * mca_coll_basic_scatterv_max_requests are in flight (0: no limit), oldest first, so a large
+     * communicator does not have every message in flight at once. */
+    reqs = ompi_coll_base_comm_get_reqs(module->base_data, size);
+    if (NULL == reqs) {
+        return OMPI_ERR_OUT_OF_RESOURCE;
+    }
+    max_reqs = (0 < mca_coll_basic_scatterv_max_requests) ? mca_coll_basic_scatterv_max_requests
+                                                          : size;
     for (i = 0; i < size; ++i) {
-        ptmp = ((char *) sbuf) + (extent * ompi_disp_array_get(disps, i));
-
-        /* simple optimization */
-
-        if (i == rank) {
-            /* simple optimization or a local operation */
-            if (ompi_count_array_get(scounts, i) > 0 && MPI_IN_PLACE != rbuf) {
-                err = ompi_datatype_sndrcv(ptmp, ompi_count_array_get(scounts, i), sdtype, rbuf, rcount,
-                                      rdtype);
-                if (MPI_SUCCESS != err) {
-                    return err;
-                }
-            }
-        } else {
-            /* Only send if there is something to send */
-            if (ompi_count_array_get(scounts, i) > 0) {
-                err = MCA_PML_CALL(send(ptmp, ompi_count_array_get(scounts, i), sdtype, i,
-                                        MCA_COLL_BASE_TAG_SCATTERV,
-                                        MCA_PML_BASE_SEND_STANDARD, comm));
-                if (MPI_SUCCESS != err) {
-                    return err;
-                }
-            }
+        reqs[i] = MPI_REQUEST_NULL;
+    }
+    for (i = 0, oldest = 0, nposted = 0; i < size; ++i) {
+        /* Only send if there is something to send */
+        if (i == rank || 0 == ompi_count_array_get(scounts, i)) {
+            continue;
         }
+        if (nposted == max_reqs) {
+            /* the posted sends are in rank order, so the oldest is the next non-null one */
+            while (MPI_REQUEST_NULL == reqs[oldest]) {
+                ++oldest;
+            }
+            err = ompi_request_wait(&reqs[oldest], MPI_STATUS_IGNORE);
+            if (MPI_SUCCESS != err) {
+                break;
+            }
+            --nposted;
+        }
+        ptmp = ((char *) sbuf) + (extent * ompi_disp_array_get(disps, i));
+        err = MCA_PML_CALL(isend(ptmp, ompi_count_array_get(scounts, i), sdtype, i,
+                                 MCA_COLL_BASE_TAG_SCATTERV,
+                                 MCA_PML_BASE_SEND_STANDARD, comm, &reqs[i]));
+        if (MPI_SUCCESS != err) {
+            break;
+        }
+        ++nposted;
+    }
+    if (MPI_SUCCESS != err) {
+        /* the sends already started read sbuf, so let them finish first */
+        if (MPI_SUCCESS != ompi_request_wait_all(size, reqs, MPI_STATUSES_IGNORE)) {
+            ompi_coll_base_free_reqs(reqs, size);
+        }
+        return err;
+    }
+
+    /* simple optimization or a local operation */
+    if (ompi_count_array_get(scounts, rank) > 0 && MPI_IN_PLACE != rbuf) {
+        ptmp = ((char *) sbuf) + (extent * ompi_disp_array_get(disps, rank));
+        copy_err = ompi_datatype_sndrcv(ptmp, ompi_count_array_get(scounts, rank), sdtype, rbuf,
+                                        rcount, rdtype);
+    }
+
+    /* Wait even if the local copy failed: the sends read sbuf, and their receivers wait for
+     * them. */
+    err = ompi_request_wait_all(size, reqs, MPI_STATUSES_IGNORE);
+    if (MPI_SUCCESS != err) {
+        ompi_coll_base_free_reqs(reqs, size);
     }
 
     /* All done */
 
-    return MPI_SUCCESS;
+    return (MPI_SUCCESS != copy_err) ? copy_err : err;
 }
 
 
