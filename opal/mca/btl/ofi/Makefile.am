@@ -35,6 +35,7 @@ sources = \
     btl_ofi_rdma.h \
     btl_ofi_rdma.c \
     btl_ofi_atomics.c \
+    btl_ofi_atomic_datatype.h \
     btl_ofi_frag.c \
     btl_ofi_frag.h \
     btl_ofi_context.c
