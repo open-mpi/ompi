@@ -14,6 +14,7 @@
 
 #include "btl_ofi_rdma.h"
 #include <rdma/fi_atomic.h>
+#include "btl_ofi_atomic_datatype.h"
 
 static inline int to_fi_op(mca_btl_base_atomic_op_t op)
 {
@@ -46,19 +47,6 @@ static inline int to_fi_op(mca_btl_base_atomic_op_t op)
         /* just to squash the warning */
         return OPAL_ERROR;
     }
-}
-
-static inline int to_fi_datatype(mca_btl_base_atomic_op_t op, int flags)
-{
-    /* Signedness only matters for min and max */
-    const bool is_signed = (MCA_BTL_ATOMIC_MIN == op || MCA_BTL_ATOMIC_MAX == op)
-                           && !(flags & MCA_BTL_ATOMIC_FLAG_UNSIGNED);
-
-    if (flags & MCA_BTL_ATOMIC_FLAG_32BIT) {
-        return is_signed ? FI_INT32 : FI_UINT32;
-    }
-
-    return is_signed ? FI_INT64 : FI_UINT64;
 }
 
 /* libfabric reads 32 bit operands from the start of the buffer */
@@ -116,7 +104,7 @@ void mca_btl_ofi_query_atomics(mca_btl_ofi_module_t *module)
                 continue;
             }
 
-            const int fi_datatype = to_fi_datatype(optional[i].op, flags[j]);
+            const int fi_datatype = mca_btl_ofi_atomic_datatype(optional[i].op, flags[j]);
 
             if (0 != fi_atomicvalid(ep, fi_datatype, fi_op, &count) || 0 == count
                 || 0 != fi_fetch_atomicvalid(ep, fi_datatype, fi_op, &count) || 0 == count) {
@@ -148,7 +136,7 @@ int mca_btl_ofi_afop(struct mca_btl_base_module_t *btl, struct mca_btl_base_endp
     MCA_BTL_OFI_NUM_RDMA_INC(ofi_btl);
     ofi_context = get_ofi_context(ofi_btl);
 
-    fi_datatype = to_fi_datatype(op, flags);
+    fi_datatype = mca_btl_ofi_atomic_datatype(op, flags);
     fi_op = to_fi_op(op);
 
     comp = mca_btl_ofi_rdma_completion_alloc(btl, endpoint, ofi_context, local_address,
@@ -197,7 +185,7 @@ int mca_btl_ofi_aop(struct mca_btl_base_module_t *btl, mca_btl_base_endpoint_t *
     MCA_BTL_OFI_NUM_RDMA_INC(ofi_btl);
     ofi_context = get_ofi_context(ofi_btl);
 
-    fi_datatype = to_fi_datatype(op, flags);
+    fi_datatype = mca_btl_ofi_atomic_datatype(op, flags);
     fi_op = to_fi_op(op);
 
     comp = mca_btl_ofi_rdma_completion_alloc(btl, endpoint, ofi_context, NULL, NULL, cbfunc,

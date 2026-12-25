@@ -314,6 +314,8 @@ ompi/test/general/op
 ompi/test/general/ompi_file_test.dat
 ompi/test/general/proc
 ompi/test/general/request
+ompi/test/general/rma_atomic_result
+ompi/test/general/rma_atomics
 ompi/test/general/seq_tracker
 ompi/test/general/win
 
