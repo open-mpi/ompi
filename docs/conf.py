@@ -174,7 +174,6 @@ if key in os.environ and os.environ[key] == 'True':
 # ones.
 import sphinx_rtd_theme
 extensions = [
-    'recommonmark',
     "sphinx_rtd_theme",
     "sphinx.ext.extlinks",
 ]
