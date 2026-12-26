@@ -24,19 +24,6 @@ AC_DEFUN([MCA_oshmem_sshmem_ucx_CONFIG],[
           [$1],
           [$2])
 
-    # Check for UCX device memory allocation support
-    save_LDFLAGS="$LDFLAGS"
-    save_LIBS="$LIBS"
-    save_CPPFLAGS="$CPPFLAGS"
-
-    CPPFLAGS+=" $sshmem_ucx_CPPFLAGS"
-    LDFLAGS+=" $sshmem_ucx_LDFLAGS"
-    LIBS+=" $sshmem_ucx_LIBS"
-
-    CPPFLAGS="$save_CPPFLAGS"
-    LDFLAGS="$save_LDFLAGS"
-    LIBS="$save_LIBS"
-
     # substitute in the things needed to build ucx 
     AC_SUBST([sshmem_ucx_CPPFLAGS])
     AC_SUBST([sshmem_ucx_LDFLAGS])
