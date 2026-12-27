@@ -51,6 +51,7 @@ EXTRA_DIST = \
         spawn_first_touch.c \
         tcp_stranger_connect.c \
         thread_sendrecv.c \
+        win_attach_race.c \
         wireup_stress.c
 
 # Deliberately built by the check-mpirun target rather than by Automake:
@@ -100,6 +101,14 @@ spawn_runner = $(MPIRUN) --timeout $(MPIRUN_TIMEOUT) --oversubscribe \
 tcp_runner = $(MPIRUN) --timeout $(MPIRUN_TIMEOUT) \
         -n $(MPIRUN_NP) --map-by ppr:$(MPIRUN_NP):node \
         --mca pml ob1 --mca btl self,tcp
+
+# Two ranks with osc/rdma over the UCT BTL and nothing else to fall back
+# to.  This needs an InfiniBand or RoCE device.
+UCT_DEVICE = mlx5_0
+uct_runner = $(MPIRUN) --timeout $(MPIRUN_TIMEOUT) \
+        -n $(MPIRUN_NP) --map-by ppr:$(MPIRUN_NP):node \
+        --mca pml ob1 --mca btl self,uct --mca osc rdma \
+        --mca btl_uct_memory_domains $(UCT_DEVICE)
 
 # The modex settings have to be in the *MPI processes'* environment;
 # "mpirun --mca pmix_base_async_modex 1" does not reach them.
@@ -302,6 +311,15 @@ check-mpirun:
 	    $(MPICC) -g "$(srcdir)/spawn_first_touch.c" -o spawn_first_touch; \
 	    echo "=== spawn first touch, direct modex ==="; \
 	    run env $(DIRECT_MODEX) $(spawn_runner) ./spawn_first_touch; \
+	    $(MPICC) -g "$(srcdir)/win_attach_race.c" -o win_attach_race; \
+	    echo "=== concurrent attach to a dynamic window, default transports ==="; \
+	    run $(mpirun_runner) ./win_attach_race; \
+	    if $(uct_runner) ./any_source_oneway >/dev/null 2>&1; then \
+	        echo "=== concurrent attach to a dynamic window, UCT BTL ==="; \
+	        run $(uct_runner) ./win_attach_race; \
+	    else \
+	        echo "SKIP: the UCT BTL is not usable here"; \
+	    fi; \
 	    if $(OMPI_INFO) --param coll accelerator --level 9 2>/dev/null \
 	            | grep -q coll_accelerator_staging_max; then \
 	        $(MPICC) -g "$(srcdir)/coll_accelerator_host_bufs.c" \
@@ -330,4 +348,5 @@ clean-local:
 	    spawn_first_touch spawn_first_touch.dSYM \
 	    tcp_stranger_connect tcp_stranger_connect.dSYM \
 	    thread_sendrecv thread_sendrecv.dSYM \
+	    win_attach_race win_attach_race.dSYM \
 	    wireup_stress wireup_stress.dSYM
