@@ -248,10 +248,13 @@ int mca_coll_han_gather_lg_task(void *task_args)
         }
     }
 
-    /* Low level (usually intra-node or shared memory) node gather */
+    /* Low level (usually intra-node or shared memory) node gather.
+     * The send buffer is described by the send type and count, also on the
+     * root, unless the root uses MPI_IN_PLACE. */
+    bool in_place = (MPI_IN_PLACE == t->sbuf);
     t->low_comm->c_coll->coll_gather((char *)t->sbuf,
-                                     count,
-                                     dtype,
+                                     in_place ? count : t->scount,
+                                     in_place ? dtype : t->sdtype,
                                      tmp_rbuf,
                                      count,
                                      dtype,
@@ -377,6 +380,9 @@ mca_coll_han_gather_intra_simple(const void *sbuf, size_t scount,
             ptrdiff_t rextent;
             ompi_datatype_type_extent(rdtype, &rextent);
             sbuf = (char*)rbuf + rextent * (ptrdiff_t)rcount * w_rank;
+            /* the send type and count are not significant with MPI_IN_PLACE */
+            sdtype = rdtype;
+            scount = rcount;
         }
         if (han_module->is_mapbycore) {
             reorder_buf_start = (char *)rbuf;
@@ -423,10 +429,11 @@ mca_coll_han_gather_intra_simple(const void *sbuf, size_t scount,
         tmp_buf_start = tmp_buf - rgap;
     }
 
-    /* 1. low gather on nodes leaders */
+    /* 1. low gather on nodes leaders. The send buffer is described by the
+     * send type and count, also on the root. */
     low_comm->c_coll->coll_gather((char *)sbuf,
-                                  count,
-                                  dtype,
+                                  scount,
+                                  sdtype,
                                   tmp_buf_start,
                                   count,
                                   dtype,
