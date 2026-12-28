@@ -48,6 +48,7 @@ EXTRA_DIST = \
         late_first_contact.c \
         session_first_touch.c \
         session_partial_batch.c \
+        sm_missing_segment.c \
         spawn_first_touch.c \
         tcp_stranger_connect.c \
         thread_sendrecv.c \
@@ -299,6 +300,11 @@ check-mpirun:
 	        run $(trio_runner) --mca pml ob1 --mca btl self,smcuda \
 	            ./session_partial_batch; \
 	    fi; \
+	    $(MPICC) -g "$(srcdir)/sm_missing_segment.c" -o sm_missing_segment; \
+	    echo "=== sm missing segment, default transports ==="; \
+	    run $(mpirun_runner) ./sm_missing_segment; \
+	    echo "=== sm missing segment, direct modex, default transports ==="; \
+	    run env $(DIRECT_MODEX) $(mpirun_runner) ./sm_missing_segment; \
 	    $(MPICC) -g "$(srcdir)/spawn_first_touch.c" -o spawn_first_touch; \
 	    echo "=== spawn first touch, direct modex ==="; \
 	    run env $(DIRECT_MODEX) $(spawn_runner) ./spawn_first_touch; \
@@ -327,6 +333,7 @@ clean-local:
 	    late_first_contact late_first_contact.dSYM \
 	    session_first_touch session_first_touch.dSYM \
 	    session_partial_batch session_partial_batch.dSYM \
+	    sm_missing_segment sm_missing_segment.dSYM \
 	    spawn_first_touch spawn_first_touch.dSYM \
 	    tcp_stranger_connect tcp_stranger_connect.dSYM \
 	    thread_sendrecv thread_sendrecv.dSYM \

@@ -148,14 +148,13 @@ static bool ompi_modex_available_or_fetch(ompi_proc_t *proc)
 
 /* Handed down to OPAL, where the connection-info Gets are. Being asked
  * about a peer is the only notice this layer gets that somebody wants it,
- * and in the on-demand mode that is what starts the fetch. */
+ * and in the on-demand mode that is what starts the fetch. Under a fence
+ * it also marks a proc built before the fence landed as available. OPAL
+ * reads that mark: without it btl/sm takes a key the peer never published
+ * for one that is still on its way. */
 static bool ompi_modex_peer_not_ready(const opal_process_name_t *name)
 {
     ompi_proc_t *proc;
-
-    if (ompi_modex_all_ready_flag) {
-        return false;
-    }
 
     /* Deliberately the lookup that does not create: a name with no proc
      * here is not being wired, so this Get has nothing to wait for, and

@@ -8,6 +8,11 @@ Open MPI version v6.1.0
 --------------------------
 :Date: ...fill me in...
 
+- Fixed a hang in the first communication of a job when some processes
+  on a node could not create their ``btl/sm`` shared-memory segment, for
+  example because ``/dev/shm`` was almost full.  The node now uses
+  another BTL.
+
 - ``coll/tuned``: ``MPI_Allgather`` and ``MPI_Allgatherv`` no longer hang,
   fail or return wrong data when the send and receive counts differ, when
   processes pass different send counts and datatypes for the same data,

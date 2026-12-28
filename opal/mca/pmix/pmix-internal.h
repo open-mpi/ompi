@@ -516,13 +516,15 @@ typedef struct {
  * collecting fence only distributes PMIX_REMOTE/GLOBAL keys into the
  * client cache; LOCAL keys stay in the node-level GDS after the peer
  * Commits, so this Get names that scope. Returns OPAL_ERR_NOT_READY
- * instead of blocking in PMIx_Get before the fence completes.
+ * instead of blocking in PMIx_Get before the fence completes. Past that
+ * check the server holds all the peer has published, and PMIX_IMMEDIATE
+ * keeps it from waiting 2 seconds for a key it does not have.
  */
 #define OPAL_MODEX_RECV_STRING_LOCAL(r, s, p, d, sz)                                               \
     do {                                                                                           \
         pmix_proc_t _proc;                                                                         \
         pmix_value_t *_kv = NULL;                                                                  \
-        pmix_info_t _info;                                                                         \
+        pmix_info_t _info[2];                                                                      \
         pmix_scope_t _scope = PMIX_LOCAL;                                                          \
         OPAL_OUTPUT_VERBOSE(                                                                       \
             (1, opal_pmix_verbose_output, "%s[%s:%d] MODEX RECV LOCAL FOR PROC %s KEY %s",         \
@@ -534,9 +536,11 @@ typedef struct {
             break;                                                                                 \
         }                                                                                          \
         OPAL_PMIX_CONVERT_NAME(&_proc, (p));                                                       \
-        PMIX_INFO_LOAD(&_info, PMIX_DATA_SCOPE, &_scope, PMIX_SCOPE);                              \
-        (r) = PMIx_Get(&(_proc), (s), &_info, 1, &(_kv));                                          \
-        PMIX_INFO_DESTRUCT(&_info);                                                                \
+        PMIX_INFO_LOAD(&_info[0], PMIX_DATA_SCOPE, &_scope, PMIX_SCOPE);                           \
+        PMIX_INFO_LOAD(&_info[1], PMIX_IMMEDIATE, NULL, PMIX_BOOL);                                \
+        (r) = PMIx_Get(&(_proc), (s), _info, 2, &(_kv));                                           \
+        PMIX_INFO_DESTRUCT(&_info[0]);                                                             \
+        PMIX_INFO_DESTRUCT(&_info[1]);                                                             \
         if (NULL == _kv || PMIX_ERR_NOT_FOUND == (r)) {                                            \
             (r) = OPAL_ERR_NOT_FOUND;                                                              \
         } else if (PMIX_SUCCESS == (r)) {                                                          \
