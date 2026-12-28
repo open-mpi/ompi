@@ -261,3 +261,19 @@ Check the cuda.h file for what the return value means.
 A call to allocate memory within the CUDA support failed.  This is
 an unrecoverable error and will cause the program to abort.
   Hostname:  %s
+#
+[GDRCopy flush failed]
+WARNING: accelerator_cuda_gdrcopy_flush_writes is set, but
+cuFlushGPUDirectRDMAWrites() failed.  Copies to device memory will use a
+CUDA stream instead of GDRCopy, so they stay correct but small ones are
+slower.
+  Hostname:                                   %s
+  cuFlushGPUDirectRDMAWrites return value:    %d
+Check the cuda.h file for what the return value means.
+#
+[GDRCopy flush not available]
+WARNING: accelerator_cuda_gdrcopy_flush_writes is set, but Open MPI was
+built with a CUDA version older than 11.3, which cannot flush GPUDirect
+RDMA writes.  Copies to device memory will use a CUDA stream instead of
+GDRCopy, so they stay correct but small ones are slower.
+  Hostname:  %s
