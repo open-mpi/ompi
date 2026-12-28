@@ -62,6 +62,30 @@ static char *ofi_progress_mode;
 static bool disable_sep;
 static int mca_btl_ofi_init_device(struct fi_info *info);
 
+/* Whether to send contiguous device buffers in place: the headers from the fragment, then the
+ * user's registered device buffer, in one two-entry send. The provider must have FI_HMEM and
+ * take two-entry iovecs whose entries are in different kinds of memory. The efa provider copies
+ * every entry of such a send with the memory interface of the first before libfabric 2.8, so on
+ * efa it is only used from that release on unless btl_ofi_device_send_inplace is 1. */
+static bool mca_btl_ofi_can_send_device_inplace(struct fi_info *info)
+{
+#if defined(FI_HMEM)
+    int want = mca_btl_ofi_component.device_send_inplace;
+
+    if (0 == want || !(info->caps & FI_HMEM) || info->tx_attr->iov_limit < 2) {
+        return false;
+    }
+    if (1 == want) {
+        return true;
+    }
+    return 0 == strncasecmp(info->fabric_attr->prov_name, "efa", 3)
+           && fi_version() >= FI_VERSION(2, 8);
+#else
+    (void) info;
+    return false;
+#endif
+}
+
 /* Whether the node has GPUs, from the PCI devices in the hwloc topology rather than from
  * the accelerator runtime, whose answer depends on CUDA_VISIBLE_DEVICES and so can differ
  * between processes on one node. */
@@ -299,6 +323,18 @@ static int mca_btl_ofi_component_register(void)
                                            MCA_BASE_VAR_SCOPE_READONLY,
                                            &mca_btl_ofi_component.disable_inject);
 
+    mca_btl_ofi_component.device_send_inplace = -1;
+    (void) mca_base_component_var_register(&mca_btl_ofi_component.super.btl_version,
+                                           "device_send_inplace",
+                                           "Send a contiguous device buffer from device memory, after the "
+                                           "headers in a two-entry iovec, instead of copying it into a host "
+                                           "fragment first. -1 (default): when the provider is known to "
+                                           "support such sends (efa from libfabric 2.8). 0: never. 1: "
+                                           "whenever the provider has FI_HMEM and two-entry iovecs.",
+                                           MCA_BASE_VAR_TYPE_INT, NULL, 0, 0, OPAL_INFO_LVL_5,
+                                           MCA_BASE_VAR_SCOPE_READONLY,
+                                           &mca_btl_ofi_component.device_send_inplace);
+
     mca_btl_ofi_component.disable_hmem = false;
     mca_base_component_var_register(&mca_btl_ofi_component.super.btl_version,
                                     "disable_hmem",
@@ -464,7 +500,9 @@ static mca_btl_base_module_t **mca_btl_ofi_component_init(int *num_btl_modules,
     hints.rx_attr = &rx_attr;
 
     /* for now */
-    tx_attr.iov_limit = 1;
+    /* sending a device buffer in place takes two entries; 0 asks for the provider's limit
+     * without requiring one */
+    tx_attr.iov_limit = 0 != mca_btl_ofi_component.device_send_inplace ? 0 : 1;
     rx_attr.iov_limit = 1;
 
     tx_attr.op_flags = FI_DELIVERY_COMPLETE | FI_COMPLETION;
@@ -954,6 +992,7 @@ static int mca_btl_ofi_init_device(struct fi_info *info)
             module->super.btl_accelerator_eager_limit = MCA_BTL_OFI_ACCELERATOR_EAGER_LIMIT;
         }
     }
+    module->device_send_inplace = mca_btl_ofi_can_send_device_inplace(ofi_info);
 
     /* AV */
     av_attr.type = FI_AV_MAP;
@@ -1045,6 +1084,10 @@ static int mca_btl_ofi_init_device(struct fi_info *info)
 #if defined(FI_HMEM)
     if (ofi_info->caps & FI_HMEM) {
         module->super.btl_flags |= MCA_BTL_FLAGS_ACCELERATOR_RDMA;
+        if (module->device_send_inplace) {
+            /* have ob1 hand eager sends to prepare_src, which sends device buffers in place */
+            module->super.btl_flags |= MCA_BTL_FLAGS_SEND_INPLACE;
+        }
     }
 #endif
 

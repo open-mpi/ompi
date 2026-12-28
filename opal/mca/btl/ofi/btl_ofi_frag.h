@@ -72,6 +72,10 @@ static inline mca_btl_ofi_base_frag_t *mca_btl_ofi_frag_alloc(mca_btl_ofi_module
 
 static inline void mca_btl_ofi_frag_return(mca_btl_ofi_base_frag_t *frag)
 {
+    if (OPAL_UNLIKELY(NULL != frag->user_reg)) {
+        (void) frag->btl->rcache->rcache_deregister(frag->btl->rcache, frag->user_reg);
+        frag->user_reg = NULL;
+    }
     opal_free_list_return(frag->free_list, &frag->base.super);
 }
 
