@@ -206,13 +206,19 @@ static int mca_btl_sm_component_register(void)
 
     mca_btl_sm.super.btl_exclusivity = MCA_BTL_EXCLUSIVITY_HIGH;
 
-    mca_btl_sm.super.btl_eager_limit = 4 * 1024;
+    /* Above the eager limit a message takes the single-copy path. Without a component that
+     * maps a peer's memory (xpmem, which sets its own limit below), that is a copy system
+     * call per message (CMA), which loses to the copy through the shared segment for
+     * messages of a few KB. */
+    mca_btl_sm.super.btl_eager_limit = 16 * 1024;
     mca_btl_sm.super.btl_rndv_eager_limit = 32 * 1024;
     mca_btl_sm.super.btl_max_send_size = 32 * 1024;
     mca_btl_sm.super.btl_min_rdma_pipeline_size = INT_MAX;
 
-    mca_btl_sm.super.btl_rdma_pipeline_send_length = mca_btl_sm.super.btl_eager_limit;
-    mca_btl_sm.super.btl_rdma_pipeline_frag_size = mca_btl_sm.super.btl_eager_limit;
+    /* These were set from the eager limit; keep them at its old value of 4 KB so that raising
+     * the eager limit does not also change the RDMA pipeline. */
+    mca_btl_sm.super.btl_rdma_pipeline_send_length = 4 * 1024;
+    mca_btl_sm.super.btl_rdma_pipeline_frag_size = 4 * 1024;
 
     mca_btl_sm.super.btl_flags = MCA_BTL_FLAGS_SEND_INPLACE | MCA_BTL_FLAGS_SEND;
 
@@ -352,6 +358,12 @@ mca_btl_sm_component_init(int *num_btls, bool enable_progress_threads, bool enab
 
         if (mca_smsc_base_has_feature(MCA_SMSC_FEATURE_ACCELERATOR)) {
             mca_btl_sm.super.btl_flags |= MCA_BTL_FLAGS_ACCELERATOR_GET;
+            /* A device buffer sent eagerly is copied out to host memory and back in, where a get
+             * is one device-to-device copy; from 4 KB the get is faster. Keep device buffers at
+             * the old 4 KB limit unless one was set. */
+            if (0 == mca_btl_sm.super.btl_accelerator_eager_limit) {
+                mca_btl_sm.super.btl_accelerator_eager_limit = 4 * 1024;
+            }
         }
 
         mca_btl_sm.super.btl_bandwidth = 40000; /* Mbs */
