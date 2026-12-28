@@ -201,18 +201,11 @@ static const char * ompi_comm_split_type_to_str(int split_type) {
 static int rankkeycompare(const void *, const void *);
 
 /*
-** typedef for the allgather_intra required in comm_split.
-** the reason for introducing this abstraction is, that
-** for Comm_split for inter-coms, we do not have this
-** functions, so we need to emulate it.
+** Emulate allgather_intra required in comm_split for inter-communicators.
 */
-typedef int ompi_comm_allgatherfct (void* inbuf, int incount, MPI_Datatype intype,
-                                    void* outbuf, int outcount, MPI_Datatype outtype,
-                                    ompi_communicator_t *comm,
-                                    mca_coll_base_module_t *data);
-
-static int ompi_comm_allgather_emulate_intra (void* inbuf, int incount, MPI_Datatype intype,
-                                              void* outbuf, int outcount,
+static int ompi_comm_allgather_emulate_intra (const void *inbuf, size_t incount,
+                                              MPI_Datatype intype,
+                                              void *outbuf, size_t outcount,
                                               MPI_Datatype outtype,
                                               ompi_communicator_t *comm,
                                               mca_coll_base_module_t *data);
@@ -623,7 +616,7 @@ int ompi_comm_split_with_info( ompi_communicator_t* comm, int color, int key,
     int *lranks=NULL, *rranks=NULL;
     ompi_group_t * local_group=NULL, *remote_group=NULL;
 
-    ompi_comm_allgatherfct *allgatherfct=NULL;
+    mca_coll_base_module_allgather_fn_t allgatherfct = NULL;
 
     /* Step 1: determine all the information for the local group */
     /* --------------------------------------------------------- */
@@ -635,9 +628,9 @@ int ompi_comm_split_with_info( ompi_communicator_t* comm, int color, int key,
     size     = ompi_comm_size ( comm );
     inter    = OMPI_COMM_IS_INTER(comm);
     if ( inter ) {
-        allgatherfct = (ompi_comm_allgatherfct *)ompi_comm_allgather_emulate_intra;
+        allgatherfct = ompi_comm_allgather_emulate_intra;
     } else {
-        allgatherfct = (ompi_comm_allgatherfct *)comm->c_coll->coll_allgather;
+        allgatherfct = comm->c_coll->coll_allgather;
     }
 
     results  = (int*) malloc ( 2 * size * sizeof(int));
@@ -2661,9 +2654,9 @@ int ompi_comm_set_name (ompi_communicator_t *comm, const char *name )
  * 2. an inter-bcast from rank 0 in remote_group.
  */
 
-static int ompi_comm_allgather_emulate_intra( void *inbuf, int incount,
+static int ompi_comm_allgather_emulate_intra( const void *inbuf, size_t incount,
                                               MPI_Datatype intype, void* outbuf,
-                                              int outcount, MPI_Datatype outtype,
+                                              size_t outcount, MPI_Datatype outtype,
                                               ompi_communicator_t *comm,
                                               mca_coll_base_module_t *data)
 {
