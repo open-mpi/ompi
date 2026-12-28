@@ -22,6 +22,7 @@
 #include <ucp/api/ucp.h>
 
 #include "opal/class/opal_list.h"
+#include "opal/class/opal_pointer_array.h"
 #include "opal/include/opal/constants.h"
 #include "opal/mca/mca.h"
 #include "opal/mca/threads/tsd.h"
@@ -57,7 +58,41 @@ typedef struct {
     /* Bookkeeping information */
     opal_list_t idle_workers;
     opal_list_t active_workers;
+
+    /* Thread-local storage. The number of native keys is limited (1024 per
+     * process on Linux), so all opal_common_ucx_tls_key_t of the pool share
+     * this one. Its value is the calling thread's table of records. */
+    opal_tsd_key_t tls_native_key;
+    opal_pointer_array_t tls_keys;
+    uint64_t tls_last_serial;
 } opal_common_ucx_wpool_t;
+
+/* A thread-local key of a Worker pool. The index is reused after the key is
+ * destroyed, the serial never is: a record that a thread stored under a key
+ * that is gone does not match the next key with the same index. */
+typedef struct {
+    opal_common_ucx_wpool_t *wpool;
+    int index;
+    uint64_t serial;
+    /* number of exiting threads that are cleaning up their record */
+    int exiting;
+    /* called for the record of a thread that exits before the key is destroyed */
+    opal_tsd_destructor_t destructor;
+} opal_common_ucx_tls_key_t;
+
+typedef struct {
+    uint64_t serial;
+    void *record;
+} opal_common_ucx_tls_slot_t;
+
+/* The records of one thread, indexed by opal_common_ucx_tls_key_t.index.
+ * Only that thread reads or writes the slots. */
+typedef struct opal_common_ucx_tls_table {
+    struct opal_common_ucx_tls_table *next;
+    opal_common_ucx_wpool_t *wpool;
+    int size;
+    opal_common_ucx_tls_slot_t *slots;
+} opal_common_ucx_tls_table_t;
 
 extern bool opal_common_ucx_thread_enabled;
 extern bool opal_common_ucx_single_threaded;
@@ -95,7 +130,7 @@ typedef struct {
 
     /* Thread-local key to allow each thread to have
      * local information associated with this wpctx */
-    opal_tsd_tracked_key_t tls_key;
+    opal_common_ucx_tls_key_t tls_key;
 
     /* UCX addressing information */
     char *recv_worker_addrs;
@@ -123,10 +158,13 @@ typedef struct {
     int *mem_displs;
     bool skip_periodic_flush;
 
+    /* The memory records of all threads, protected by the mutex above */
+    opal_list_t mem_records;
+
     /* TLS item that allows each thread to
      * store endpoints and rkey arrays
      * for faster access */
-    opal_tsd_tracked_key_t tls_key;
+    opal_common_ucx_tls_key_t tls_key;
 } opal_common_ucx_wpmem_t;
 
 /* The structure that wraps UCP worker and holds the state that is required
@@ -216,6 +254,20 @@ OPAL_DECLSPEC void opal_common_ucx_req_init(void *request);
 OPAL_DECLSPEC void opal_common_ucx_req_completion(void *request, ucs_status_t status);
 
 /* Managing thread local storage */
+
+/* The record of the calling thread, NULL if it has none yet */
+static inline void *opal_common_ucx_tls_get(const opal_common_ucx_tls_key_t *key)
+{
+    opal_common_ucx_tls_table_t *table = NULL;
+
+    opal_tsd_get(key->wpool->tls_native_key, (void **) &table);
+    if (OPAL_UNLIKELY(NULL == table || key->index >= table->size
+                      || key->serial != table->slots[key->index].serial)) {
+        return NULL;
+    }
+    return table->slots[key->index].record;
+}
+
 OPAL_DECLSPEC int opal_common_ucx_tlocal_fetch_spath(opal_common_ucx_wpmem_t *mem, int target, ucp_ep_h *_dflt_ep);
 static inline int opal_common_ucx_tlocal_fetch(opal_common_ucx_wpmem_t *mem, int target,
                                                ucp_ep_h *_ep, ucp_rkey_h *_rkey,
@@ -227,10 +279,7 @@ static inline int opal_common_ucx_tlocal_fetch(opal_common_ucx_wpmem_t *mem, int
     int rc = OPAL_SUCCESS;
 
     /* First check the fast-path */
-    rc = opal_tsd_tracked_key_get(&mem->tls_key, (void **) &mem_rec);
-    if (OPAL_SUCCESS != rc) {
-        return rc;
-    }
+    mem_rec = (_mem_record_t *) opal_common_ucx_tls_get(&mem->tls_key);
     is_ready = mem_rec && (mem_rec->winfo->endpoints[target]) && (NULL != mem_rec->rkeys[target]);
     MCA_COMMON_UCX_ASSERT((NULL == mem_rec) || (NULL != mem_rec->winfo));
     if (OPAL_UNLIKELY(!is_ready)) {
@@ -238,10 +287,7 @@ static inline int opal_common_ucx_tlocal_fetch(opal_common_ucx_wpmem_t *mem, int
         if (OPAL_SUCCESS != rc) {
             return rc;
         }
-        rc = opal_tsd_tracked_key_get(&mem->tls_key, (void **) &mem_rec);
-        if (OPAL_SUCCESS != rc) {
-            return rc;
-        }
+        mem_rec = (_mem_record_t *) opal_common_ucx_tls_get(&mem->tls_key);
     }
     MCA_COMMON_UCX_ASSERT(NULL != mem_rec);
     MCA_COMMON_UCX_ASSERT(NULL != mem_rec->winfo);

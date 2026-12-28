@@ -341,12 +341,7 @@ static inline int get_dynamic_win_info(uint64_t remote_addr,
     
     assert(module->mem != NULL);
 
-    _mem_record_t *mem_rec = NULL;
-    ret = opal_tsd_tracked_key_get(&module->mem->tls_key, (void **) &mem_rec);
-    if (OPAL_SUCCESS != ret) {
-        ret = OMPI_ERROR;
-        goto cleanup;
-    }
+    _mem_record_t *mem_rec = (_mem_record_t *) opal_common_ucx_tls_get(&module->mem->tls_key);
     
      if (mem_rec == NULL) {
         OSC_UCX_GET_DEFAULT_EP(ep, module, target);
@@ -355,12 +350,7 @@ static inline int get_dynamic_win_info(uint64_t remote_addr,
             ret = OMPI_ERROR;
             goto cleanup;
         }
-        ret = opal_tsd_tracked_key_get(&module->mem->tls_key, (void **) &mem_rec);
-        if (OPAL_SUCCESS != ret) {
-            ret = OMPI_ERROR;
-            goto cleanup;
-        }
-
+        mem_rec = (_mem_record_t *) opal_common_ucx_tls_get(&module->mem->tls_key);
      }
 
     assert(NULL != mem_rec && NULL != mem_rec->rkeys);
