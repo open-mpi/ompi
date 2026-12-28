@@ -525,6 +525,10 @@ mca_pml_ob1_send_request_start_endpoint (mca_pml_ob1_send_request_t* sendreq, mc
 #endif /* OPAL_ENABLE_FT_MPI */
         if( OPAL_LIKELY(OMPI_ERR_OUT_OF_RESOURCE != rc) )
             return rc;
+        /* The btl may have refused the send after the data was packed for it.
+         * Rewind the convertor, or whoever packs next, another btl or a
+         * buffered send below, finds nothing left to pack. */
+        MCA_PML_OB1_SEND_REQUEST_RESET(sendreq);
     }
     if(MCA_PML_BASE_SEND_BUFFERED == sendreq->req_send.req_send_mode &&
        sendreq->req_send.req_addr == sendreq->req_send.req_base.req_addr) {
