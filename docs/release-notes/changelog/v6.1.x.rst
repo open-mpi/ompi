@@ -8,6 +8,11 @@ Open MPI version v6.1.0
 --------------------------
 :Date: ...fill me in...
 
+- The segment size of the chain algorithm of ``MPI_Ireduce`` in the
+  ``libnbc`` collective component, which the ``han`` component also uses
+  between nodes, is now the ``coll_libnbc_ireduce_chain_segsize`` MCA
+  parameter.  It used to be fixed at 8 KiB and now defaults to 512 KiB.
+
 - ``coll/tuned``: ``MPI_Allgather`` and ``MPI_Allgatherv`` no longer hang,
   fail or return wrong data when the send and receive counts differ, when
   processes pass different send counts and datatypes for the same data,

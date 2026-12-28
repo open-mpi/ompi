@@ -77,6 +77,9 @@ extern int libnbc_ibcast_algorithm;
 extern int libnbc_ibcast_knomial_radix;
 extern int libnbc_iexscan_algorithm;
 extern int libnbc_ireduce_algorithm;
+/* default of libnbc_ireduce_chain_segsize, also used when its value cannot be */
+#define LIBNBC_IREDUCE_CHAIN_SEGSIZE_DEFAULT ((size_t) 512 << 10)
+extern size_t libnbc_ireduce_chain_segsize;
 extern int libnbc_iscan_algorithm;
 
 struct ompi_coll_libnbc_component_t {
