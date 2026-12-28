@@ -132,6 +132,10 @@ Open MPI version v6.1.0
   on every communicator.  See :ref:`label-coll-ucc-sharp` for the
   rules.
 
+- ``coll/han``: ``MPI_Gatherv`` no longer returns wrong data when the
+  receive datatype has a gap at its beginning and the blocks are not
+  stored contiguously in rank order.
+
 - Updated the embedded hwloc to v2.15.0.
 
 - ``ompi_info`` and ``oshmem_info`` now show, for each of OpenPMIx,
