@@ -119,7 +119,7 @@ static int nbc_alltoall_init(const void* sendbuf, size_t sendcount, MPI_Datatype
   /* allocate temp buffer if we need one */
   if (alg == NBC_A2A_INPLACE) {
     span = opal_datatype_span(&recvtype->super, recvcount, &gap);
-    tmpbuf = malloc(span);
+    tmpbuf = NBC_Tmpbuf_get(persistent, span);
     if (OPAL_UNLIKELY(NULL == tmpbuf)) {
       return OMPI_ERR_OUT_OF_RESOURCE;
     }
@@ -139,10 +139,10 @@ static int nbc_alltoall_init(const void* sendbuf, size_t sendcount, MPI_Datatype
 
     /* allocate temporary buffers */
     if ((p & 1) == 0) {
-      tmpbuf = malloc (datasize * p * 2);
+      tmpbuf = NBC_Tmpbuf_get(persistent, datasize * p * 2);
     } else {
       /* we cannot divide p by two, so alloc more to be safe ... */
-      tmpbuf = malloc (datasize * (p / 2 + 1) * 2 * 2);
+      tmpbuf = NBC_Tmpbuf_get(persistent, datasize * (p / 2 + 1) * 2 * 2);
     }
 
     if (OPAL_UNLIKELY(NULL == tmpbuf)) {
@@ -172,7 +172,7 @@ static int nbc_alltoall_init(const void* sendbuf, size_t sendcount, MPI_Datatype
                       (intptr_t)(p - rank) * datasize, &pos);
       if (OPAL_UNLIKELY(MPI_SUCCESS != res)) {
         NBC_Error("MPI Error in ompi_datatype_pack_external() (%i)", res);
-        free(tmpbuf);
+        NBC_Tmpbuf_release(tmpbuf);
         return res;
       }
 
@@ -182,7 +182,7 @@ static int nbc_alltoall_init(const void* sendbuf, size_t sendcount, MPI_Datatype
                        rank * datasize, &pos);
         if (OPAL_UNLIKELY(MPI_SUCCESS != res)) {
           NBC_Error("MPI Error in ompi_datatype_pack_external() (%i)", res);
-          free(tmpbuf);
+          NBC_Tmpbuf_release(tmpbuf);
           return res;
         }
       }
@@ -203,7 +203,7 @@ static int nbc_alltoall_init(const void* sendbuf, size_t sendcount, MPI_Datatype
     /* not found - generate new schedule */
     schedule = OBJ_NEW(NBC_Schedule);
     if (OPAL_UNLIKELY(NULL == schedule)) {
-      free(tmpbuf);
+      NBC_Tmpbuf_release(tmpbuf);
       return OMPI_ERR_OUT_OF_RESOURCE;
     }
 
@@ -215,7 +215,7 @@ static int nbc_alltoall_init(const void* sendbuf, size_t sendcount, MPI_Datatype
                             rbuf, false, recvcount, recvtype, schedule, false);
       if (OPAL_UNLIKELY(OMPI_SUCCESS != res)) {
         OBJ_RELEASE(schedule);
-        free(tmpbuf);
+        NBC_Tmpbuf_release(tmpbuf);
         return res;
       }
     }
@@ -237,14 +237,14 @@ static int nbc_alltoall_init(const void* sendbuf, size_t sendcount, MPI_Datatype
 
     if (OPAL_UNLIKELY(OMPI_SUCCESS != res)) {
       OBJ_RELEASE(schedule);
-      free(tmpbuf);
+      NBC_Tmpbuf_release(tmpbuf);
       return res;
     }
 
     res = NBC_Sched_commit(schedule);
     if (OPAL_UNLIKELY(OMPI_SUCCESS != res)) {
       OBJ_RELEASE(schedule);
-      free(tmpbuf);
+      NBC_Tmpbuf_release(tmpbuf);
       return res;
     }
 
@@ -283,7 +283,7 @@ static int nbc_alltoall_init(const void* sendbuf, size_t sendcount, MPI_Datatype
   res = NBC_Schedule_request(schedule, comm, libnbc_module, persistent, request, tmpbuf);
   if (OPAL_UNLIKELY(OMPI_SUCCESS != res)) {
     OBJ_RELEASE(schedule);
-    free(tmpbuf);
+    NBC_Tmpbuf_release(tmpbuf);
     return res;
   }
 

@@ -161,7 +161,7 @@ ompi_coll_base_allreduce_intra_recursivedoubling(const void *sbuf, void *rbuf,
 
     /* Allocate and initialize temporary send buffer */
     span = opal_datatype_span(&dtype->super, count, &gap);
-    inplacebuf_free = (char*) malloc(span);
+    inplacebuf_free = (char*) ompi_coll_base_scratch_get(OMPI_COLL_BASE_SCRATCH_HOST, span);
     if (NULL == inplacebuf_free) { ret = -1; line = __LINE__; goto error_hndl; }
     inplacebuf = inplacebuf_free - gap;
 
@@ -267,14 +267,14 @@ ompi_coll_base_allreduce_intra_recursivedoubling(const void *sbuf, void *rbuf,
         if (ret < 0) { line = __LINE__; goto error_hndl; }
     }
 
-    if (NULL != inplacebuf_free) free(inplacebuf_free);
+    if (NULL != inplacebuf_free) ompi_coll_base_scratch_release(OMPI_COLL_BASE_SCRATCH_HOST, inplacebuf_free);
     return MPI_SUCCESS;
 
  error_hndl:
     OPAL_OUTPUT((ompi_coll_base_framework.framework_output, "%s:%4d\tRank %d Error occurred %d\n",
                  __FILE__, line, rank, ret));
     (void)line;  // silence compiler warning
-    if (NULL != inplacebuf_free) free(inplacebuf_free);
+    if (NULL != inplacebuf_free) ompi_coll_base_scratch_release(OMPI_COLL_BASE_SCRATCH_HOST, inplacebuf_free);
     return ret;
 }
 
@@ -415,10 +415,10 @@ ompi_coll_base_allreduce_intra_ring(const void *sbuf, void *rbuf, size_t count,
     max_real_segsize = true_extent + (max_segcount - 1) * extent;
 
 
-    inbuf[0] = (char*)malloc(max_real_segsize);
+    inbuf[0] = (char*)ompi_coll_base_scratch_get(OMPI_COLL_BASE_SCRATCH_HOST, max_real_segsize);
     if (NULL == inbuf[0]) { ret = -1; line = __LINE__; goto error_hndl; }
     if (size > 2) {
-        inbuf[1] = (char*)malloc(max_real_segsize);
+        inbuf[1] = (char*)ompi_coll_base_scratch_get(OMPI_COLL_BASE_SCRATCH_HOST, max_real_segsize);
         if (NULL == inbuf[1]) { ret = -1; line = __LINE__; goto error_hndl; }
     }
 
@@ -538,8 +538,8 @@ ompi_coll_base_allreduce_intra_ring(const void *sbuf, void *rbuf, size_t count,
 
     }
 
-    if (NULL != inbuf[0]) free(inbuf[0]);
-    if (NULL != inbuf[1]) free(inbuf[1]);
+    if (NULL != inbuf[0]) ompi_coll_base_scratch_release(OMPI_COLL_BASE_SCRATCH_HOST, inbuf[0]);
+    if (NULL != inbuf[1]) ompi_coll_base_scratch_release(OMPI_COLL_BASE_SCRATCH_HOST, inbuf[1]);
 
     return MPI_SUCCESS;
 
@@ -548,8 +548,8 @@ ompi_coll_base_allreduce_intra_ring(const void *sbuf, void *rbuf, size_t count,
                  __FILE__, line, rank, ret));
     ompi_coll_base_free_reqs(reqs, 2);
     (void)line;  // silence compiler warning
-    if (NULL != inbuf[0]) free(inbuf[0]);
-    if (NULL != inbuf[1]) free(inbuf[1]);
+    if (NULL != inbuf[0]) ompi_coll_base_scratch_release(OMPI_COLL_BASE_SCRATCH_HOST, inbuf[0]);
+    if (NULL != inbuf[1]) ompi_coll_base_scratch_release(OMPI_COLL_BASE_SCRATCH_HOST, inbuf[1]);
     return ret;
 }
 
@@ -713,10 +713,10 @@ ompi_coll_base_allreduce_intra_ring_segmented(const void *sbuf, void *rbuf, size
      max_real_segsize = opal_datatype_span(&dtype->super, max_segcount, &gap);
 
     /* Allocate and initialize temporary buffers */
-    inbuf[0] = (char*)malloc(max_real_segsize);
+    inbuf[0] = (char*)ompi_coll_base_scratch_get(OMPI_COLL_BASE_SCRATCH_HOST, max_real_segsize);
     if (NULL == inbuf[0]) { ret = -1; line = __LINE__; goto error_hndl; }
     if (size > 2) {
-        inbuf[1] = (char*)malloc(max_real_segsize);
+        inbuf[1] = (char*)ompi_coll_base_scratch_get(OMPI_COLL_BASE_SCRATCH_HOST, max_real_segsize);
         if (NULL == inbuf[1]) { ret = -1; line = __LINE__; goto error_hndl; }
     }
 
@@ -868,8 +868,8 @@ ompi_coll_base_allreduce_intra_ring_segmented(const void *sbuf, void *rbuf, size
 
     }
 
-    if (NULL != inbuf[0]) free(inbuf[0]);
-    if (NULL != inbuf[1]) free(inbuf[1]);
+    if (NULL != inbuf[0]) ompi_coll_base_scratch_release(OMPI_COLL_BASE_SCRATCH_HOST, inbuf[0]);
+    if (NULL != inbuf[1]) ompi_coll_base_scratch_release(OMPI_COLL_BASE_SCRATCH_HOST, inbuf[1]);
 
     return MPI_SUCCESS;
 
@@ -878,8 +878,8 @@ ompi_coll_base_allreduce_intra_ring_segmented(const void *sbuf, void *rbuf, size
                  __FILE__, line, rank, ret));
     ompi_coll_base_free_reqs(reqs, 2);
     (void)line;  // silence compiler warning
-    if (NULL != inbuf[0]) free(inbuf[0]);
-    if (NULL != inbuf[1]) free(inbuf[1]);
+    if (NULL != inbuf[0]) ompi_coll_base_scratch_release(OMPI_COLL_BASE_SCRATCH_HOST, inbuf[0]);
+    if (NULL != inbuf[1]) ompi_coll_base_scratch_release(OMPI_COLL_BASE_SCRATCH_HOST, inbuf[1]);
     return ret;
 }
 
@@ -1030,7 +1030,7 @@ int ompi_coll_base_allreduce_intra_redscat_allgather(
 
     /* Temporary buffer for receiving messages */
     char *tmp_buf = NULL;
-    char *tmp_buf_raw = (char *)malloc(dsize);
+    char *tmp_buf_raw = (char *)ompi_coll_base_scratch_get(OMPI_COLL_BASE_SCRATCH_HOST, dsize);
     if (NULL == tmp_buf_raw)
         return OMPI_ERR_OUT_OF_RESOURCE;
     tmp_buf = tmp_buf_raw - gap;
@@ -1259,7 +1259,7 @@ int ompi_coll_base_allreduce_intra_redscat_allgather(
 
   cleanup_and_return:
     if (NULL != tmp_buf_raw)
-        free(tmp_buf_raw);
+        ompi_coll_base_scratch_release(OMPI_COLL_BASE_SCRATCH_HOST, tmp_buf_raw);
     if (NULL != rindex)
         free(rindex);
     if (NULL != sindex)
@@ -1313,10 +1313,10 @@ int ompi_coll_base_allreduce_intra_allgather_reduce(const void *sbuf, void *rbuf
     }
     ptrdiff_t buf_size, gap = 0;
     buf_size = opal_datatype_span(&dtype->super, (int64_t)count * size, &gap);
-    partial_buf = (char *) malloc(buf_size);
+    partial_buf = (char *) ompi_coll_base_scratch_get(OMPI_COLL_BASE_SCRATCH_HOST, buf_size);
     partial_buf_start = partial_buf - gap;
     buf_size = opal_datatype_span(&dtype->super, (int64_t)count, &gap);
-    tmpsend = (char *) malloc(buf_size);
+    tmpsend = (char *) ompi_coll_base_scratch_get(OMPI_COLL_BASE_SCRATCH_HOST, buf_size);
     tmpsend_start = tmpsend - gap;
 
     err = ompi_datatype_copy_content_same_ddt(dtype, count,
@@ -1344,18 +1344,18 @@ int ompi_coll_base_allreduce_intra_allgather_reduce(const void *sbuf, void *rbuf
                                               (char*)partial_buf_start);
     if (MPI_SUCCESS != err) { line = __LINE__; goto err_hndl; }
 
-    if (NULL != partial_buf) free(partial_buf);
-    if (NULL != tmpsend) free(tmpsend);
+    if (NULL != partial_buf) ompi_coll_base_scratch_release(OMPI_COLL_BASE_SCRATCH_HOST, partial_buf);
+    if (NULL != tmpsend) ompi_coll_base_scratch_release(OMPI_COLL_BASE_SCRATCH_HOST, tmpsend);
     return MPI_SUCCESS;
 
 err_hndl:
     if (NULL != partial_buf) {
-        free(partial_buf);
+        ompi_coll_base_scratch_release(OMPI_COLL_BASE_SCRATCH_HOST, partial_buf);
         partial_buf = NULL;
         partial_buf_start = NULL;
     }
      if (NULL != tmpsend) {
-        free(tmpsend);
+        ompi_coll_base_scratch_release(OMPI_COLL_BASE_SCRATCH_HOST, tmpsend);
         tmpsend = NULL;
         tmpsend_start = NULL;
     }

@@ -26,6 +26,7 @@
 
 #include "ompi_config.h"
 #include "coll_basic.h"
+#include "ompi/mca/coll/base/coll_base_util.h"
 
 #include <stdio.h>
 #include <errno.h>
@@ -111,7 +112,7 @@ mca_coll_basic_reduce_scatter_intra(const void *sbuf, void *rbuf, ompi_count_arr
         int tmp_size, remain = 0, tmp_rank;
 
         /* temporary receive buffer.  See coll_basic_reduce.c for details on sizing */
-        recv_buf_free = (char*) malloc(buf_size);
+        recv_buf_free = (char*) ompi_coll_base_scratch_get(OMPI_COLL_BASE_SCRATCH_HOST, buf_size);
         recv_buf = recv_buf_free - gap;
         if (NULL == recv_buf_free) {
             err = OMPI_ERR_OUT_OF_RESOURCE;
@@ -119,7 +120,7 @@ mca_coll_basic_reduce_scatter_intra(const void *sbuf, void *rbuf, ompi_count_arr
         }
 
         /* allocate temporary buffer for results */
-        result_buf_free = (char*) malloc(buf_size);
+        result_buf_free = (char*) ompi_coll_base_scratch_get(OMPI_COLL_BASE_SCRATCH_HOST, buf_size);
         result_buf = result_buf_free - gap;
 
         /* copy local buffer into the temporary results */
@@ -324,7 +325,7 @@ mca_coll_basic_reduce_scatter_intra(const void *sbuf, void *rbuf, ompi_count_arr
         if (0 == rank) {
             /* temporary receive buffer.  See coll_basic_reduce.c for
                details on sizing */
-            recv_buf_free = (char*) malloc(buf_size);
+            recv_buf_free = (char*) ompi_coll_base_scratch_get(OMPI_COLL_BASE_SCRATCH_HOST, buf_size);
             recv_buf = recv_buf_free - gap;
             if (NULL == recv_buf_free) {
                 err = OMPI_ERR_OUT_OF_RESOURCE;
@@ -348,8 +349,8 @@ mca_coll_basic_reduce_scatter_intra(const void *sbuf, void *rbuf, ompi_count_arr
 
  cleanup:
     if (NULL != disps) free(disps);
-    if (NULL != recv_buf_free) free(recv_buf_free);
-    if (NULL != result_buf_free) free(result_buf_free);
+    if (NULL != recv_buf_free) ompi_coll_base_scratch_release(OMPI_COLL_BASE_SCRATCH_HOST, recv_buf_free);
+    if (NULL != result_buf_free) ompi_coll_base_scratch_release(OMPI_COLL_BASE_SCRATCH_HOST, result_buf_free);
 
     return err;
 }
@@ -415,8 +416,8 @@ mca_coll_basic_reduce_scatter_inter(const void *sbuf, void *rbuf, ompi_count_arr
             disps[i + 1] = disps[i] + ompi_count_array_get(rcounts, i);
         }
 
-        tmpbuf = (char *) malloc(span);
-        tmpbuf2 = (char *) malloc(span);
+        tmpbuf = (char *) ompi_coll_base_scratch_get(OMPI_COLL_BASE_SCRATCH_HOST, span);
+        tmpbuf2 = (char *) ompi_coll_base_scratch_get(OMPI_COLL_BASE_SCRATCH_HOST, span);
         if (NULL == tmpbuf || NULL == tmpbuf2) {
             err = OMPI_ERR_OUT_OF_RESOURCE;
             goto exit;
@@ -482,11 +483,11 @@ mca_coll_basic_reduce_scatter_inter(const void *sbuf, void *rbuf, ompi_count_arr
 
   exit:
     if (NULL != tmpbuf) {
-        free(tmpbuf);
+        ompi_coll_base_scratch_release(OMPI_COLL_BASE_SCRATCH_HOST, tmpbuf);
     }
 
     if (NULL != tmpbuf2) {
-        free(tmpbuf2);
+        ompi_coll_base_scratch_release(OMPI_COLL_BASE_SCRATCH_HOST, tmpbuf2);
     }
 
     if (NULL != disps) {

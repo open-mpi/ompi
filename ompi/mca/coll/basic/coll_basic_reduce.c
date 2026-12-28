@@ -30,6 +30,7 @@
 #include "ompi/constants.h"
 #include "ompi/mca/coll/coll.h"
 #include "ompi/mca/coll/base/coll_tags.h"
+#include "ompi/mca/coll/base/coll_base_util.h"
 #include "ompi/mca/pml/pml.h"
 #include "ompi/op/op.h"
 
@@ -125,7 +126,7 @@ mca_coll_basic_reduce_log_intra(const void *sbuf, void *rbuf, size_t count,
     ompi_datatype_get_extent(dtype, &lb, &extent);
     dsize = opal_datatype_span(&dtype->super, count, &gap);
 
-    free_buffer = (char*)malloc(dsize);
+    free_buffer = (char*)ompi_coll_base_scratch_get(OMPI_COLL_BASE_SCRATCH_HOST, dsize);
     if (NULL == free_buffer) {
         return OMPI_ERR_OUT_OF_RESOURCE;
     }
@@ -141,7 +142,7 @@ mca_coll_basic_reduce_log_intra(const void *sbuf, void *rbuf, size_t count,
      * rationale above. */
 
     if (MPI_IN_PLACE == sbuf) {
-        inplace_temp = (char*)malloc(dsize);
+        inplace_temp = (char*)ompi_coll_base_scratch_get(OMPI_COLL_BASE_SCRATCH_HOST, dsize);
         if (NULL == inplace_temp) {
             err = OMPI_ERR_OUT_OF_RESOURCE;
             goto cleanup_and_return;
@@ -158,7 +159,7 @@ mca_coll_basic_reduce_log_intra(const void *sbuf, void *rbuf, size_t count,
         /* root is the only one required to provide a valid rbuf.
          * Assume rbuf is invalid for all other ranks, so fix it up
          * here to be valid on all non-leaf ranks */
-        free_rbuf = (char*)malloc(dsize);
+        free_rbuf = (char*)ompi_coll_base_scratch_get(OMPI_COLL_BASE_SCRATCH_HOST, dsize);
         if (NULL == free_rbuf) {
             err = OMPI_ERR_OUT_OF_RESOURCE;
             goto cleanup_and_return;
@@ -264,13 +265,13 @@ mca_coll_basic_reduce_log_intra(const void *sbuf, void *rbuf, size_t count,
 
   cleanup_and_return:
     if (NULL != inplace_temp) {
-        free(inplace_temp);
+        ompi_coll_base_scratch_release(OMPI_COLL_BASE_SCRATCH_HOST, inplace_temp);
     }
     if (NULL != free_buffer) {
-        free(free_buffer);
+        ompi_coll_base_scratch_release(OMPI_COLL_BASE_SCRATCH_HOST, free_buffer);
     }
     if (NULL != free_rbuf) {
-        free(free_rbuf);
+        ompi_coll_base_scratch_release(OMPI_COLL_BASE_SCRATCH_HOST, free_rbuf);
     }
 
     /* All done */
@@ -313,7 +314,7 @@ mca_coll_basic_reduce_lin_inter(const void *sbuf, void *rbuf, size_t count,
         /* Root receives and reduces messages  */
         dsize = opal_datatype_span(&dtype->super, count, &gap);
 
-        free_buffer = (char*)malloc(dsize);
+        free_buffer = (char*)ompi_coll_base_scratch_get(OMPI_COLL_BASE_SCRATCH_HOST, dsize);
         if (NULL == free_buffer) {
             return OMPI_ERR_OUT_OF_RESOURCE;
         }
@@ -326,7 +327,7 @@ mca_coll_basic_reduce_lin_inter(const void *sbuf, void *rbuf, size_t count,
                                 MPI_STATUS_IGNORE));
         if (MPI_SUCCESS != err) {
             if (NULL != free_buffer) {
-                free(free_buffer);
+                ompi_coll_base_scratch_release(OMPI_COLL_BASE_SCRATCH_HOST, free_buffer);
             }
             return err;
         }
@@ -338,7 +339,7 @@ mca_coll_basic_reduce_lin_inter(const void *sbuf, void *rbuf, size_t count,
                                     MPI_STATUS_IGNORE));
             if (MPI_SUCCESS != err) {
                 if (NULL != free_buffer) {
-                    free(free_buffer);
+                    ompi_coll_base_scratch_release(OMPI_COLL_BASE_SCRATCH_HOST, free_buffer);
                 }
                 return err;
             }
@@ -348,7 +349,7 @@ mca_coll_basic_reduce_lin_inter(const void *sbuf, void *rbuf, size_t count,
         }
 
         if (NULL != free_buffer) {
-            free(free_buffer);
+            ompi_coll_base_scratch_release(OMPI_COLL_BASE_SCRATCH_HOST, free_buffer);
         }
     }
 

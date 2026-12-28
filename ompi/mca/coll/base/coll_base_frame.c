@@ -36,6 +36,7 @@
 #include "ompi/mca/coll/coll.h"
 #include "ompi/mca/coll/base/base.h"
 #include "ompi/mca/coll/base/coll_base_functions.h"
+#include "ompi/mca/coll/base/coll_base_util.h"
 
 /*
  * The following file was created by configure.  It contains extern
@@ -134,9 +135,57 @@ ompi_request_t** ompi_coll_base_comm_get_reqs(mca_coll_base_comm_t* data, int nr
 static int mca_coll_base_register(mca_base_register_flag_t flags)
 {
     (void) mca_base_alias_register("ompi", "coll", "accelerator", "cuda", MCA_BASE_ALIAS_FLAG_DEPRECATED);
+
+    ompi_coll_base_scratch_arena_size = 16 * 1024 * 1024;
+    (void) mca_base_framework_var_register(&ompi_coll_base_framework, "scratch_arena_size",
+                                           "Size, in bytes, of an arena from which the temporary "
+                                           "buffers of the collectives of the base, basic, inter "
+                                           "and other components are cut. The arenas are shared by "
+                                           "all communicators and kept between calls; a request "
+                                           "that does not fit in one is allocated for the call "
+                                           "only (0: keep none)",
+                                           MCA_BASE_VAR_TYPE_SIZE_T, NULL, 0, 0, OPAL_INFO_LVL_9,
+                                           MCA_BASE_VAR_SCOPE_READONLY,
+                                           &ompi_coll_base_scratch_arena_size);
+    ompi_coll_base_scratch_max_arenas = 4;
+    (void) mca_base_framework_var_register(&ompi_coll_base_framework, "scratch_max_arenas",
+                                           "Most arenas of coll_base_scratch_arena_size bytes that "
+                                           "this process allocates. None exists at start: one is "
+                                           "allocated when the others are full, or on the first "
+                                           "request, and it is kept until the coll framework is "
+                                           "closed. When all are full, a request is allocated for "
+                                           "the call only (0: keep none)",
+                                           MCA_BASE_VAR_TYPE_INT, NULL, 0, 0, OPAL_INFO_LVL_9,
+                                           MCA_BASE_VAR_SCOPE_READONLY,
+                                           &ompi_coll_base_scratch_max_arenas);
+    ompi_coll_base_scratch_min_size = 0;
+    (void) mca_base_framework_var_register(&ompi_coll_base_framework, "scratch_min_size",
+                                           "Smallest temporary buffer, in bytes, that is taken from "
+                                           "the arenas; a smaller one is allocated for the call "
+                                           "only (0, the default: every buffer comes from the "
+                                           "arenas, however small; a non-zero value keeps small "
+                                           "requests, which malloc serves cheaply, off the arenas)",
+                                           MCA_BASE_VAR_TYPE_SIZE_T, NULL, 0, 0, OPAL_INFO_LVL_9,
+                                           MCA_BASE_VAR_SCOPE_READONLY,
+                                           &ompi_coll_base_scratch_min_size);
+    ompi_coll_base_scratch_allocator_name = "basic";
+    (void) mca_base_framework_var_register(&ompi_coll_base_framework, "scratch_allocator",
+                                           "Component of the allocator framework that hands out "
+                                           "the temporary buffers cut from the arenas: basic "
+                                           "(first fit, merges what is released) or bucket "
+                                           "(power of two size classes, each in an arena of its own: "
+                                           "at most as many classes as coll_base_scratch_max_arenas)",
+                                           MCA_BASE_VAR_TYPE_STRING, NULL, 0, 0, OPAL_INFO_LVL_9,
+                                           MCA_BASE_VAR_SCOPE_READONLY,
+                                           &ompi_coll_base_scratch_allocator_name);
     return OMPI_SUCCESS;
 }
 
+static int mca_coll_base_close(void)
+{
+    ompi_coll_base_scratch_finalize();
+    return OMPI_SUCCESS;
+}
 
-MCA_BASE_FRAMEWORK_DECLARE(ompi, coll, "Collectives", mca_coll_base_register, NULL, NULL,
-                           mca_coll_base_static_components, 0);
+MCA_BASE_FRAMEWORK_DECLARE(ompi, coll, "Collectives", mca_coll_base_register, NULL,
+                           mca_coll_base_close, mca_coll_base_static_components, 0);

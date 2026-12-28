@@ -30,6 +30,7 @@
 #include "ompi/constants.h"
 #include "ompi/mca/coll/coll.h"
 #include "ompi/mca/coll/base/coll_tags.h"
+#include "ompi/mca/coll/base/coll_base_util.h"
 #include "ompi/op/op.h"
 #include "ompi/mca/pml/pml.h"
 
@@ -63,7 +64,7 @@ mca_coll_inter_reduce_inter(const void *sbuf, void *rbuf, size_t count,
 	/* Perform the reduce locally with the first process as root */
         span = opal_datatype_span(&dtype->super, count, &gap);
 
-	free_buffer = (char*)malloc(span);
+	free_buffer = (char*)ompi_coll_base_scratch_get(OMPI_COLL_BASE_SCRATCH_HOST, span);
 	if (NULL == free_buffer) {
 	    return OMPI_ERR_OUT_OF_RESOURCE;
 	}
@@ -83,7 +84,7 @@ mca_coll_inter_reduce_inter(const void *sbuf, void *rbuf, size_t count,
 	}
 
 	if (NULL != free_buffer) {
-	    free(free_buffer);
+	    ompi_coll_base_scratch_release(OMPI_COLL_BASE_SCRATCH_HOST, free_buffer);
 	}
     } else {
         /* Root receives the reduced message from the first process  */

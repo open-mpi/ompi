@@ -130,17 +130,17 @@ static int nbc_reduce_init(const void* sendbuf, void* recvbuf, size_t count, MPI
   if (alg == NBC_RED_REDSCAT_GATHER || alg == NBC_RED_BINOMIAL) {
     if (rank == root) {
       /* root reduces in receive buffer */
-      tmpbuf = malloc(span);
+      tmpbuf = NBC_Tmpbuf_get(persistent, span);
       redbuf = recvbuf;
     } else {
       /* recvbuf may not be valid on non-root nodes */
       ptrdiff_t span_align = OPAL_ALIGN(span, datatype->super.align, ptrdiff_t);
-      tmpbuf = malloc(span_align + span);
+      tmpbuf = NBC_Tmpbuf_get(persistent, span_align + span);
       redbuf = (char *)span_align - gap;
       tmpredbuf = 1;
     }
   } else {
-    tmpbuf = malloc (span);
+    tmpbuf = NBC_Tmpbuf_get(persistent, span);
     segsize = 16384/2;
   }
 
@@ -163,7 +163,7 @@ static int nbc_reduce_init(const void* sendbuf, void* recvbuf, size_t count, MPI
 #endif
     schedule = OBJ_NEW(NBC_Schedule);
     if (OPAL_UNLIKELY(NULL == schedule)) {
-      free(tmpbuf);
+      NBC_Tmpbuf_release(tmpbuf);
       return OMPI_ERR_OUT_OF_RESOURCE;
     }
 
@@ -186,14 +186,14 @@ static int nbc_reduce_init(const void* sendbuf, void* recvbuf, size_t count, MPI
 
     if (OPAL_UNLIKELY(OMPI_SUCCESS != res)) {
       OBJ_RELEASE(schedule);
-      free(tmpbuf);
+      NBC_Tmpbuf_release(tmpbuf);
       return res;
     }
 
     res = NBC_Sched_commit(schedule);
     if (OPAL_UNLIKELY(OMPI_SUCCESS != res)) {
       OBJ_RELEASE(schedule);
-      free(tmpbuf);
+      NBC_Tmpbuf_release(tmpbuf);
       return res;
     }
 #ifdef NBC_CACHE_SCHEDULE
@@ -231,7 +231,7 @@ static int nbc_reduce_init(const void* sendbuf, void* recvbuf, size_t count, MPI
   res = NBC_Schedule_request(schedule, comm, libnbc_module, persistent, request, tmpbuf);
   if (OPAL_UNLIKELY(OMPI_SUCCESS != res)) {
     OBJ_RELEASE(schedule);
-    free(tmpbuf);
+    NBC_Tmpbuf_release(tmpbuf);
     return res;
   }
 
@@ -269,35 +269,35 @@ static int nbc_reduce_inter_init(const void* sendbuf, void* recvbuf, size_t coun
   rsize = ompi_comm_remote_size (comm);
 
   span = opal_datatype_span(&datatype->super, count, &gap);
-  tmpbuf = malloc (span);
+  tmpbuf = NBC_Tmpbuf_get(persistent, span);
   if (OPAL_UNLIKELY(NULL == tmpbuf)) {
     return OMPI_ERR_OUT_OF_RESOURCE;
   }
 
   schedule = OBJ_NEW(NBC_Schedule);
   if (OPAL_UNLIKELY(NULL == schedule)) {
-    free(tmpbuf);
+    NBC_Tmpbuf_release(tmpbuf);
     return OMPI_ERR_OUT_OF_RESOURCE;
   }
 
   res = red_sched_linear (rank, rsize, root, sendbuf, recvbuf, (void *)(-gap), count, datatype, op, schedule);
   if (OPAL_UNLIKELY(OMPI_SUCCESS != res)) {
     OBJ_RELEASE(schedule);
-    free(tmpbuf);
+    NBC_Tmpbuf_release(tmpbuf);
     return OMPI_ERR_OUT_OF_RESOURCE;
   }
 
   res = NBC_Sched_commit(schedule);
   if (OPAL_UNLIKELY(OMPI_SUCCESS != res)) {
     OBJ_RELEASE(schedule);
-    free(tmpbuf);
+    NBC_Tmpbuf_release(tmpbuf);
     return res;
   }
 
   res = NBC_Schedule_request(schedule, comm, libnbc_module, persistent, request, tmpbuf);
   if (OPAL_UNLIKELY(OMPI_SUCCESS != res)) {
     OBJ_RELEASE(schedule);
-    free(tmpbuf);
+    NBC_Tmpbuf_release(tmpbuf);
     return OMPI_ERR_OUT_OF_RESOURCE;
   }
 

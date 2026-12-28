@@ -113,3 +113,58 @@ Example:
    next component in the priority list if the collective operation
    invoked does not use device buffers.
    
+
+Temporary buffers of the collective algorithms
+----------------------------------------------
+
+Many collective algorithms need a temporary buffer, often as large as
+the message, for the duration of a call (or, for a non-blocking
+collective, of a request).  Allocating and freeing it on every call is
+expensive for large messages: the C library gives such a buffer back to
+the operating system when it is freed, and the next call has to fault it
+in again and, on networks that need it, register it again.
+
+Open MPI keeps these buffers in a pool shared by the whole process,
+independent of the communicator.  The pool is made of *arenas*, large
+blocks of memory from which the temporary buffers are cut by a component
+of the ``allocator`` framework.  An arena is shared by all the
+communicators, threads and algorithms of the process.  The following MCA
+parameters of the ``coll`` framework control it:
+
+ - ``coll_base_scratch_arena_size``: size, in bytes, of an arena (16 MiB
+   by default).  A buffer larger than an arena is not taken from the pool.
+ - ``coll_base_scratch_max_arenas``: the largest number of arenas the
+   process allocates (4 by default).  No arena exists at start: the first
+   is allocated when a buffer first needs it, and another when the arenas
+   in hand are full, up to this limit.  An arena is kept until the ``coll``
+   framework is closed, in ``MPI_Finalize``, so at most
+   ``coll_base_scratch_arena_size`` times ``coll_base_scratch_max_arenas``
+   bytes are held between calls, whatever the number of communicators.
+   Setting it, or the arena size, to ``0`` disables the pool.
+ - ``coll_base_scratch_min_size``: the smallest buffer, in bytes, that is
+   taken from the pool (``0`` by default).
+ - ``coll_base_scratch_allocator``: the component of the ``allocator``
+   framework that hands out the buffers (``basic`` by default).
+
+A buffer that does not come from the pool, because it is larger than an
+arena, because all the arenas are full and no more are allowed, or because
+it is smaller than ``coll_base_scratch_min_size``, is allocated with
+``malloc`` and given back with ``free`` when the call ends, exactly as it
+was before the pool existed.
+
+.. note:: ``coll_base_scratch_min_size`` is ``0`` by default: every
+   temporary buffer, however small, is taken from the pool.  That costs a
+   lock and a search of the allocator's free list, which a ``malloc`` of
+   the same size does not, and a small buffer is not returned to the
+   system when freed, so the pool gains little for it.  A non-zero value,
+   for example a few tens of KiB, keeps small buffers off the pool.  The
+   default has not been tuned; measure the latency of small collectives
+   before changing it.
+
+.. note:: An arena is never returned to the system before the ``coll``
+   framework is closed, even if the process stops using the pool.  A
+   process that once needed a large amount of temporary memory keeps up to
+   the limit above for as long as it runs.  Releasing the arenas that stay
+   unused for a long time is not implemented yet; lower
+   ``coll_base_scratch_max_arenas`` if the memory held between calls
+   matters.

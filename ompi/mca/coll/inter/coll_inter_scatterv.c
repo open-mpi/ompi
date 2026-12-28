@@ -30,6 +30,7 @@
 #include "ompi/datatype/ompi_datatype.h"
 #include "ompi/mca/coll/coll.h"
 #include "ompi/mca/coll/base/coll_tags.h"
+#include "ompi/mca/coll/base/coll_base_util.h"
 #include "ompi/mca/pml/pml.h"
 
 
@@ -83,7 +84,7 @@ mca_coll_inter_scatterv_inter(const void *sbuf, ompi_count_array_t scounts,
 	    if ( total > 0 ) {
                 ptrdiff_t gap, span;
                 span = opal_datatype_span(&rdtype->super, total, &gap);
-		ptmp_free = (char*)malloc(span);
+		ptmp_free = (char*)ompi_coll_base_scratch_get(OMPI_COLL_BASE_SCRATCH_HOST, span);
 		if (NULL == ptmp_free) {
 		    return OMPI_ERR_OUT_OF_RESOURCE;
 		}
@@ -114,7 +115,7 @@ mca_coll_inter_scatterv_inter(const void *sbuf, ompi_count_array_t scounts,
 	}
 
 	if (NULL != ptmp_free) {
-	    free(ptmp_free);
+	    ompi_coll_base_scratch_release(OMPI_COLL_BASE_SCRATCH_HOST, ptmp_free);
 	}
 	if (NULL != displace) {
 	    free(displace);

@@ -804,7 +804,7 @@ int ompi_coll_base_allgather_intra_k_bruck(const void *sbuf, size_t scount,
     if (0 != rank) {
         /* Compute the temporary buffer size, including datatypes empty gaps */
         rsize = opal_datatype_span(&rdtype->super, (size_t)rcount * (size - rank), &rgap);
-        tmp_buf = (char *) malloc(rsize);
+        tmp_buf = (char *) ompi_coll_base_scratch_get(OMPI_COLL_BASE_SCRATCH_HOST, rsize);
         tmp_buf_start = tmp_buf - rgap;
     }
 
@@ -899,7 +899,7 @@ int ompi_coll_base_allgather_intra_k_bruck(const void *sbuf, size_t scount,
         if (MPI_SUCCESS != err) { line = __LINE__; goto err_hndl; }
     }
 
-    if(tmp_buf != NULL) free(tmp_buf);
+    if(tmp_buf != NULL) ompi_coll_base_scratch_release(OMPI_COLL_BASE_SCRATCH_HOST, tmp_buf);
     return MPI_SUCCESS;
 
 err_hndl:
@@ -919,7 +919,7 @@ err_hndl:
     OPAL_OUTPUT((ompi_coll_base_framework.framework_output,  "%s:%4d\tError occurred %d, rank %2d",
                  __FILE__, line, err, rank));
     if(tmp_buf != NULL) {
-        free(tmp_buf);
+        ompi_coll_base_scratch_release(OMPI_COLL_BASE_SCRATCH_HOST, tmp_buf);
         tmp_buf = NULL;
         tmp_buf_start = NULL;
     }

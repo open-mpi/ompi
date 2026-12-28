@@ -68,7 +68,7 @@ ompi_coll_base_scan_intra_linear(const void *sbuf, void *rbuf, size_t count,
          * receive into, later. */
 
         dsize = opal_datatype_span(&dtype->super, count, &gap);
-        free_buffer = malloc(dsize);
+        free_buffer = ompi_coll_base_scratch_get(OMPI_COLL_BASE_SCRATCH_HOST, dsize);
         if (NULL == free_buffer) {
             return OMPI_ERR_OUT_OF_RESOURCE;
         }
@@ -80,7 +80,7 @@ ompi_coll_base_scan_intra_linear(const void *sbuf, void *rbuf, size_t count,
             err = ompi_datatype_copy_content_same_ddt(dtype, count, (char*)rbuf, (char*)sbuf);
             if (MPI_SUCCESS != err) {
                 if (NULL != free_buffer) {
-                    free(free_buffer);
+                    ompi_coll_base_scratch_release(OMPI_COLL_BASE_SCRATCH_HOST, free_buffer);
                 }
                 return err;
             }
@@ -93,7 +93,7 @@ ompi_coll_base_scan_intra_linear(const void *sbuf, void *rbuf, size_t count,
                                 MPI_STATUS_IGNORE));
         if (MPI_SUCCESS != err) {
             if (NULL != free_buffer) {
-                free(free_buffer);
+                ompi_coll_base_scratch_release(OMPI_COLL_BASE_SCRATCH_HOST, free_buffer);
             }
             return err;
         }
@@ -105,7 +105,7 @@ ompi_coll_base_scan_intra_linear(const void *sbuf, void *rbuf, size_t count,
         /* All done */
 
         if (NULL != free_buffer) {
-            free(free_buffer);
+            ompi_coll_base_scratch_release(OMPI_COLL_BASE_SCRATCH_HOST, free_buffer);
         }
     }
 
@@ -180,8 +180,8 @@ int ompi_coll_base_scan_intra_recursivedoubling(
 
     ptrdiff_t dsize, gap;
     dsize = opal_datatype_span(&datatype->super, count, &gap);
-    tmpsend_raw = malloc(dsize);
-    tmprecv_raw = malloc(dsize);
+    tmpsend_raw = ompi_coll_base_scratch_get(OMPI_COLL_BASE_SCRATCH_HOST, dsize);
+    tmprecv_raw = ompi_coll_base_scratch_get(OMPI_COLL_BASE_SCRATCH_HOST, dsize);
     if (NULL == tmpsend_raw || NULL == tmprecv_raw) {
         err = OMPI_ERR_OUT_OF_RESOURCE;
         goto cleanup_and_return;
@@ -224,8 +224,8 @@ int ompi_coll_base_scan_intra_recursivedoubling(
 
 cleanup_and_return:
     if (NULL != tmpsend_raw)
-        free(tmpsend_raw);
+        ompi_coll_base_scratch_release(OMPI_COLL_BASE_SCRATCH_HOST, tmpsend_raw);
     if (NULL != tmprecv_raw)
-        free(tmprecv_raw);
+        ompi_coll_base_scratch_release(OMPI_COLL_BASE_SCRATCH_HOST, tmprecv_raw);
     return err;
 }

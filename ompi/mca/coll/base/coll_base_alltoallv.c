@@ -102,7 +102,7 @@ mca_coll_base_alltoallv_intra_basic_inplace(const void *rbuf, ompi_count_array_t
     ompi_datatype_type_extent(rdtype, &extent);
 
     /* Allocate a temporary buffer */
-    tmp_buffer = calloc (max_size, 1);
+    tmp_buffer = ompi_coll_base_scratch_get(OMPI_COLL_BASE_SCRATCH_HOST, max_size);
     if( NULL == tmp_buffer) { err = OMPI_ERR_OUT_OF_RESOURCE; line = __LINE__; goto error_hndl; }
 
     for (i = 1 ; i <= (size >> 1) ; ++i) {
@@ -182,7 +182,7 @@ mca_coll_base_alltoallv_intra_basic_inplace(const void *rbuf, ompi_count_array_t
  error_hndl:
     /* Free the temporary buffer */
     if( NULL != tmp_buffer )
-        free (tmp_buffer);
+        ompi_coll_base_scratch_release(OMPI_COLL_BASE_SCRATCH_HOST, tmp_buffer);
 
     if( MPI_SUCCESS != err ) {
         OPAL_OUTPUT((ompi_coll_base_framework.framework_output,

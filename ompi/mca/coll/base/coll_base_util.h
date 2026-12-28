@@ -237,6 +237,74 @@ int ompi_coll_base_file_peek_next_char_is(FILE *fptr, int *fileline, int expecte
 int ompi_coll_base_file_peek_next_char_isdigit(FILE *fptr);
 
 /* Miscellaneous function */
+/**
+ * Scratch memory for the temporary buffers of collectives, kept by the process.
+ *
+ * A temporary buffer malloc'ed and freed on every call is handed back to the system once it is
+ * large enough (an mmap, or a heap trim), and the next call then faults it in again and has its
+ * memory registered again by the network.
+ *
+ * The process keeps arenas instead, shared by all communicators and by all the algorithms that
+ * use them. The buffers are handed out by a component of the OPAL allocator framework (the
+ * coll_base_scratch_allocator parameter: "basic", which is the default, or "bucket"), which gets
+ * its memory from us in arenas of ompi_coll_base_scratch_arena_size bytes (the
+ * coll_base_scratch_arena_size parameter). When the arenas in hand have no room for a request the
+ * allocator asks for a new one, up to ompi_coll_base_scratch_max_arenas of them (the
+ * coll_base_scratch_max_arenas parameter). No arena exists at start: the first one is allocated
+ * by the first request that needs it, so a process that never uses the pool holds nothing.
+ * Arenas are kept until the coll framework is closed, so at most arena size times maximum
+ * number of arenas bytes are held between calls; 0 for either keeps none.
+ *
+ * Once allocated, an arena is never given back before that: a process that used a lot of
+ * scratch memory once, and never again, keeps it. A way to release the arenas that stay unused
+ * for a long time (a timestamp per arena, checked when the pool is used or from the progress
+ * engine, and the arena returned to the system once every buffer cut from it has been
+ * released) may be worth adding. It would have to make the lookup in
+ * ompi_coll_base_scratch_release() safe against an arena disappearing, see coll_base_util.c.
+ *
+ * A request that does not fit in an arena, because it is larger than one or because the
+ * arenas are all full and no more are allowed, is a plain malloc, and so is one smaller than
+ * ompi_coll_base_scratch_min_size (the coll_base_scratch_min_size parameter). The minimum is 0
+ * by default: every buffer, however small, is taken from the arenas, and so pays for the lock
+ * of the allocator and for the search of its free list, which a malloc of that size, served from
+ * a per-thread cache, does not. The memory of a small buffer is not given back to the system by
+ * free() either, so it gains nothing from the pool but a buffer that stays in the same place; a
+ * non-zero minimum (a few tens of KiB, below the size at which malloc starts to use mmap) keeps
+ * small requests off the pool. The default is not tuned: measure it before changing it. Give
+ * a buffer back with ompi_coll_base_scratch_release(), which frees whatever did not come from
+ * an arena.
+ *
+ * What the allocator does with an arena is its own business: bucket rounds a request up to a
+ * power of two and keeps each size class in arenas of its own, basic cuts the arena at will and
+ * merges what is released. Neither returns an arena to the system before the framework closes
+ * (see above for releasing idle ones). With bucket the first request of a size class takes
+ * a whole arena, and a size class that finds no arena left is a plain malloc, so only as many
+ * sizes (powers of two) as there are arenas can be served from the pool at a time, and what is
+ * released is not merged: basic is the better default.
+ *
+ * The arenas are locked, so any number of threads, on any communicators, may use them. Buffers
+ * are not cleared and not tied to a communicator or a module. A buffer may be held across calls
+ * into the progress engine and across the life of a non-blocking request; one that is not
+ * released keeps its space for good.
+ *
+ * The type says where the memory lives. Only OMPI_COLL_BASE_SCRATCH_HOST is implemented, and
+ * the argument is not looked at yet: every caller passes it, and the same type must be given to
+ * ompi_coll_base_scratch_release() as to ompi_coll_base_scratch_get() for the buffer. Memory of
+ * an accelerator will be kept apart from host memory, in arenas of its own.
+ */
+typedef enum {
+    OMPI_COLL_BASE_SCRATCH_HOST = 0,   /* CPU memory */
+    OMPI_COLL_BASE_SCRATCH_DEVICE      /* accelerator memory, reserved: not implemented yet */
+} ompi_coll_base_scratch_type_t;
+
+OMPI_DECLSPEC extern size_t ompi_coll_base_scratch_arena_size;
+OMPI_DECLSPEC extern int ompi_coll_base_scratch_max_arenas;
+OMPI_DECLSPEC extern size_t ompi_coll_base_scratch_min_size;
+extern char *ompi_coll_base_scratch_allocator_name;
+OMPI_DECLSPEC void *ompi_coll_base_scratch_get(ompi_coll_base_scratch_type_t type, size_t size);
+OMPI_DECLSPEC void ompi_coll_base_scratch_release(ompi_coll_base_scratch_type_t type, void *buf);
+void ompi_coll_base_scratch_finalize(void);
+
 const char* mca_coll_base_colltype_to_str(int collid);
 int mca_coll_base_name_to_colltype(const char* name);
 

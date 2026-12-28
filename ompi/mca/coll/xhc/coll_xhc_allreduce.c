@@ -18,6 +18,7 @@
 #include "ompi/datatype/ompi_datatype.h"
 #include "ompi/communicator/communicator.h"
 #include "ompi/op/op.h"
+#include "ompi/mca/coll/base/coll_base_util.h"
 
 #include "opal/mca/rcache/base/base.h"
 #include "opal/include/opal/align.h"
@@ -1588,6 +1589,7 @@ int mca_coll_xhc_allreduce_internal(const void *sbuf, void *rbuf,
     size_t dtype_size = datatype->super.size;
     size_t bytes_total = count * dtype_size;
 
+    int status = OMPI_SUCCESS;
     int err;
 
     // ---
@@ -1624,6 +1626,7 @@ int mca_coll_xhc_allreduce_internal(const void *sbuf, void *rbuf,
 
     xhc_copy_method_t method;
     bool out_of_order_reduce = false;
+    bool rbuf_is_scratch = false;
 
     // ---
 
@@ -1665,20 +1668,12 @@ int mca_coll_xhc_allreduce_internal(const void *sbuf, void *rbuf,
     size_t initial_count = ((xhc_rq_item_t *)
         opal_list_get_first(bottom->reduce_queue))->count;
 
-    /* We require a buffer to store intermediate data, but in MPI_Reduce
-     * non-root ranks don't normally have an rbuf. So we allocate an internal
-     * one, unless this rank is not a leader and does not do any reductions,
-     * in which case it won't be necessary at all. */
+    /* We need a buffer for intermediate data, but in Reduce non-root ranks
+     * don't normally have an rbuf. Unless one is actually present (e.g.
+     * called from HAN's Allreduce), request one from the base's scratch. */
     if(NULL == rbuf && (bottom->is_leader || initial_count < count)) {
-        if(module->rbuf_size < bytes_total) {
-            void *new_rbuf = realloc(module->rbuf, bytes_total);
-            if(!new_rbuf) {return OPAL_ERR_OUT_OF_RESOURCE;}
-
-            module->rbuf = new_rbuf;
-            module->rbuf_size = bytes_total;
-        }
-
-        rbuf = module->rbuf;
+        rbuf = ompi_coll_base_scratch_get(OMPI_COLL_BASE_SCRATCH_HOST, bytes_total);
+        rbuf_is_scratch = true;
     }
 
     xhc_allreduce_init_comm(comms, data, seq);
@@ -1729,7 +1724,7 @@ _allreduce: {
                         dtype_size, op, method, out_of_order_reduce, seq);
 
                     if(OMPI_SUCCESS != err && OMPI_ERR_WOULD_BLOCK != err) {
-                        return err;
+                        RETURN_WITH_ERROR(status, err, _finish);
                     }
                 } while(OMPI_ERR_WOULD_BLOCK != err
                         && xc->reduce_idx == initial_idx);
@@ -1747,7 +1742,7 @@ _allreduce: {
             dtype_size, method, seq, &bcast_done);
 
         if(OMPI_SUCCESS != err && OMPI_ERR_WOULD_BLOCK != err) {
-            return err;
+            RETURN_WITH_ERROR(status, err, _finish);
         }
     }
 
@@ -1804,7 +1799,7 @@ _reduce: {
                     dtype_size, op, method, out_of_order_reduce, seq);
 
                 if(OMPI_SUCCESS != err && OMPI_ERR_WOULD_BLOCK != err) {
-                    return err;
+                    RETURN_WITH_ERROR(status, err, _finish);
                 }
             }
 
@@ -1858,7 +1853,11 @@ _finish:
         xhc_allreduce_disconnect_peers(comms);
     }
 
-    return OMPI_SUCCESS;
+    if(rbuf_is_scratch) {
+        ompi_coll_base_scratch_release(OMPI_COLL_BASE_SCRATCH_HOST, rbuf);
+    }
+
+    return status;
 
 _fallback_permanent:
 

@@ -16,6 +16,7 @@
 #include "ompi/constants.h"
 #include "ompi/datatype/ompi_datatype.h"
 #include "ompi/mca/coll/base/base.h"
+#include "ompi/mca/coll/base/coll_base_util.h"
 #include "ompi/mca/coll/coll.h"
 #include "ompi/mca/pml/pml.h"
 
@@ -58,7 +59,7 @@ setup_scatter_buffers_linear(struct ompi_communicator_t   *comm,
 
         /* all transfers done using request->u.scatter.sdtype.
          * allocate temp buffer for recv, copy and/or rotate data at the end */
-        request->u.scatter.scatter_buf = (char *) malloc(request->u.scatter.scatter_bytes);
+        request->u.scatter.scatter_buf = (char *) ompi_coll_base_scratch_get(OMPI_COLL_BASE_SCRATCH_HOST, request->u.scatter.scatter_bytes);
         if (NULL == request->u.scatter.scatter_buf) {
             ret = OMPI_ERR_OUT_OF_RESOURCE; line = __LINE__; goto err_hdlr;
         }
@@ -96,7 +97,7 @@ setup_scatter_buffers_linear(struct ompi_communicator_t   *comm,
                             request->u.scatter.packed_size, request->u.scatter.size);
     } else {
         request->u.scatter.scatter_bytes=request->u.scatter.packed_size;
-        request->u.scatter.scatter_buf = (char *) malloc(request->u.scatter.scatter_bytes);
+        request->u.scatter.scatter_buf = (char *) ompi_coll_base_scratch_get(OMPI_COLL_BASE_SCRATCH_HOST, request->u.scatter.scatter_bytes);
         if (NULL == request->u.scatter.scatter_buf) {
             ret = OMPI_ERR_OUT_OF_RESOURCE; line = __LINE__; goto err_hdlr;
         }
@@ -573,7 +574,7 @@ ompi_coll_portals4_scatter_intra_linear_top(const void *sbuf, size_t scount, str
 
 err_hdlr:
     if (NULL != request->u.scatter.scatter_buf)
-        free(request->u.scatter.scatter_buf);
+        ompi_coll_base_scratch_release(OMPI_COLL_BASE_SCRATCH_HOST, request->u.scatter.scatter_buf);
 
     opal_output(ompi_coll_base_framework.framework_output,
                 "%s:%4d:%4d\tError occurred ret=%d, rank %2d",
@@ -622,7 +623,7 @@ ompi_coll_portals4_scatter_intra_linear_bottom(struct ompi_communicator_t *comm,
     }
 
     if (request->u.scatter.free_after)
-        free(request->u.scatter.scatter_buf);
+        ompi_coll_base_scratch_release(OMPI_COLL_BASE_SCRATCH_HOST, request->u.scatter.scatter_buf);
 
     request->super.req_status.MPI_ERROR = OMPI_SUCCESS;
 
@@ -637,7 +638,7 @@ err_hdlr:
     request->super.req_status.MPI_ERROR = ret;
 
     if (request->u.scatter.free_after)
-        free(request->u.scatter.scatter_buf);
+        ompi_coll_base_scratch_release(OMPI_COLL_BASE_SCRATCH_HOST, request->u.scatter.scatter_buf);
 
     opal_output(ompi_coll_base_framework.framework_output,
             "%s:%4d:%4d\tError occurred ret=%d, rank %2d",

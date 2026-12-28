@@ -88,7 +88,7 @@ static int nbc_reduce_scatter_init(const void* sendbuf, void* recvbuf, ompi_coun
 
   span = opal_datatype_span(&datatype->super, count, &gap);
   span_align = OPAL_ALIGN(span, datatype->super.align, ptrdiff_t);
-  tmpbuf = malloc (span_align + span);
+  tmpbuf = NBC_Tmpbuf_get(persistent, span_align + span);
   if (OPAL_UNLIKELY(NULL == tmpbuf)) {
     return OMPI_ERR_OUT_OF_RESOURCE;
   }
@@ -98,7 +98,7 @@ static int nbc_reduce_scatter_init(const void* sendbuf, void* recvbuf, ompi_coun
 
   schedule = OBJ_NEW(NBC_Schedule);
   if (OPAL_UNLIKELY(NULL == schedule)) {
-    free(tmpbuf);
+    NBC_Tmpbuf_release(tmpbuf);
     return OMPI_ERR_OUT_OF_RESOURCE;
   }
 
@@ -111,7 +111,7 @@ static int nbc_reduce_scatter_init(const void* sendbuf, void* recvbuf, ompi_coun
         res = NBC_Sched_recv(rbuf, true, count, datatype, peer, schedule, true);
         if (OPAL_UNLIKELY(OMPI_SUCCESS != res)) {
           OBJ_RELEASE(schedule);
-          free(tmpbuf);
+          NBC_Tmpbuf_release(tmpbuf);
           return res;
         }
 
@@ -127,7 +127,7 @@ static int nbc_reduce_scatter_init(const void* sendbuf, void* recvbuf, ompi_coun
 
         if (OPAL_UNLIKELY(OMPI_SUCCESS != res)) {
           OBJ_RELEASE(schedule);
-          free(tmpbuf);
+          NBC_Tmpbuf_release(tmpbuf);
           return res;
         }
         /* swap left and right buffers */
@@ -145,7 +145,7 @@ static int nbc_reduce_scatter_init(const void* sendbuf, void* recvbuf, ompi_coun
       }
       if (OPAL_UNLIKELY(OMPI_SUCCESS != res)) {
         OBJ_RELEASE(schedule);
-        free(tmpbuf);
+        NBC_Tmpbuf_release(tmpbuf);
         return res;
       }
 
@@ -157,7 +157,7 @@ static int nbc_reduce_scatter_init(const void* sendbuf, void* recvbuf, ompi_coun
   res = NBC_Sched_barrier(schedule);
   if (OPAL_UNLIKELY(OMPI_SUCCESS != res)) {
     OBJ_RELEASE(schedule);
-    free(tmpbuf);
+    NBC_Tmpbuf_release(tmpbuf);
     return res;
   }
 
@@ -172,7 +172,7 @@ static int nbc_reduce_scatter_init(const void* sendbuf, void* recvbuf, ompi_coun
                             false);
       if (OPAL_UNLIKELY(OMPI_SUCCESS != res)) {
         OBJ_RELEASE(schedule);
-        free(tmpbuf);
+        NBC_Tmpbuf_release(tmpbuf);
         return res;
       }
     }
@@ -191,21 +191,21 @@ static int nbc_reduce_scatter_init(const void* sendbuf, void* recvbuf, ompi_coun
 
   if (OPAL_UNLIKELY(OMPI_SUCCESS != res)) {
     OBJ_RELEASE(schedule);
-    free(tmpbuf);
+    NBC_Tmpbuf_release(tmpbuf);
     return res;
   }
 
   res = NBC_Sched_commit (schedule);
   if (OPAL_UNLIKELY(OMPI_SUCCESS != res)) {
     OBJ_RELEASE(schedule);
-    free(tmpbuf);
+    NBC_Tmpbuf_release(tmpbuf);
     return res;
   }
 
   res = NBC_Schedule_request(schedule, comm, libnbc_module, persistent, request, tmpbuf);
   if (OPAL_UNLIKELY(OMPI_SUCCESS != res)) {
     OBJ_RELEASE(schedule);
-    free(tmpbuf);
+    NBC_Tmpbuf_release(tmpbuf);
     return res;
   }
 
@@ -259,7 +259,7 @@ static int nbc_reduce_scatter_inter_init (const void* sendbuf, void* recvbuf, om
   span_align = OPAL_ALIGN(span, datatype->super.align, ptrdiff_t);
 
   if (count > 0) {
-    tmpbuf = malloc (span_align + span);
+    tmpbuf = NBC_Tmpbuf_get(persistent, span_align + span);
     if (OPAL_UNLIKELY(NULL == tmpbuf)) {
       return OMPI_ERR_OUT_OF_RESOURCE;
     }
@@ -267,7 +267,7 @@ static int nbc_reduce_scatter_inter_init (const void* sendbuf, void* recvbuf, om
 
   schedule = OBJ_NEW(NBC_Schedule);
   if (OPAL_UNLIKELY(NULL == schedule)) {
-    free(tmpbuf);
+    NBC_Tmpbuf_release(tmpbuf);
     return OMPI_ERR_OUT_OF_RESOURCE;
   }
 
@@ -275,7 +275,7 @@ static int nbc_reduce_scatter_inter_init (const void* sendbuf, void* recvbuf, om
   res = NBC_Sched_send(sendbuf, false, count, datatype, 0, schedule, false);
   if (OPAL_UNLIKELY(OMPI_SUCCESS != res)) {
     OBJ_RELEASE(schedule);
-    free(tmpbuf);
+    NBC_Tmpbuf_release(tmpbuf);
     return res;
   }
 
@@ -286,7 +286,7 @@ static int nbc_reduce_scatter_inter_init (const void* sendbuf, void* recvbuf, om
     res = NBC_Sched_recv (lbuf, true, count, datatype, 0, schedule, true);
     if (OPAL_UNLIKELY(OMPI_SUCCESS != res)) {
       OBJ_RELEASE(schedule);
-      free(tmpbuf);
+      NBC_Tmpbuf_release(tmpbuf);
       return res;
     }
 
@@ -295,7 +295,7 @@ static int nbc_reduce_scatter_inter_init (const void* sendbuf, void* recvbuf, om
       res = NBC_Sched_recv (rbuf, true, count, datatype, peer, schedule, true);
       if (OPAL_UNLIKELY(OMPI_SUCCESS != res)) {
         OBJ_RELEASE(schedule);
-        free(tmpbuf);
+        NBC_Tmpbuf_release(tmpbuf);
         return res;
       }
 
@@ -303,7 +303,7 @@ static int nbc_reduce_scatter_inter_init (const void* sendbuf, void* recvbuf, om
                           op, schedule, true);
       if (OPAL_UNLIKELY(OMPI_SUCCESS != res)) {
         OBJ_RELEASE(schedule);
-        free(tmpbuf);
+        NBC_Tmpbuf_release(tmpbuf);
         return res;
       }
       tbuf = lbuf; lbuf = rbuf; rbuf = tbuf;
@@ -314,7 +314,7 @@ static int nbc_reduce_scatter_inter_init (const void* sendbuf, void* recvbuf, om
                           ompi_count_array_get(recvcounts, 0), datatype, schedule, false);
     if (OPAL_UNLIKELY(OMPI_SUCCESS != res)) {
       OBJ_RELEASE(schedule);
-      free(tmpbuf);
+      NBC_Tmpbuf_release(tmpbuf);
       return res;
     }
     size_t offset = ompi_count_array_get(recvcounts, 0) * ext;
@@ -323,7 +323,7 @@ static int nbc_reduce_scatter_inter_init (const void* sendbuf, void* recvbuf, om
                                   false);
       if (OPAL_UNLIKELY(OMPI_SUCCESS != res)) {
         OBJ_RELEASE(schedule);
-        free(tmpbuf);
+        NBC_Tmpbuf_release(tmpbuf);
         return res;
       }
 
@@ -334,7 +334,7 @@ static int nbc_reduce_scatter_inter_init (const void* sendbuf, void* recvbuf, om
     res = NBC_Sched_local_recv (recvbuf, false, ompi_count_array_get(recvcounts, rank), datatype, 0, schedule, false);
     if (OPAL_UNLIKELY(OMPI_SUCCESS != res)) {
       OBJ_RELEASE(schedule);
-      free(tmpbuf);
+      NBC_Tmpbuf_release(tmpbuf);
       return res;
     }
   }
@@ -342,14 +342,14 @@ static int nbc_reduce_scatter_inter_init (const void* sendbuf, void* recvbuf, om
   res = NBC_Sched_commit (schedule);
   if (OPAL_UNLIKELY(OMPI_SUCCESS != res)) {
     OBJ_RELEASE(schedule);
-    free(tmpbuf);
+    NBC_Tmpbuf_release(tmpbuf);
     return res;
   }
 
   res = NBC_Schedule_request(schedule, comm, libnbc_module, persistent, request, tmpbuf);
   if (OPAL_UNLIKELY(OMPI_SUCCESS != res)) {
     OBJ_RELEASE(schedule);
-    free(tmpbuf);
+    NBC_Tmpbuf_release(tmpbuf);
     return res;
   }
 

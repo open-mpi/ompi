@@ -76,14 +76,14 @@ static int nbc_scan_init(const void* sendbuf, void* recvbuf, size_t count, MPI_D
     if (libnbc_iscan_algorithm == 2) {
         alg = NBC_SCAN_RDBL;
         ptrdiff_t span_align = OPAL_ALIGN(span, datatype->super.align, ptrdiff_t);
-        tmpbuf = malloc(span_align + span);
+        tmpbuf = NBC_Tmpbuf_get(persistent, span_align + span);
         if (NULL == tmpbuf) { return OMPI_ERR_OUT_OF_RESOURCE; }
         tmpbuf1 = (void *)(-gap);
         tmpbuf2 = (char *)(span_align) - gap;
     } else {
         alg = NBC_SCAN_LINEAR;
         if (rank > 0) {
-            tmpbuf = malloc(span);
+            tmpbuf = NBC_Tmpbuf_get(persistent, span);
             if (NULL == tmpbuf) { return OMPI_ERR_OUT_OF_RESOURCE; }
         }
     }
@@ -102,7 +102,7 @@ static int nbc_scan_init(const void* sendbuf, void* recvbuf, size_t count, MPI_D
 #endif
     schedule = OBJ_NEW(NBC_Schedule);
     if (OPAL_UNLIKELY(NULL == schedule)) {
-        free(tmpbuf);
+        NBC_Tmpbuf_release(tmpbuf);
         return OMPI_ERR_OUT_OF_RESOURCE;
     }
 
@@ -115,14 +115,14 @@ static int nbc_scan_init(const void* sendbuf, void* recvbuf, size_t count, MPI_D
     }
     if (OPAL_UNLIKELY(OMPI_SUCCESS != res)) {
         OBJ_RELEASE(schedule);
-        free(tmpbuf);
+        NBC_Tmpbuf_release(tmpbuf);
         return res;
     }
 
     res = NBC_Sched_commit(schedule);
     if (OPAL_UNLIKELY(OMPI_SUCCESS != res)) {
         OBJ_RELEASE(schedule);
-        free(tmpbuf);
+        NBC_Tmpbuf_release(tmpbuf);
         return res;
     }
 
@@ -160,7 +160,7 @@ static int nbc_scan_init(const void* sendbuf, void* recvbuf, size_t count, MPI_D
     res = NBC_Schedule_request(schedule, comm, libnbc_module, persistent, request, tmpbuf);
     if (OPAL_UNLIKELY(OMPI_SUCCESS != res)) {
         OBJ_RELEASE(schedule);
-        free(tmpbuf);
+        NBC_Tmpbuf_release(tmpbuf);
         return res;
     }
 

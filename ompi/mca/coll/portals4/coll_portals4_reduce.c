@@ -20,6 +20,7 @@
 #include "ompi/datatype/ompi_datatype.h"
 #include "ompi/datatype/ompi_datatype_internal.h"
 #include "ompi/mca/coll/base/base.h"
+#include "ompi/mca/coll/base/coll_base_util.h"
 #include "ompi/mca/coll/coll.h"
 #include "ompi/mca/pml/pml.h"
 #include "ompi/op/op.h"
@@ -114,7 +115,7 @@ reduce_kary_tree_top(const void *sendbuf, void *recvbuf, size_t count,
 
         /* warning : all the operations will be executed on the recvbuf */
         if (rank != root) {
-            request->u.reduce.free_buffer = malloc(length);
+            request->u.reduce.free_buffer = ompi_coll_base_scratch_get(OMPI_COLL_BASE_SCRATCH_HOST, length);
             if (NULL == request->u.reduce.free_buffer) {
                 return OMPI_ERR_OUT_OF_RESOURCE;
             }
@@ -363,7 +364,7 @@ reduce_kary_tree_bottom(ompi_coll_portals4_request_t *request)
         if (PTL_OK != ret) { ret = OMPI_ERROR; line = __LINE__; goto err_hdlr; }
 
         if (request->u.reduce.free_buffer) {
-            free(request->u.reduce.free_buffer);
+            ompi_coll_base_scratch_release(OMPI_COLL_BASE_SCRATCH_HOST, request->u.reduce.free_buffer);
         }
     }
     return (OMPI_SUCCESS);

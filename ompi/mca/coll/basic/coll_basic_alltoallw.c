@@ -35,6 +35,7 @@
 #include "opal/datatype/opal_convertor_internal.h"
 #include "ompi/mca/coll/coll.h"
 #include "ompi/mca/coll/base/coll_tags.h"
+#include "ompi/mca/coll/base/coll_base_util.h"
 #include "ompi/mca/pml/pml.h"
 
 /*
@@ -85,7 +86,7 @@ mca_coll_basic_alltoallw_intra_inplace(const void *rbuf, ompi_count_array_t rcou
     }
 
     /* Allocate a temporary buffer */
-    tmp_buffer = calloc (max_size, 1);
+    tmp_buffer = ompi_coll_base_scratch_get(OMPI_COLL_BASE_SCRATCH_HOST, max_size);
     if (NULL == tmp_buffer) {
         return OMPI_ERR_OUT_OF_RESOURCE;
     }
@@ -151,7 +152,7 @@ mca_coll_basic_alltoallw_intra_inplace(const void *rbuf, ompi_count_array_t rcou
 
  error_hndl:
     /* Free the temporary buffer */
-    free (tmp_buffer);
+    ompi_coll_base_scratch_release(OMPI_COLL_BASE_SCRATCH_HOST, tmp_buffer);
 
     /* All done */
 

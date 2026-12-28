@@ -311,7 +311,7 @@ static inline void NBC_Free (NBC_Handle* handle) {
   /* problems with schedule cache here, see comment (TODO) in
    * nbc_internal.h */
   if (NULL != handle->tmpbuf) {
-    free((void*)handle->tmpbuf);
+    NBC_Tmpbuf_release((void*)handle->tmpbuf);
     handle->tmpbuf = NULL;
   }
 }
@@ -705,7 +705,7 @@ int NBC_Schedule_request(NBC_Schedule *schedule, ompi_communicator_t *comm,
     (void)ompi_coll_base_nbc_reserve_tags(comm, 1);
 
     OBJ_RELEASE(schedule);
-    free(tmpbuf);
+    NBC_Tmpbuf_release(tmpbuf);
 
     return OMPI_SUCCESS;
   }

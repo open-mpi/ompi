@@ -26,6 +26,7 @@
 
 #include "ompi_config.h"
 #include "coll_basic.h"
+#include "ompi/mca/coll/base/coll_base_util.h"
 
 #include <stdio.h>
 #include <errno.h>
@@ -107,7 +108,7 @@ mca_coll_basic_reduce_scatter_block_inter(const void *sbuf, void *rbuf, size_t r
     if (rank == root) {
         span = opal_datatype_span(&dtype->super, totalcounts, &gap);
 
-        tmpbuf = (char *) malloc(2*span);
+        tmpbuf = (char *) ompi_coll_base_scratch_get(OMPI_COLL_BASE_SCRATCH_HOST, 2*span);
         if (NULL == tmpbuf) {
             return OMPI_ERR_OUT_OF_RESOURCE;
         }
@@ -173,7 +174,7 @@ mca_coll_basic_reduce_scatter_block_inter(const void *sbuf, void *rbuf, size_t r
 
   exit:
     if (NULL != tmpbuf) {
-        free(tmpbuf);
+        ompi_coll_base_scratch_release(OMPI_COLL_BASE_SCRATCH_HOST, tmpbuf);
     }
 
     return err;

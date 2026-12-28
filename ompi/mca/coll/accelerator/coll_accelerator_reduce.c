@@ -21,6 +21,7 @@
 #include <stdio.h>
 
 #include "ompi/op/op.h"
+#include "ompi/mca/coll/base/coll_base_util.h"
 #include "opal/datatype/opal_convertor.h"
 
 /*
@@ -113,7 +114,7 @@ mca_coll_accelerator_reduce_local(const void *sbuf, void *rbuf, size_t count,
     }
 
     if ((MPI_IN_PLACE != sbuf) && (rc > 0)) {
-        sbuf1 = (char*)malloc(bufsize);
+        sbuf1 = (char*)ompi_coll_base_scratch_get(OMPI_COLL_BASE_SCRATCH_HOST, bufsize);
         if (NULL == sbuf1) {
             return OMPI_ERR_OUT_OF_RESOURCE;
         }
@@ -124,14 +125,14 @@ mca_coll_accelerator_reduce_local(const void *sbuf, void *rbuf, size_t count,
 
     rc = mca_coll_accelerator_check_buf(rbuf, &rbuf_dev);
     if (rc < 0) {
-        free(sbuf1);
+        ompi_coll_base_scratch_release(OMPI_COLL_BASE_SCRATCH_HOST, sbuf1);
         return rc;
     }
 
     if (rc > 0) {
-        rbuf1 = (char*)malloc(bufsize);
+        rbuf1 = (char*)ompi_coll_base_scratch_get(OMPI_COLL_BASE_SCRATCH_HOST, bufsize);
         if (NULL == rbuf1) {
-            if (NULL != sbuf1) free(sbuf1);
+            if (NULL != sbuf1) ompi_coll_base_scratch_release(OMPI_COLL_BASE_SCRATCH_HOST, sbuf1);
             return OMPI_ERR_OUT_OF_RESOURCE;
         }
         mca_coll_accelerator_memcpy(rbuf1, MCA_ACCELERATOR_NO_DEVICE_ID, rbuf, rbuf_dev, bufsize,
@@ -144,13 +145,13 @@ mca_coll_accelerator_reduce_local(const void *sbuf, void *rbuf, size_t count,
     rc = OMPI_SUCCESS;
 
     if (NULL != sbuf1) {
-        free(sbuf1);
+        ompi_coll_base_scratch_release(OMPI_COLL_BASE_SCRATCH_HOST, sbuf1);
     }
     if (NULL != rbuf1) {
         rbuf = rbuf2;
         mca_coll_accelerator_memcpy(rbuf, rbuf_dev, rbuf1, MCA_ACCELERATOR_NO_DEVICE_ID, bufsize,
                                     MCA_ACCELERATOR_TRANSFER_HTOD);
-        free(rbuf1);
+        ompi_coll_base_scratch_release(OMPI_COLL_BASE_SCRATCH_HOST, rbuf1);
     }
     return rc;
 }
