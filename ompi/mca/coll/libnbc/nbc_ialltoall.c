@@ -78,6 +78,11 @@ static int nbc_alltoall_init(const void* sendbuf, size_t sendcount, MPI_Datatype
   int dev_id;
 
   NBC_IN_PLACE(sendbuf, recvbuf, inplace);
+  if (inplace) {
+    /* sendcount and sendtype are not significant with MPI_IN_PLACE */
+    sendtype = recvtype;
+    sendcount = recvcount;
+  }
 
   rank = ompi_comm_rank (comm);
   p = ompi_comm_size (comm);
@@ -119,9 +124,12 @@ static int nbc_alltoall_init(const void* sendbuf, size_t sendcount, MPI_Datatype
   /* allocate temp buffer if we need one */
   if (alg == NBC_A2A_INPLACE) {
     span = opal_datatype_span(&recvtype->super, recvcount, &gap);
-    tmpbuf = malloc(span);
-    if (OPAL_UNLIKELY(NULL == tmpbuf)) {
-      return OMPI_ERR_OUT_OF_RESOURCE;
+    /* malloc(0) may return NULL; there is no data to copy then */
+    if (0 < span) {
+      tmpbuf = malloc(span);
+      if (OPAL_UNLIKELY(NULL == tmpbuf)) {
+        return OMPI_ERR_OUT_OF_RESOURCE;
+      }
     }
   } else if (alg == NBC_A2A_DISS) {
     /* persistent operation is not supported currently for this algorithm */

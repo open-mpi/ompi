@@ -128,18 +128,21 @@ PROTOTYPE ERROR_CLASS allgatherv(BUFFER_CONST sendbuf, COUNT sendcount, DATATYPE
 #endif
 
     /* Do we need to do anything?  Everyone had to give the same
-       signature, which means that everyone must have given a
-       sum(recvounts) > 0 if there's anything to do. */
+       signature, which means that everyone must receive some data if
+       there's anything to do.  Compare sizes in bytes, since processes may
+       describe the same data with different counts and datatypes. */
 
     if ( OMPI_COMM_IS_INTRA( comm) ) {
-	for (i = 0; i < ompi_comm_size(comm); ++i) {
-	    if (0 != recvcounts[i]) {
-		break;
-	    }
-	}
-	if (i >= ompi_comm_size(comm)) {
-	    return MPI_SUCCESS;
-	}
+        size_t recvtype_size;
+        ompi_datatype_type_size(recvtype, &recvtype_size);
+        for (i = 0; 0 < recvtype_size && i < ompi_comm_size(comm); ++i) {
+            if (0 != recvcounts[i]) {
+                break;
+            }
+        }
+        if (0 == recvtype_size || i >= ompi_comm_size(comm)) {
+            return MPI_SUCCESS;
+        }
     }
     /* There is no rule that can be applied for inter-communicators, since
        recvcount(s)=0 only indicates that the processes in the other group

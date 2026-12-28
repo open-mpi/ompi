@@ -266,9 +266,10 @@ int mca_coll_han_scatterv_intra(const void *sbuf, ompi_count_array_t scounts, om
         /* Up Iscatterv */
         OMPI_COUNT_ARRAY_INIT(&up_scounts_desc, up_scounts);
         OMPI_DISP_ARRAY_INIT(&up_displs_desc, up_displs);
+        /* The low scatterv delivers the data of the root */
         up_comm->c_coll->coll_iscatterv((const char *) reorder_sbuf,
                                         up_scounts_desc, up_displs_desc, sdtype,
-                                        rbuf, rcount, rdtype, root_up_rank, up_comm, &iscatterv_req,
+                                        MPI_IN_PLACE, rcount, rdtype, root_up_rank, up_comm, &iscatterv_req,
                                         up_comm->c_coll->coll_iscatterv_module);
 
         /* Low Scatterv */

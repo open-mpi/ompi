@@ -390,14 +390,11 @@ mca_coll_han_allgather_intra_dynamic(const void *sbuf, size_t scount,
     size_t dtype_size;
     int rank, verbosity = 0;
 
-    /* Compute configuration information for dynamic rules */
-    if( MPI_IN_PLACE != sbuf ) {
-        ompi_datatype_type_size(sdtype, &dtype_size);
-        dtype_size = dtype_size * scount;
-    } else {
-        ompi_datatype_type_size(rdtype, &dtype_size);
-        dtype_size = dtype_size * rcount;
-    }
+    /* Compute configuration information for dynamic rules, from the receive
+     * arguments, which are significant with MPI_IN_PLACE and give the same
+     * size on all ranks */
+    ompi_datatype_type_size(rdtype, &dtype_size);
+    dtype_size = dtype_size * rcount;
     sub_module = get_module(ALLGATHER,
                             dtype_size,
                             comm,
@@ -1539,14 +1536,11 @@ mca_coll_han_alltoall_intra_dynamic(const void *sbuf, size_t scount,
                                             han_module->previous_alltoall_module);
     }
 
-    /* Compute configuration information for dynamic rules */
-    if( MPI_IN_PLACE != rbuf ) {
-        ompi_datatype_type_size(rdtype, &dtype_size);
-        dtype_size = dtype_size * rcount;
-    } else {
-        ompi_datatype_type_size(sdtype, &dtype_size);
-        dtype_size = dtype_size * scount;
-    }
+    /* Compute configuration information for dynamic rules, from the receive
+     * arguments, which are significant with MPI_IN_PLACE and give the same
+     * size on all ranks */
+    ompi_datatype_type_size(rdtype, &dtype_size);
+    dtype_size = dtype_size * rcount;
 
     sub_module = get_module(ALLTOALL,
                             dtype_size,

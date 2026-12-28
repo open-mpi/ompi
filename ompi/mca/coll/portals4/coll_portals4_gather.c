@@ -562,15 +562,22 @@ ompi_coll_portals4_gather_intra_binomial_top(const void *sbuf, size_t scount, st
     ompi_datatype_get_true_extent(request->u.gather.pack_src_dtype,
                                   &request->u.gather.pack_src_true_lb,
                                   &request->u.gather.pack_src_true_extent);
-    request->u.gather.unpack_dst_buf   = rbuf;
-    request->u.gather.unpack_dst_count = rcount;
-    request->u.gather.unpack_dst_dtype = rdtype;
-    ompi_datatype_get_extent(request->u.gather.unpack_dst_dtype,
-                             &request->u.gather.unpack_dst_lb,
-                             &request->u.gather.unpack_dst_extent);
-    ompi_datatype_get_true_extent(request->u.gather.unpack_dst_dtype,
-                                  &request->u.gather.unpack_dst_true_lb,
-                                  &request->u.gather.unpack_dst_true_extent);
+    /* The receive arguments are significant only at the root */
+    if (root == request->u.gather.my_rank) {
+        request->u.gather.unpack_dst_buf   = rbuf;
+        request->u.gather.unpack_dst_count = rcount;
+        request->u.gather.unpack_dst_dtype = rdtype;
+        ompi_datatype_get_extent(request->u.gather.unpack_dst_dtype,
+                                 &request->u.gather.unpack_dst_lb,
+                                 &request->u.gather.unpack_dst_extent);
+        ompi_datatype_get_true_extent(request->u.gather.unpack_dst_dtype,
+                                      &request->u.gather.unpack_dst_true_lb,
+                                      &request->u.gather.unpack_dst_true_extent);
+    } else {
+        request->u.gather.unpack_dst_buf   = NULL;
+        request->u.gather.unpack_dst_count = 0;
+        request->u.gather.unpack_dst_dtype = MPI_DATATYPE_NULL;
+    }
 
     if ((root == request->u.gather.my_rank) && (sbuf == MPI_IN_PLACE)) {
         request->u.gather.pack_src_offset = request->u.gather.pack_src_extent * request->u.gather.pack_src_count * request->u.gather.my_rank;
@@ -855,15 +862,22 @@ ompi_coll_portals4_gather_intra_linear_top(const void *sbuf, size_t scount, stru
     ompi_datatype_get_true_extent(request->u.gather.pack_src_dtype,
                                   &request->u.gather.pack_src_true_lb,
                                   &request->u.gather.pack_src_true_extent);
-    request->u.gather.unpack_dst_buf   = rbuf;
-    request->u.gather.unpack_dst_count = rcount;
-    request->u.gather.unpack_dst_dtype = rdtype;
-    ompi_datatype_get_extent(request->u.gather.unpack_dst_dtype,
-                             &request->u.gather.unpack_dst_lb,
-                             &request->u.gather.unpack_dst_extent);
-    ompi_datatype_get_true_extent(request->u.gather.unpack_dst_dtype,
-                                  &request->u.gather.unpack_dst_true_lb,
-                                  &request->u.gather.unpack_dst_true_extent);
+    /* The receive arguments are significant only at the root */
+    if (root == request->u.gather.my_rank) {
+        request->u.gather.unpack_dst_buf   = rbuf;
+        request->u.gather.unpack_dst_count = rcount;
+        request->u.gather.unpack_dst_dtype = rdtype;
+        ompi_datatype_get_extent(request->u.gather.unpack_dst_dtype,
+                                 &request->u.gather.unpack_dst_lb,
+                                 &request->u.gather.unpack_dst_extent);
+        ompi_datatype_get_true_extent(request->u.gather.unpack_dst_dtype,
+                                      &request->u.gather.unpack_dst_true_lb,
+                                      &request->u.gather.unpack_dst_true_extent);
+    } else {
+        request->u.gather.unpack_dst_buf   = NULL;
+        request->u.gather.unpack_dst_count = 0;
+        request->u.gather.unpack_dst_dtype = MPI_DATATYPE_NULL;
+    }
 
     if ((root == request->u.gather.my_rank) && (sbuf == MPI_IN_PLACE)) {
         request->u.gather.pack_src_offset = request->u.gather.pack_src_extent * request->u.gather.pack_src_count * request->u.gather.my_rank;

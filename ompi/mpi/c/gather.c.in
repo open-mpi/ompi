@@ -60,7 +60,7 @@ PROTOTYPE ERROR_CLASS gather(BUFFER_CONST sendbuf, COUNT sendcount, DATATYPE sen
                 ompi_datatype_type_extent(recvtype, &ext);
                 if (MPI_IN_PLACE == sendbuf) {
                   memchecker_call(&opal_memchecker_base_isdefined,
-                                  (char *)(recvbuf)+rank*ext,
+                                  (char *)(recvbuf)+rank*recvcount*ext,
                                   recvcount, recvtype);
                 } else {
                     memchecker_datatype(sendtype);
@@ -180,15 +180,27 @@ PROTOTYPE ERROR_CLASS gather(BUFFER_CONST sendbuf, COUNT sendcount, DATATYPE sen
     }
 #endif
 
-    /* Do we need to do anything? */
-
-    if ((0 == sendcount && MPI_ROOT != root &&
-         (ompi_comm_rank(comm) != root ||
-          (ompi_comm_rank(comm) == root && MPI_IN_PLACE != sendbuf))) ||
-        (ompi_comm_rank(comm) == root && MPI_IN_PLACE == sendbuf &&
-         0 == recvcount) ||
-        (0 == recvcount && (MPI_ROOT == root || MPI_PROC_NULL == root))) {
-        return MPI_SUCCESS;
+    /* Do we need to do anything?  Everyone had to give the same
+       signature, so the root receives from each process as much data as
+       each process sends.  Compare sizes in bytes, from the arguments that
+       are significant on this process, since processes may describe the
+       same data with different counts and datatypes. */
+    {
+        size_t dsize;
+        if (MPI_PROC_NULL == root) {
+            return MPI_SUCCESS;
+        }
+        if (MPI_ROOT == root ||
+            (OMPI_COMM_IS_INTRA(comm) && ompi_comm_rank(comm) == root)) {
+            ompi_datatype_type_size(recvtype, &dsize);
+            dsize *= recvcount;
+        } else {
+            ompi_datatype_type_size(sendtype, &dsize);
+            dsize *= sendcount;
+        }
+        if (0 == dsize) {
+            return MPI_SUCCESS;
+        }
     }
     void* updated_recvbuf;
     if (OMPI_COMM_IS_INTRA(comm)) {

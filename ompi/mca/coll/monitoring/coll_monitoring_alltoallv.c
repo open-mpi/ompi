@@ -28,10 +28,12 @@ int mca_coll_monitoring_alltoallv(const void *sbuf, ompi_count_array_t scounts, 
     const int comm_size = ompi_comm_size(comm);
     const int my_rank = ompi_comm_rank(comm);
     int i, rank;
-    ompi_datatype_type_size(sdtype, &type_size);
+    /* the send arguments are not significant with MPI_IN_PLACE */
+    const bool in_place = (MPI_IN_PLACE == sbuf);
+    ompi_datatype_type_size(in_place ? rdtype : sdtype, &type_size);
     for( i = 0; i < comm_size; ++i ) {
         if( my_rank == i ) continue; /* No communication for self */
-        data_size = ompi_count_array_get(scounts, i) * type_size;
+        data_size = ompi_count_array_get(in_place ? rcounts : scounts, i) * type_size;
         /**
          * If this fails the destination is not part of my MPI_COM_WORLD
          * Lookup its name in the rank hashtable to get its MPI_COMM_WORLD rank
@@ -60,10 +62,12 @@ int mca_coll_monitoring_ialltoallv(const void *sbuf, ompi_count_array_t scounts,
     const int comm_size = ompi_comm_size(comm);
     const int my_rank = ompi_comm_rank(comm);
     int i, rank;
-    ompi_datatype_type_size(sdtype, &type_size);
+    /* the send arguments are not significant with MPI_IN_PLACE */
+    const bool in_place = (MPI_IN_PLACE == sbuf);
+    ompi_datatype_type_size(in_place ? rdtype : sdtype, &type_size);
     for( i = 0; i < comm_size; ++i ) {
         if( my_rank == i ) continue; /* No communication for self */
-        data_size = ompi_count_array_get(scounts, i) * type_size;
+        data_size = ompi_count_array_get(in_place ? rcounts : scounts, i) * type_size;
         /**
          * If this fails the destination is not part of my MPI_COM_WORLD
          * Lookup its name in the rank hashtable to get its MPI_COMM_WORLD rank

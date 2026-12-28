@@ -241,7 +241,8 @@ int mca_coll_han_gatherv_intra(const void *sbuf, size_t scount, struct ompi_data
         /* Up Gatherv */
         OMPI_COUNT_ARRAY_INIT(&up_rcounts_desc, up_rcounts);
         OMPI_DISP_ARRAY_INIT(&up_displs_desc, up_displs);
-        up_comm->c_coll->coll_gatherv(sbuf, 0, sdtype, tmp_rbuf, up_rcounts_desc, up_displs_desc, rdtype,
+        /* The data of the root is gathered by the low gatherv */
+        up_comm->c_coll->coll_gatherv(MPI_IN_PLACE, 0, sdtype, tmp_rbuf, up_rcounts_desc, up_displs_desc, rdtype,
                                       root_up_rank, up_comm, up_comm->c_coll->coll_gatherv_module);
 
         /* Use a temp buffer to reorder the output buffer if needed */

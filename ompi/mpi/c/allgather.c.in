@@ -101,26 +101,30 @@ PROTOTYPE ERROR_CLASS allgather(BUFFER_CONST sendbuf, COUNT sendcount, DATATYPE 
     }
 #endif
 
-    /* Do we need to do anything?  Everyone had to give the same send
-       signature, which means that everyone must have given a
-       sendcount > 0 if there's anything to send for the intra-communicator
-       case.  If we're doing IN_PLACE, however, check recvcount,
-       not sendcount. */
+    /* Do we need to do anything?  Everyone had to give the same
+       signature, so in the intra-communicator case the amount of data
+       received from each process, which is significant even with
+       MPI_IN_PLACE, is the same everywhere.  Compare sizes in bytes, since
+       processes may describe the same data with different counts and
+       datatypes. */
+    size_t recvtype_size;
+    ompi_datatype_type_size(recvtype, &recvtype_size);
     if ( OMPI_COMM_IS_INTRA(comm) ) {
-       if ((MPI_IN_PLACE != sendbuf && 0 == sendcount) ||
-            (0 == recvcount)) {
+        if (0 == recvcount * recvtype_size) {
             return MPI_SUCCESS;
-	   }
+        }
     }
     else if ( OMPI_COMM_IS_INTER(comm) ){
         /* for inter comunicators, the communication pattern
            need not be symmetric. Specifically, one group is
-	   allows to have sendcount=0, while the other has
-           a valid sendcount. Thus, the only way not to do
-           anything is if both sendcount and recvcount are zero. */
-	    if ( 0 == sendcount && 0 == recvcount ) {
-	        return MPI_SUCCESS;
-	    }
+           allowed to send nothing, while the other sends data.
+           Thus, the only way not to do anything is if this process
+           neither sends nor receives any data. */
+        size_t sendtype_size;
+        ompi_datatype_type_size(sendtype, &sendtype_size);
+        if (0 == sendcount * sendtype_size && 0 == recvcount * recvtype_size) {
+            return MPI_SUCCESS;
+        }
     }
 
     /* Invoke the coll component to perform the back-end operation */

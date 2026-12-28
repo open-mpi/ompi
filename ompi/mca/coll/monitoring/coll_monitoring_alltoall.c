@@ -26,8 +26,9 @@ int mca_coll_monitoring_alltoall(const void *sbuf, size_t scount, struct ompi_da
     const int comm_size = ompi_comm_size(comm);
     const int my_rank = ompi_comm_rank(comm);
     int i, rank;
-    ompi_datatype_type_size(sdtype, &type_size);
-    data_size = scount * type_size;
+    /* the send arguments are not significant with MPI_IN_PLACE */
+    ompi_datatype_type_size(rdtype, &type_size);
+    data_size = rcount * type_size;
     mca_common_monitoring_coll_a2a(data_size * (comm_size - 1), monitoring_module->data);
     for( i = 0; i < comm_size; ++i ) {
         if( my_rank == i ) continue; /* No communication for self */
@@ -55,8 +56,9 @@ int mca_coll_monitoring_ialltoall(const void *sbuf, size_t scount,
     const int comm_size = ompi_comm_size(comm);
     const int my_rank = ompi_comm_rank(comm);
     int i, rank;
-    ompi_datatype_type_size(sdtype, &type_size);
-    data_size = scount * type_size;
+    /* the send arguments are not significant with MPI_IN_PLACE */
+    ompi_datatype_type_size(rdtype, &type_size);
+    data_size = rcount * type_size;
     mca_common_monitoring_coll_a2a(data_size * (comm_size - 1), monitoring_module->data);
     for( i = 0; i < comm_size; ++i ) {
         if( my_rank == i ) continue; /* No communication for self */

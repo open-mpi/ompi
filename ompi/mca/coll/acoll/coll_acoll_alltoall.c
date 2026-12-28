@@ -23,9 +23,7 @@
 #include "coll_acoll_utils.h"
 
 static void mca_coll_acoll_get_split_factor_and_base_algo
-                            (size_t scount, struct ompi_datatype_t *sdtype,
-                             size_t rcount, struct ompi_datatype_t *rdtype,
-                             bool is_inplace,
+                            (size_t rcount, struct ompi_datatype_t *rdtype,
                              struct ompi_communicator_t *comm,
                              bool* sync_enable,
                              int* split_factor)
@@ -38,13 +36,10 @@ static void mca_coll_acoll_get_split_factor_and_base_algo
 
     int comm_size = ompi_comm_size(comm);
 
-    if (false == is_inplace) {
-        ompi_datatype_type_size(sdtype, &dsize);
-        total_dsize = dsize * (ptrdiff_t)scount;
-    } else {
-        ompi_datatype_type_size(rdtype, &dsize);
-        total_dsize = dsize * (ptrdiff_t)rcount;
-    }
+    /* Unlike the send arguments, these are significant with MPI_IN_PLACE and
+     * give the same size on all ranks. */
+    ompi_datatype_type_size(rdtype, &dsize);
+    total_dsize = dsize * rcount;
 
     if (comm_size <= 8) {
         if (total_dsize <= 128) {
@@ -455,10 +450,6 @@ int mca_coll_acoll_alltoall
     int size = ompi_comm_size(comm);
     int error = MPI_SUCCESS;
 
-    MPI_Aint rext, rlb;
-    error = ompi_datatype_get_extent (rdtype, &rlb, &rext);
-    if (MPI_SUCCESS != error) { return error; }
-
     mca_coll_acoll_module_t *acoll_module = (mca_coll_acoll_module_t *)module;
     coll_acoll_subcomms_t *subc = NULL;
 
@@ -485,7 +476,10 @@ int mca_coll_acoll_alltoall
     /* Derive upper bound on message size where this algorithm is applicable. */
     size_t dsize_thresh = mca_coll_acoll_get_msg_thresh(subc, acoll_module);
 
-    if (dsize_thresh < (rcount * rext)) {
+    /* The data of the last rank of an odd-sized communicator is sent from
+     * sbuf, which MPI_IN_PLACE does not provide. */
+    if ((dsize_thresh < (rcount * dsize)) ||
+        ((MPI_IN_PLACE == sbuf) && (0 != (size % 2)))) {
         return mca_coll_acoll_base_alltoall_dispatcher
                         (sbuf, scount, sdtype,
                          rbuf, rcount, rdtype,
@@ -506,8 +500,7 @@ int mca_coll_acoll_alltoall
         }
     } else {
         mca_coll_acoll_get_split_factor_and_base_algo
-                    (scount, sdtype, rcount, rdtype,
-                     (MPI_IN_PLACE == sbuf), comm,
+                    (rcount, rdtype, comm,
                      &sync_enable, &grp_split_f);
     }
 

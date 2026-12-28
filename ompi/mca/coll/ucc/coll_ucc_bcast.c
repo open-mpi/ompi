@@ -17,7 +17,8 @@ mca_coll_ucc_bcast_init_common(void *buf, size_t count, struct ompi_datatype_t *
                                ucc_coll_req_h *req,
                                mca_coll_ucc_req_t *coll_req)
 {
-    ucc_datatype_t         ucc_dt     = ompi_dtype_to_ucc_dtype(dtype);
+    size_t ucc_count;
+    ucc_datatype_t ucc_dt = mca_coll_ucc_data_dtype(dtype, count, &ucc_count, &buf);
     uint64_t flags = 0;
 
     if (COLL_UCC_DT_UNSUPPORTED == ucc_dt) {
@@ -34,7 +35,7 @@ mca_coll_ucc_bcast_init_common(void *buf, size_t count, struct ompi_datatype_t *
         .root = root,
         .src.info = {
             .buffer   = buf,
-            .count    = count,
+            .count    = ucc_count,
             .datatype = ucc_dt,
             .mem_type = UCC_MEMORY_TYPE_UNKNOWN
         }

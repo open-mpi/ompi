@@ -23,11 +23,13 @@ mca_coll_ucc_allgatherv_init_common(const void *sbuf, size_t scount,
 {
     ucc_datatype_t ucc_sdt = UCC_DT_INT8, ucc_rdt = UCC_DT_INT8;
     bool is_inplace = (MPI_IN_PLACE == sbuf);
+    void *ucc_sbuf = (void *) sbuf;
+    size_t ucc_scount = scount;
     uint64_t flags = 0;
 
     ucc_rdt = ompi_dtype_to_ucc_dtype(rdtype);
     if (!is_inplace) {
-        ucc_sdt = ompi_dtype_to_ucc_dtype(sdtype);
+        ucc_sdt = mca_coll_ucc_data_dtype(sdtype, scount, &ucc_scount, &ucc_sbuf);
     }
 
     if (COLL_UCC_DT_UNSUPPORTED == ucc_sdt ||
@@ -48,8 +50,8 @@ mca_coll_ucc_allgatherv_init_common(const void *sbuf, size_t scount,
         .flags     = flags,
         .coll_type = UCC_COLL_TYPE_ALLGATHERV,
         .src.info = {
-            .buffer        = (void*)sbuf,
-            .count         = scount,
+            .buffer        = ucc_sbuf,
+            .count         = ucc_scount,
             .datatype      = ucc_sdt,
             .mem_type      = UCC_MEMORY_TYPE_UNKNOWN
         },

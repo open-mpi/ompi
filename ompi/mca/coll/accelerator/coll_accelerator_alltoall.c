@@ -43,12 +43,19 @@ mca_coll_accelerator_alltoall(const void *sbuf, size_t scount,
     int rc;
     int comm_size = ompi_comm_size(comm);
 
-    sbufsize = opal_datatype_span(&sdtype->super, scount, &sgap);
-    rc = mca_coll_accelerator_check_buf((void *)sbuf, &sbuf_dev);
-    if (rc < 0) {
-        return rc;
+    if (MPI_IN_PLACE != sbuf) {
+        sbufsize = opal_datatype_span(&sdtype->super, scount, &sgap);
+        rc = mca_coll_accelerator_check_buf((void *)sbuf, &sbuf_dev);
+        if (rc < 0) {
+            return rc;
+        }
+    } else {
+        /* The send arguments are not significant: the receive arguments
+         * describe the same amount of data. */
+        sbufsize = opal_datatype_span(&rdtype->super, rcount, &sgap);
+        rc = 0;
     }
-    if ((MPI_IN_PLACE != sbuf) && (rc > 0) &&
+    if ((rc > 0) &&
         (sbufsize <= (size_t)mca_coll_accelerator_alltoall_thresh)) {
         sbuf1 = (char*)mca_coll_accelerator_get_host_buf(module, 0, sbufsize * comm_size);
         if (NULL == sbuf1) {

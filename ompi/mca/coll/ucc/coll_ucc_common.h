@@ -16,14 +16,17 @@
 #include "coll_ucc_dtypes.h"
 
 /*
- * A collective UCC declined to start may safely run on the previous module:
- * every rank evaluates the same arguments against the same team, so either all
- * of them fall back or none of them do.
- *
- * The rooted collectives weaken that: the root also tests datatypes the other
- * ranks do not have, so it can decline alone and hang the job the same way.
- * Nothing here can detect it -- deciding together would require the peers'
- * datatypes, which are not available -- so it remains a known limitation.
+ * A collective UCC declined to start may safely run on the previous module
+ * only if all ranks decline it.  The decision depends on the datatypes, and
+ * ranks may describe the same data with different ones, or only see some of
+ * them, as the root of a rooted collective does.  The collectives that only
+ * move data therefore give UCC any contiguous data as bytes (see
+ * mca_coll_ucc_data_dtype()), so that their decision does not depend on how
+ * each rank describes it.  A rank whose data is not contiguous, or that uses
+ * a derived datatype with an array of counts, still declines alone and hangs
+ * the job.  Nothing here can detect it -- deciding together would require the
+ * peers' datatypes, which are not available -- so it remains a known
+ * limitation.
  *
  * A collective that failed once it was posted may not. Only the ranks that
  * observed the failure would change module, while the rest stay in UCC waiting
