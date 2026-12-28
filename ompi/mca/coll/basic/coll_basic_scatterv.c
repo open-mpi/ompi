@@ -28,9 +28,23 @@
 #include "ompi/datatype/ompi_datatype.h"
 #include "ompi/mca/coll/coll.h"
 #include "ompi/mca/coll/base/coll_tags.h"
+#include "ompi/mca/coll/base/coll_base_functions.h"
 #include "ompi/mca/pml/pml.h"
 #include "coll_basic.h"
 
+
+/* Wait for one send of the root and free its request, which ompi_request_wait() leaves
+ * allocated when the send failed. */
+static int scatterv_wait_send(ompi_request_t **req)
+{
+    int err = ompi_request_wait(req, MPI_STATUS_IGNORE);
+
+    if (MPI_SUCCESS != err && MPI_REQUEST_NULL != *req) {
+        (void) ompi_request_free(req);
+    }
+    *req = MPI_REQUEST_NULL;
+    return err;
+}
 
 /*
  *	scatterv_intra
@@ -47,10 +61,11 @@ mca_coll_basic_scatterv_intra(const void *sbuf, ompi_count_array_t scounts,
                               struct ompi_communicator_t *comm,
                               mca_coll_base_module_t *module)
 {
-    int i, rank, size, err;
+    int i, rank, size, err, max_reqs, posted = 0, completed = 0;
     char *ptmp;
     ptrdiff_t lb, extent;
     size_t sdsize;
+    ompi_request_t **reqs;
 
     /* Initialize */
 
@@ -84,36 +99,63 @@ mca_coll_basic_scatterv_intra(const void *sbuf, ompi_count_array_t scounts,
         return OMPI_ERROR;
     }
 
+    /* Start the sends before waiting for them: a blocking send of a rendezvous message waits
+     * for its receiver, and the receivers after it would wait in turn. At most max_reqs are in
+     * flight, in a circular array: send number n is in reqs[n % max_reqs], and the sends
+     * numbered completed to posted - 1 are the ones in flight. */
+    max_reqs = mca_coll_basic_scatterv_max_requests;
+    if (0 >= max_reqs || size < max_reqs) {
+        max_reqs = size;
+    }
+    reqs = ompi_coll_base_comm_get_reqs(module->base_data, max_reqs);
+    if (NULL == reqs) {
+        return OMPI_ERR_OUT_OF_RESOURCE;
+    }
     for (i = 0; i < size; ++i) {
+        /* Only send if there is something to send */
+        if (i == rank || 0 == ompi_count_array_get(scounts, i)) {
+            continue;
+        }
+        if (posted - completed == max_reqs) {
+            err = scatterv_wait_send(&reqs[completed++ % max_reqs]);
+            if (MPI_SUCCESS != err) {
+                break;
+            }
+        }
         ptmp = ((char *) sbuf) + (extent * ompi_disp_array_get(disps, i));
+        err = MCA_PML_CALL(isend(ptmp, ompi_count_array_get(scounts, i), sdtype, i,
+                                 MCA_COLL_BASE_TAG_SCATTERV,
+                                 MCA_PML_BASE_SEND_STANDARD, comm, &reqs[posted % max_reqs]));
+        if (MPI_SUCCESS != err) {
+            /* The PML may have set the request even so, but it was not started and may never
+             * complete, so it is not counted as posted and not waited for. */
+            reqs[posted % max_reqs] = MPI_REQUEST_NULL;
+            break;
+        }
+        ++posted;
+    }
 
-        /* simple optimization */
+    /* simple optimization or a local operation */
+    if (MPI_SUCCESS == err && ompi_count_array_get(scounts, rank) > 0 && MPI_IN_PLACE != rbuf) {
+        ptmp = ((char *) sbuf) + (extent * ompi_disp_array_get(disps, rank));
+        err = ompi_datatype_sndrcv(ptmp, ompi_count_array_get(scounts, rank), sdtype, rbuf, rcount,
+                                   rdtype);
+    }
 
-        if (i == rank) {
-            /* simple optimization or a local operation */
-            if (ompi_count_array_get(scounts, i) > 0 && MPI_IN_PLACE != rbuf) {
-                err = ompi_datatype_sndrcv(ptmp, ompi_count_array_get(scounts, i), sdtype, rbuf, rcount,
-                                      rdtype);
-                if (MPI_SUCCESS != err) {
-                    return err;
-                }
-            }
-        } else {
-            /* Only send if there is something to send */
-            if (ompi_count_array_get(scounts, i) > 0) {
-                err = MCA_PML_CALL(send(ptmp, ompi_count_array_get(scounts, i), sdtype, i,
-                                        MCA_COLL_BASE_TAG_SCATTERV,
-                                        MCA_PML_BASE_SEND_STANDARD, comm));
-                if (MPI_SUCCESS != err) {
-                    return err;
-                }
-            }
+    /* Complete every posted send, also after an error: they read sbuf, which belongs to the
+     * caller again once this returns. They are waited for one by one because
+     * ompi_request_wait_all() can return with some still pending when one of them fails. The
+     * first error is the one returned. */
+    while (completed < posted) {
+        int rc = scatterv_wait_send(&reqs[completed++ % max_reqs]);
+        if (MPI_SUCCESS == err) {
+            err = rc;
         }
     }
 
     /* All done */
 
-    return MPI_SUCCESS;
+    return err;
 }
 
 

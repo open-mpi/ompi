@@ -45,6 +45,7 @@ BEGIN_C_DECLS
         mca_coll_basic_component;
     extern int mca_coll_basic_priority;
     extern int mca_coll_basic_crossover;
+    extern int mca_coll_basic_scatterv_max_requests;
 
     /* API functions */
 
