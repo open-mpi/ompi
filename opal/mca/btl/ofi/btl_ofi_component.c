@@ -192,7 +192,7 @@ static int validate_info(struct fi_info *info, uint64_t required_caps, char **in
         return OPAL_ERROR;
     }
 
-    if (!(info->tx_attr->op_flags | FI_DELIVERY_COMPLETE)) {
+    if (!(info->tx_attr->op_flags & FI_DELIVERY_COMPLETE)) {
         BTL_VERBOSE(("the endpoint tx_ctx does not support FI_DELIVERY_COMPLETE"));
         return OPAL_ERROR;
     }
@@ -962,6 +962,13 @@ static int mca_btl_ofi_init_device(struct fi_info *info)
         BTL_VERBOSE(("%s failed fi_av_open with err=%s", domain_name, fi_strerror(-rc)));
         goto fail;
     }
+
+    /* The hints ask for FI_DELIVERY_COMPLETE so that only providers that
+     * support it are selected, but only put and non-fetching atomics need
+     * it: they are what MCA_BTL_FLAGS_RDMA_REMOTE_COMPLETION covers, and
+     * they request it per operation. Sends only promise local completion,
+     * so the endpoint default is the provider's transmit complete. */
+    ofi_info->tx_attr->op_flags &= ~FI_DELIVERY_COMPLETE;
 
     num_contexts_to_create = mca_btl_ofi_component.num_contexts_per_module;
 

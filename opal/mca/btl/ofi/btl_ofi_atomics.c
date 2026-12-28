@@ -133,10 +133,23 @@ int mca_btl_ofi_aop(struct mca_btl_base_module_t *btl, mca_btl_base_endpoint_t *
 
     remote_address = (remote_address - (uint64_t) remote_handle->base_addr);
 
-    rc = fi_atomic(ofi_context->tx_ctx, (void *) &comp->operand, 1, NULL, /* operand */
-                   btl_endpoint->peer_addr,                               /* remote addr */
-                   remote_address, remote_handle->rkey,                   /* remote buffer */
-                   fi_datatype, fi_op, &comp->comp_ctx);
+    struct fi_ioc ioc = {.addr = (void *) &comp->operand, .count = 1};
+    struct fi_rma_ioc rma_ioc = {.addr = remote_address, .count = 1, .key = remote_handle->rkey};
+    struct fi_msg_atomic msg = {.msg_iov = &ioc,
+                                .desc = NULL,
+                                .iov_count = 1,
+                                .addr = btl_endpoint->peer_addr,
+                                .rma_iov = &rma_ioc,
+                                .rma_iov_count = 1,
+                                .datatype = fi_datatype,
+                                .op = fi_op,
+                                .context = &comp->comp_ctx,
+                                .data = 0};
+
+    /* A non-fetching atomic returns nothing, so only delivery complete makes
+     * its completion mean it was applied at the target, as
+     * MCA_BTL_FLAGS_RDMA_REMOTE_COMPLETION promises. */
+    rc = fi_atomicmsg(ofi_context->tx_ctx, &msg, FI_COMPLETION | FI_DELIVERY_COMPLETE);
 
     if (rc == -FI_EAGAIN) {
         MCA_BTL_OFI_NUM_RDMA_DEC(ofi_btl);

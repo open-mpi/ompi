@@ -127,10 +127,22 @@ int mca_btl_ofi_put(mca_btl_base_module_t *btl, mca_btl_base_endpoint_t *endpoin
 
     remote_address = (remote_address - (uint64_t) remote_handle->base_addr);
 
-    /* Remote write data across the wire */
-    rc = fi_write(ofi_context->tx_ctx, local_address, size, /* payload */
-                  local_handle->desc, btl_endpoint->peer_addr, remote_address, remote_handle->rkey,
-                  &comp->comp_ctx); /* completion context */
+    struct iovec iov = {.iov_base = local_address, .iov_len = size};
+    void *desc = local_handle->desc;
+    struct fi_rma_iov rma_iov = {.addr = remote_address, .len = size, .key = remote_handle->rkey};
+    struct fi_msg_rma msg = {.msg_iov = &iov,
+                             .desc = &desc,
+                             .iov_count = 1,
+                             .addr = btl_endpoint->peer_addr,
+                             .rma_iov = &rma_iov,
+                             .rma_iov_count = 1,
+                             .context = &comp->comp_ctx,
+                             .data = 0};
+
+    /* Remote write data across the wire. Delivery complete makes the
+     * completion mean the data is at the target, as
+     * MCA_BTL_FLAGS_RDMA_REMOTE_COMPLETION promises. */
+    rc = fi_writemsg(ofi_context->tx_ctx, &msg, FI_COMPLETION | FI_DELIVERY_COMPLETE);
 
     if (-FI_EAGAIN == rc) {
         MCA_BTL_OFI_NUM_RDMA_DEC(ofi_btl);
