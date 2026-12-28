@@ -6,6 +6,7 @@
  * Copyright (c) 2021-2022 Cisco Systems, Inc.  All rights reserved
  * Copyright (c) 2022      Amazon.com, Inc. or its affiliates.
  *                         All Rights reserved.
+ * Copyright (c) 2026      Jeffrey M. Squyres.  All rights reserved.
  * $COPYRIGHT$
  *
  * Additional copyrights may follow
@@ -174,7 +175,10 @@ struct am_rdma_hdr_t {
             /** operation size (bytes) */
             uint8_t size;
 
-            uint8_t padding[2];
+            /** MCA_BTL_ATOMIC_FLAG_* flags for this operation */
+            uint8_t flags;
+
+            uint8_t padding[1];
 
             /** atomic operands */
             int64_t operand[2];
@@ -527,6 +531,7 @@ static inline int am_rdma_start(mca_btl_base_am_rdma_module_t *am_module, struct
         hdr->data.rdma.use_rdma = use_rdma;
     } else {
         hdr->data.atomic.op = op;
+        hdr->data.atomic.flags = (uint8_t) flags;
         hdr->data.atomic.operand[0] = operand1;
         hdr->data.atomic.operand[1] = operand2;
     }
@@ -850,8 +855,27 @@ static int am_rdma_progress(void)
 }
 
 
+/* Atomic min/max that compares 64-bit values as unsigned integers (the
+ * opal_atomic_fetch_min/max functions compare them as signed). */
+static int64_t am_rdma_fetch_unsigned_minmax_64(opal_atomic_int64_t *addr, int64_t value,
+                                                 mca_btl_base_atomic_op_t op)
+{
+    int64_t old = *addr;
+
+    while ((MCA_BTL_ATOMIC_MIN == op) ? ((uint64_t) value < (uint64_t) old)
+                                      : ((uint64_t) value > (uint64_t) old)) {
+        /* on failure, this updates old to the current value */
+        if (opal_atomic_compare_exchange_strong_64(addr, &old, value)) {
+            break;
+        }
+    }
+
+    return old;
+}
+
+
 static int am_rdma_atomic_64(int64_t *operand, opal_atomic_int64_t *addr,
-                             mca_btl_base_atomic_op_t op)
+                             mca_btl_base_atomic_op_t op, uint8_t flags)
 {
     int64_t result = 0;
 
@@ -872,10 +896,18 @@ static int am_rdma_atomic_64(int64_t *operand, opal_atomic_int64_t *addr,
         result = opal_atomic_swap_64(addr, *operand);
         break;
     case MCA_BTL_ATOMIC_MIN:
-        result = opal_atomic_fetch_min_64(addr, *operand);
+        if (flags & MCA_BTL_ATOMIC_FLAG_UNSIGNED) {
+            result = am_rdma_fetch_unsigned_minmax_64(addr, *operand, op);
+        } else {
+            result = opal_atomic_fetch_min_64(addr, *operand);
+        }
         break;
     case MCA_BTL_ATOMIC_MAX:
-        result = opal_atomic_fetch_max_64(addr, *operand);
+        if (flags & MCA_BTL_ATOMIC_FLAG_UNSIGNED) {
+            result = am_rdma_fetch_unsigned_minmax_64(addr, *operand, op);
+        } else {
+            result = opal_atomic_fetch_max_64(addr, *operand);
+        }
         break;
     default:
         return OPAL_ERR_BAD_PARAM;
@@ -886,8 +918,27 @@ static int am_rdma_atomic_64(int64_t *operand, opal_atomic_int64_t *addr,
 }
 
 
+/* Atomic min/max that compares 32-bit values as unsigned integers (the
+ * opal_atomic_fetch_min/max functions compare them as signed). */
+static int32_t am_rdma_fetch_unsigned_minmax_32(opal_atomic_int32_t *addr, int32_t value,
+                                                 mca_btl_base_atomic_op_t op)
+{
+    int32_t old = *addr;
+
+    while ((MCA_BTL_ATOMIC_MIN == op) ? ((uint32_t) value < (uint32_t) old)
+                                      : ((uint32_t) value > (uint32_t) old)) {
+        /* on failure, this updates old to the current value */
+        if (opal_atomic_compare_exchange_strong_32(addr, &old, value)) {
+            break;
+        }
+    }
+
+    return old;
+}
+
+
 static int am_rdma_atomic_32(int32_t *operand, opal_atomic_int32_t *addr,
-                             mca_btl_base_atomic_op_t op)
+                             mca_btl_base_atomic_op_t op, uint8_t flags)
 {
     int32_t result = 0;
 
@@ -908,10 +959,18 @@ static int am_rdma_atomic_32(int32_t *operand, opal_atomic_int32_t *addr,
         result = opal_atomic_swap_32(addr, *operand);
         break;
     case MCA_BTL_ATOMIC_MIN:
-        result = opal_atomic_fetch_min_32(addr, *operand);
+        if (flags & MCA_BTL_ATOMIC_FLAG_UNSIGNED) {
+            result = am_rdma_fetch_unsigned_minmax_32(addr, *operand, op);
+        } else {
+            result = opal_atomic_fetch_min_32(addr, *operand);
+        }
         break;
     case MCA_BTL_ATOMIC_MAX:
-        result = opal_atomic_fetch_max_32(addr, *operand);
+        if (flags & MCA_BTL_ATOMIC_FLAG_UNSIGNED) {
+            result = am_rdma_fetch_unsigned_minmax_32(addr, *operand, op);
+        } else {
+            result = opal_atomic_fetch_max_32(addr, *operand);
+        }
         break;
     default:
         return OPAL_ERR_BAD_PARAM;
@@ -1014,6 +1073,7 @@ static void am_rdma_process_atomic(mca_btl_base_module_t *btl,
     const am_rdma_hdr_t *hdr = (am_rdma_hdr_t *) desc->des_segments[0]
                                              .seg_addr.pval;
     uint64_t atomic_response = hdr->data.atomic.operand[0];
+    int ret = OPAL_SUCCESS;
 
     if (4 != hdr->data.atomic.size && 8 != hdr->data.atomic.size) {
         BTL_ERROR(("Unexpected atomic operation size: %hu", hdr->data.atomic.size));
@@ -1029,15 +1089,20 @@ static void am_rdma_process_atomic(mca_btl_base_module_t *btl,
     case MCA_BTL_BASE_AM_ATOMIC:
         if (4 == hdr->data.atomic.size) {
             int32_t tmp = (int32_t) atomic_response;
-            am_rdma_atomic_32(&tmp, (opal_atomic_int32_t *) hdr->target_address,
-                              hdr->data.atomic.op);
-            atomic_response = tmp;
+            ret = am_rdma_atomic_32(&tmp, (opal_atomic_int32_t *) hdr->target_address,
+                                    hdr->data.atomic.op, hdr->data.atomic.flags);
+            /* the response is the first 4 bytes, on any endianness */
+            memcpy(&atomic_response, &tmp, sizeof(tmp));
         } else if (8 == hdr->data.atomic.size) {
             int64_t tmp = (int64_t) atomic_response;
-            am_rdma_atomic_64(&tmp,
-                              (opal_atomic_int64_t *) hdr->target_address,
-                              hdr->data.atomic.op);
+            ret = am_rdma_atomic_64(&tmp,
+                                    (opal_atomic_int64_t *) hdr->target_address,
+                                    hdr->data.atomic.op, hdr->data.atomic.flags);
             atomic_response = tmp;
+        }
+        if (OPAL_SUCCESS != ret) {
+            BTL_ERROR(("Unsupported atomic operation: 0x%x", (unsigned int) hdr->data.atomic.op));
+            abort();
         }
         break;
     case MCA_BTL_BASE_AM_CAS:
@@ -1045,7 +1110,7 @@ static void am_rdma_process_atomic(mca_btl_base_module_t *btl,
             int32_t tmp = (int32_t) atomic_response;
             opal_atomic_compare_exchange_strong_32((opal_atomic_int32_t *) hdr->target_address,
                                                    &tmp, (int32_t) hdr->data.atomic.operand[1]);
-            atomic_response = tmp;
+            memcpy(&atomic_response, &tmp, sizeof(tmp));
         } else if (8 == hdr->data.atomic.size) {
             int64_t tmp = (int64_t) atomic_response;
             opal_atomic_compare_exchange_strong_64((opal_atomic_int64_t *) hdr->target_address,
@@ -1059,7 +1124,7 @@ static void am_rdma_process_atomic(mca_btl_base_module_t *btl,
     }
 
     mca_btl_base_descriptor_t *descriptor = NULL;
-    int ret = am_rdma_respond(btl, desc->endpoint, &descriptor, &atomic_response, hdr);
+    ret = am_rdma_respond(btl, desc->endpoint, &descriptor, &atomic_response, hdr);
     if (OPAL_SUCCESS != ret) {
         am_rdma_queue_operation(btl, desc->endpoint, descriptor, atomic_response, hdr,
                                           NULL);
