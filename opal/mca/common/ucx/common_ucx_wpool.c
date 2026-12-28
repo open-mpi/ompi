@@ -8,6 +8,7 @@
 #include "opal/mca/base/mca_base_var.h"
 #include "opal/mca/pmix/pmix-internal.h"
 #include "opal/memoryhooks/memory.h"
+#include "opal/util/minmax.h"
 #include "opal/util/proc.h"
 #include "opal/util/sys_limits.h"
 #include "opal/util/sys_limits.h"
@@ -38,7 +39,6 @@ opal_atomic_int64_t opal_common_ucx_ep_counts = 0;
 opal_atomic_int64_t opal_common_ucx_unpacked_rkey_counts = 0;
 
 static _ctx_record_t *_tlocal_add_ctx_rec(opal_common_ucx_ctx_t *ctx);
-static inline _ctx_record_t *_tlocal_get_ctx_rec(opal_tsd_tracked_key_t tls_key);
 static void _tlocal_ctx_rec_cleanup(_ctx_record_t *ctx_rec);
 static void _tlocal_mem_rec_cleanup(_mem_record_t *mem_rec);
 static void _ctx_rec_destructor(void *arg);
@@ -136,6 +136,189 @@ static void _winfo_destructor(opal_common_ucx_winfo_t *winfo)
 }
 
 /* -----------------------------------------------------------------------------
+ * Thread-local storage management functionality
+ *----------------------------------------------------------------------------*/
+
+/* Protects the tables of all pools and the tls_* fields of a pool. It is static
+ * because an exiting thread can get here after its pool was finalized. */
+static opal_mutex_t _tls_mutex = OPAL_MUTEX_STATIC_INIT;
+static opal_common_ucx_tls_table_t *_tls_tables = NULL;
+
+/* The place of a table in the list, a pointer to NULL if it is not there */
+static opal_common_ucx_tls_table_t **_tls_table_find(opal_common_ucx_tls_table_t *table)
+{
+    opal_common_ucx_tls_table_t **link = &_tls_tables;
+
+    while (NULL != *link && table != *link) {
+        link = &(*link)->next;
+    }
+    return link;
+}
+
+/* Take the next record, from slot *next on, that belongs to a live key with this
+ * destructor */
+static opal_common_ucx_tls_key_t *_tls_table_take(opal_common_ucx_tls_table_t *table,
+                                                  opal_tsd_destructor_t destructor, int *next,
+                                                  void **record)
+{
+    while (*next < table->size) {
+        int i = (*next)++;
+        opal_common_ucx_tls_slot_t *slot = &table->slots[i];
+        opal_common_ucx_tls_key_t *key;
+
+        key = (opal_common_ucx_tls_key_t *) opal_pointer_array_get_item(&table->wpool->tls_keys, i);
+        if (NULL != key && key->serial == slot->serial && key->destructor == destructor) {
+            slot->serial = 0;
+            *record = slot->record;
+            return key;
+        }
+    }
+    return NULL;
+}
+
+/* Destructor of the native key, called when a thread exits */
+static void _tls_thread_exit(void *arg)
+{
+    opal_common_ucx_tls_table_t *table = (opal_common_ucx_tls_table_t *) arg;
+    opal_common_ucx_tls_table_t **link;
+    opal_common_ucx_tls_key_t *key;
+    void *record;
+    int next = 0;
+
+    opal_mutex_lock(&_tls_mutex);
+    /* If the table is not in the list, the pool was finalized in the meantime
+     * and has freed it */
+    if (NULL != *_tls_table_find(table)) {
+        /* Release the rkeys before the endpoints that they were unpacked from */
+        while (NULL != _tls_table_take(table, _mem_rec_destructor, &next, &record)) {
+            _mem_rec_destructor(record);
+        }
+        next = 0;
+    }
+    while (NULL != *(link = _tls_table_find(table))) {
+        key = _tls_table_take(table, _ctx_rec_destructor, &next, &record);
+        if (NULL == key) {
+            *link = table->next;
+            free(table->slots);
+            free(table);
+            break;
+        }
+        /* This flushes the worker, so do not block the other threads. Only the
+         * release of the same context has to wait. */
+        key->exiting++;
+        opal_mutex_unlock(&_tls_mutex);
+        _ctx_rec_destructor(record);
+        opal_mutex_lock(&_tls_mutex);
+        key->exiting--;
+    }
+    opal_mutex_unlock(&_tls_mutex);
+}
+
+static int _tls_init(opal_common_ucx_wpool_t *wpool)
+{
+    int rc = opal_tsd_key_create(&wpool->tls_native_key, _tls_thread_exit);
+    if (OPAL_SUCCESS != rc) {
+        MCA_COMMON_UCX_ERROR("Failed to create a thread-local storage key: %d", rc);
+        return rc;
+    }
+
+    OBJ_CONSTRUCT(&wpool->tls_keys, opal_pointer_array_t);
+    return OPAL_SUCCESS;
+}
+
+static void _tls_finalize(opal_common_ucx_wpool_t *wpool)
+{
+    opal_common_ucx_tls_table_t **link = &_tls_tables;
+
+    opal_tsd_key_delete(wpool->tls_native_key);
+
+    /* free the tables of the threads that are still running */
+    opal_mutex_lock(&_tls_mutex);
+    while (NULL != *link) {
+        opal_common_ucx_tls_table_t *table = *link;
+        if (wpool != table->wpool) {
+            link = &table->next;
+            continue;
+        }
+        *link = table->next;
+        free(table->slots);
+        free(table);
+    }
+    opal_mutex_unlock(&_tls_mutex);
+
+    OBJ_DESTRUCT(&wpool->tls_keys);
+}
+
+static int _tls_key_create(opal_common_ucx_wpool_t *wpool, opal_common_ucx_tls_key_t *key,
+                           opal_tsd_destructor_t destructor)
+{
+    key->wpool = wpool;
+    key->destructor = destructor;
+    key->exiting = 0;
+
+    opal_mutex_lock(&_tls_mutex);
+    key->serial = ++wpool->tls_last_serial;
+    key->index = opal_pointer_array_add(&wpool->tls_keys, key);
+    opal_mutex_unlock(&_tls_mutex);
+
+    return (0 > key->index) ? OPAL_ERR_OUT_OF_RESOURCE : OPAL_SUCCESS;
+}
+
+/* After this call no exiting thread touches the records stored under the key.
+ * Returns with _tls_mutex locked. */
+static void _tls_key_destroy(opal_common_ucx_tls_key_t *key)
+{
+    opal_mutex_lock(&_tls_mutex);
+    while (0 < key->exiting) {
+        opal_mutex_unlock(&_tls_mutex);
+        opal_common_ucx_wpool_progress(key->wpool);
+        opal_mutex_lock(&_tls_mutex);
+    }
+    opal_pointer_array_set_item(&key->wpool->tls_keys, key->index, NULL);
+}
+
+static int _tls_set(opal_common_ucx_tls_key_t *key, void *record)
+{
+    opal_common_ucx_wpool_t *wpool = key->wpool;
+    opal_common_ucx_tls_table_t *table = NULL;
+
+    opal_tsd_get(wpool->tls_native_key, (void **) &table);
+    if (NULL == table) {
+        table = calloc(1, sizeof(*table));
+        if (NULL == table) {
+            return OPAL_ERR_OUT_OF_RESOURCE;
+        }
+        table->wpool = wpool;
+
+        int rc = opal_tsd_set(wpool->tls_native_key, table);
+        if (OPAL_SUCCESS != rc) {
+            free(table);
+            return rc;
+        }
+        opal_mutex_lock(&_tls_mutex);
+        table->next = _tls_tables;
+        _tls_tables = table;
+        opal_mutex_unlock(&_tls_mutex);
+    }
+
+    if (key->index >= table->size) {
+        int size = opal_max(key->index + 1, 2 * table->size);
+        opal_common_ucx_tls_slot_t *slots = realloc(table->slots, size * sizeof(*slots));
+        if (NULL == slots) {
+            return OPAL_ERR_OUT_OF_RESOURCE;
+        }
+        /* no key has the serial 0 */
+        memset(slots + table->size, 0, (size - table->size) * sizeof(*slots));
+        table->slots = slots;
+        table->size = size;
+    }
+
+    table->slots[key->index].serial = key->serial;
+    table->slots[key->index].record = record;
+    return OPAL_SUCCESS;
+}
+
+/* -----------------------------------------------------------------------------
  * Worker Pool management functionality
  *----------------------------------------------------------------------------*/
 
@@ -165,6 +348,14 @@ OPAL_DECLSPEC int opal_common_ucx_wpool_init(opal_common_ucx_wpool_t *wpool)
     wpool->refcnt++;
 
     if (1 < wpool->refcnt) {
+        return rc;
+    }
+
+    rc = _tls_init(wpool);
+    if (OPAL_SUCCESS != rc) {
+        ucp_cleanup(wpool->ucp_ctx);
+        wpool->ucp_ctx = NULL;
+        wpool->refcnt--;
         return rc;
     }
 
@@ -209,6 +400,7 @@ err_get_addr:
 err_worker_create:
     OBJ_DESTRUCT(&wpool->idle_workers);
     OBJ_DESTRUCT(&wpool->active_workers);
+    _tls_finalize(wpool);
     ucp_cleanup(wpool->ucp_ctx);
     return rc;
 }
@@ -239,6 +431,8 @@ void opal_common_ucx_wpool_finalize(opal_common_ucx_wpool_t *wpool)
     if (wpool->refcnt > 0) {
         return;
     }
+
+    _tls_finalize(wpool);
 
     /* Release the address here. recv worker will be released
      * below along with other idle workers */
@@ -404,8 +598,12 @@ OPAL_DECLSPEC int opal_common_ucx_wpctx_create(opal_common_ucx_wpool_t *wpool, i
         goto error;
     }
 
-    OBJ_CONSTRUCT(&ctx->tls_key, opal_tsd_tracked_key_t);
-    opal_tsd_tracked_key_set_destructor(&ctx->tls_key, _ctx_rec_destructor);
+    ret = _tls_key_create(wpool, &ctx->tls_key, _ctx_rec_destructor);
+    if (OPAL_SUCCESS != ret) {
+        free(ctx->recv_worker_addrs);
+        free(ctx->recv_worker_displs);
+        goto error;
+    }
 
     (*ctx_ptr) = ctx;
     return ret;
@@ -425,7 +623,8 @@ OPAL_DECLSPEC void opal_common_ucx_wpctx_release(opal_common_ucx_ctx_t *ctx)
      * is performed on the context that is being released */
 
     /* destroy key so that other threads don't invoke destructors */
-    OBJ_DESTRUCT(&ctx->tls_key);
+    _tls_key_destroy(&ctx->tls_key);
+    opal_mutex_unlock(&_tls_mutex);
 
     /* loop through list of records */
     OPAL_LIST_FOREACH_SAFE (ctx_rec, next, &ctx->ctx_records, _ctx_record_t) {
@@ -465,6 +664,12 @@ int opal_common_ucx_wpmem_create(opal_common_ucx_ctx_t *ctx, void **mem_base, si
     mem->skip_periodic_flush = false;
 
     OBJ_CONSTRUCT(&mem->mutex, opal_mutex_t);
+    OBJ_CONSTRUCT(&mem->mem_records, opal_list_t);
+
+    ret = _tls_key_create(ctx->wpool, &mem->tls_key, _mem_rec_destructor);
+    if (OPAL_SUCCESS != ret) {
+        goto error_tls_key;
+    }
 
     ret = _comm_ucx_wpmem_map(ctx->wpool, mem_base, mem_size, &mem->memh, mem_type);
     if (ret != OPAL_SUCCESS) {
@@ -486,8 +691,6 @@ int opal_common_ucx_wpmem_create(opal_common_ucx_ctx_t *ctx, void **mem_base, si
             goto error_rkey_pack;
         }
     }
-    OBJ_CONSTRUCT(&mem->tls_key, opal_tsd_tracked_key_t);
-    opal_tsd_tracked_key_set_destructor(&mem->tls_key, _mem_rec_destructor);
 
     (*mem_ptr) = mem;
     (*my_mem_addr) = rkey_addr;
@@ -498,6 +701,11 @@ int opal_common_ucx_wpmem_create(opal_common_ucx_ctx_t *ctx, void **mem_base, si
 error_rkey_pack:
     ucp_mem_unmap(ctx->wpool->ucp_ctx, mem->memh);
 error_mem_map:
+    _tls_key_destroy(&mem->tls_key);
+    opal_mutex_unlock(&_tls_mutex);
+error_tls_key:
+    OBJ_DESTRUCT(&mem->mem_records);
+    OBJ_DESTRUCT(&mem->mutex);
     free(mem);
     (*mem_ptr) = NULL;
     return ret;
@@ -555,29 +763,28 @@ error:
 
 void opal_common_ucx_wpmem_free(opal_common_ucx_wpmem_t *mem)
 {
+    _mem_record_t *mem_rec, *next;
+
     if (NULL == mem) {
         return;
     }
 
-    OBJ_DESTRUCT(&mem->tls_key);
+    /* destroy key so that other threads don't invoke destructors */
+    _tls_key_destroy(&mem->tls_key);
+
+    /* Still locked: a thread that exits now would close the endpoints */
+    OPAL_LIST_FOREACH_SAFE (mem_rec, next, &mem->mem_records, _mem_record_t) {
+        _tlocal_mem_rec_cleanup(mem_rec);
+    }
+    opal_mutex_unlock(&_tls_mutex);
 
     free(mem->mem_addrs);
     free(mem->mem_displs);
 
     ucp_mem_unmap(mem->ctx->wpool->ucp_ctx, mem->memh);
+    OBJ_DESTRUCT(&mem->mem_records);
+    OBJ_DESTRUCT(&mem->mutex);
     free(mem);
-}
-
-static inline _ctx_record_t *_tlocal_get_ctx_rec(opal_tsd_tracked_key_t tls_key)
-{
-    _ctx_record_t *ctx_rec = NULL;
-    int rc = opal_tsd_tracked_key_get(&tls_key, (void **) &ctx_rec);
-
-    if (OPAL_SUCCESS != rc) {
-        return NULL;
-    }
-
-    return ctx_rec;
 }
 
 static void _ctx_rec_destructor(void *arg)
@@ -606,13 +813,14 @@ static void _tlocal_ctx_rec_cleanup(_ctx_record_t *ctx_rec)
         return;
     }
 
-    /* Remove worker from active and return to idle list. */
-    _wpool_put_winfo(wpool, winfo);
-
-    /* Remove the context record from the ctx list. */
+    /* Remove the context record from the ctx list first: a flush of the
+     * context by another thread must not use a worker that was given back. */
     opal_mutex_lock(&ctx_rec->gctx->mutex);
     opal_list_remove_item(&ctx_rec->gctx->ctx_records, &ctx_rec->super);
     opal_mutex_unlock(&ctx_rec->gctx->mutex);
+
+    /* Remove worker from active and return to idle list. */
+    _wpool_put_winfo(wpool, winfo);
 
     OBJ_RELEASE(ctx_rec);
 
@@ -642,7 +850,7 @@ static _ctx_record_t *_tlocal_add_ctx_rec(opal_common_ucx_ctx_t *ctx)
     opal_mutex_unlock(&ctx->mutex);
 
     /* Add tls reference to record */
-    rc = opal_tsd_tracked_key_set(&ctx->tls_key, ctx_rec);
+    rc = _tls_set(&ctx->tls_key, ctx_rec);
     if (OPAL_SUCCESS != rc) {
         MCA_COMMON_UCX_ERROR("Failed to set ctx_rec tls key");
         goto error3;
@@ -712,6 +920,11 @@ static void _tlocal_mem_rec_cleanup(_mem_record_t *mem_rec)
     opal_mutex_unlock(&mem_rec->winfo->mutex);
     free(mem_rec->rkeys);
 
+    /* Remove the memory record from the wpmem list. */
+    opal_mutex_lock(&mem_rec->gmem->mutex);
+    opal_list_remove_item(&mem_rec->gmem->mem_records, &mem_rec->super);
+    opal_mutex_unlock(&mem_rec->gmem->mutex);
+
     OBJ_RELEASE(mem_rec);
 
     return;
@@ -730,10 +943,18 @@ static _mem_record_t *_tlocal_add_mem_rec(opal_common_ucx_wpmem_t *mem, _ctx_rec
     mem_rec->winfo = ctx_rec->winfo;
     mem_rec->rkeys = calloc(mem->ctx->comm_size, sizeof(*mem_rec->rkeys));
 
-    rc = opal_tsd_tracked_key_set(&mem->tls_key, mem_rec);
+    rc = _tls_set(&mem->tls_key, mem_rec);
     if (OPAL_SUCCESS != rc) {
+        MCA_COMMON_UCX_ERROR("Failed to set mem_rec tls key");
+        free(mem_rec->rkeys);
+        OBJ_RELEASE(mem_rec);
         return NULL;
     }
+
+    /* Add mem_rec to list */
+    opal_mutex_lock(&mem->mutex);
+    opal_list_append(&mem->mem_records, &mem_rec->super);
+    opal_mutex_unlock(&mem->mutex);
 
     return mem_rec;
 }
@@ -765,7 +986,7 @@ OPAL_DECLSPEC int opal_common_ucx_tlocal_fetch_spath(opal_common_ucx_wpmem_t *me
     ucp_ep_h ep;
     int rc = OPAL_SUCCESS;
 
-    ctx_rec = _tlocal_get_ctx_rec(mem->ctx->tls_key);
+    ctx_rec = (_ctx_record_t *) opal_common_ucx_tls_get(&mem->ctx->tls_key);
     if (OPAL_UNLIKELY(!ctx_rec)) {
         ctx_rec = _tlocal_add_ctx_rec(mem->ctx);
         if (NULL == ctx_rec) {
@@ -794,15 +1015,13 @@ OPAL_DECLSPEC int opal_common_ucx_tlocal_fetch_spath(opal_common_ucx_wpmem_t *me
     }
     ep = winfo->endpoints[target];
 
-
-    rc = opal_tsd_tracked_key_get(&mem->tls_key, (void **) &mem_rec);
-    if (OPAL_SUCCESS != rc) {
-        return rc;
-    }
-
+    mem_rec = (_mem_record_t *) opal_common_ucx_tls_get(&mem->tls_key);
     if (NULL == mem_rec) {
         /* Allocate a memory region info */
         mem_rec = _tlocal_add_mem_rec(mem, ctx_rec);
+        if (NULL == mem_rec) {
+            return OPAL_ERR_OUT_OF_RESOURCE;
+        }
     }
 
     /* Obtain the rkey */

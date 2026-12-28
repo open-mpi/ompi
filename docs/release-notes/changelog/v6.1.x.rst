@@ -177,6 +177,9 @@ Open MPI version v6.1.0
   uses MPI Sessions, or on a communicator that includes processes of
   another job (after ``MPI_Comm_spawn`` or ``MPI_Comm_connect``).
 
+- ``osc/ucx`` no longer crashes or fails when a process has more than about
+  340 windows open.
+
 - Using MPI tool information interface (MPI_T) control and
   performance variables no longer races with closing a component, or
   with a component freeing the data behind its performance variables,
