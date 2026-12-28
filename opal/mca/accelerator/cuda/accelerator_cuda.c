@@ -21,6 +21,7 @@
 #include "opal_config.h"
 
 #include <cuda.h>
+#include <pthread.h>
 
 #include "accelerator_cuda.h"
 #include "opal/mca/accelerator/base/base.h"
@@ -784,10 +785,16 @@ typedef struct {
 /* -1: not opened yet, 0: unavailable, 1: open. Written under the lock only; the unlocked
  * read in accelerator_cuda_gdr_copy() only short-cuts the 0 case, and every other value
  * takes the lock before anything else is looked at. */
-static volatile int accelerator_cuda_gdr_state = -1;
+static opal_atomic_int32_t accelerator_cuda_gdr_state = -1;
 static opal_dl_handle_t *accelerator_cuda_gdr_dl = NULL;
 static accelerator_cuda_gdr_t accelerator_cuda_gdr = NULL;
 static opal_mutex_t accelerator_cuda_gdr_lock = OPAL_MUTEX_STATIC_INIT;
+/* GDRCopy is not thread safe: mapping and unmapping any buffer changes state of the library
+ * that every copy reads. Copies hold this shared, and pinning, mapping and their reverse hold
+ * it exclusively. Taken after accelerator_cuda_gdr_lock when both are held. */
+static pthread_rwlock_t accelerator_cuda_gdr_map_lock = PTHREAD_RWLOCK_INITIALIZER;
+/* set once a flush of the GPUDirect RDMA writes that the user asked for has failed */
+static opal_atomic_int32_t accelerator_cuda_gdr_flush_failed = 0;
 static accelerator_cuda_gdr_entry_t accelerator_cuda_gdr_cache[OPAL_ACCELERATOR_CUDA_GDRCOPY_CACHE_MAX];
 static int accelerator_cuda_gdr_ncached = 0;
 static size_t accelerator_cuda_gdr_pinned_bytes = 0;
@@ -881,14 +888,23 @@ static int accelerator_cuda_gdr_open(void)
                                  opal_accelerator_cuda_gdrcopy_htod_limit,
                                  opal_accelerator_cuda_gdrcopy_dtoh_limit,
                                  opal_accelerator_cuda_gdrcopy_cache_size);
+#if CUDA_VERSION < 11030
+    if (opal_accelerator_cuda_gdrcopy_flush_writes) {
+        accelerator_cuda_gdr_flush_failed = 1;
+        opal_show_help("help-accelerator-cuda.txt", "GDRCopy flush not available", true,
+                       OPAL_PROC_MY_HOSTNAME);
+    }
+#endif
     return OPAL_SUCCESS;
 }
 
 static void accelerator_cuda_gdr_release(accelerator_cuda_gdr_entry_t *entry)
 {
     if (NULL != entry->map) {
+        pthread_rwlock_wrlock(&accelerator_cuda_gdr_map_lock);
         accelerator_cuda_gdr_fn.unmap(accelerator_cuda_gdr, entry->mh, entry->map, entry->pin_len);
         accelerator_cuda_gdr_fn.unpin_buffer(accelerator_cuda_gdr, entry->mh);
+        pthread_rwlock_unlock(&accelerator_cuda_gdr_map_lock);
         accelerator_cuda_gdr_pinned_bytes -= entry->pin_len;
         entry->map = NULL;
     }
@@ -917,21 +933,13 @@ static size_t accelerator_cuda_gdr_pin_len(uintptr_t start, size_t size)
     return last - first;
 }
 
-/* Pin and map the whole allocation holding a device buffer. Returns false when that
- * is not possible, and the allocation then keeps the stream path. */
-static bool accelerator_cuda_gdr_pin(accelerator_cuda_gdr_entry_t *entry, uintptr_t start,
-                                     size_t size)
+/* Pin and map the range of an entry. Called with accelerator_cuda_gdr_map_lock held
+ * exclusively. */
+static bool accelerator_cuda_gdr_pin_range(accelerator_cuda_gdr_entry_t *entry)
 {
     accelerator_cuda_gdr_info_t info;
     void *map;
 
-    entry->map = NULL;
-    entry->alloc_start = start;
-    entry->pin_addr = start & ~(ACCELERATOR_CUDA_GDR_PAGE_SIZE - 1);
-    entry->pin_len = accelerator_cuda_gdr_pin_len(start, size);
-    if (entry->pin_len > opal_accelerator_cuda_gdrcopy_max_pin) {
-        return false;
-    }
     if (0 != accelerator_cuda_gdr_fn.pin_buffer(accelerator_cuda_gdr, entry->pin_addr,
                                                 entry->pin_len, 0, 0, &entry->mh)) {
         ACCELERATOR_CUDA_GDR_VERBOSE(20, "cannot pin %zu bytes at %p (out of BAR space?)",
@@ -956,6 +964,52 @@ static bool accelerator_cuda_gdr_pin(accelerator_cuda_gdr_entry_t *entry, uintpt
     entry->map = map;
     accelerator_cuda_gdr_pinned_bytes += entry->pin_len;
     return true;
+}
+
+/* Pin and map the whole allocation holding a device buffer. Returns false when that
+ * is not possible, and the allocation then keeps the stream path. */
+static bool accelerator_cuda_gdr_pin(accelerator_cuda_gdr_entry_t *entry, uintptr_t start,
+                                     size_t size)
+{
+    bool pinned;
+
+    entry->map = NULL;
+    entry->alloc_start = start;
+    entry->pin_addr = start & ~(ACCELERATOR_CUDA_GDR_PAGE_SIZE - 1);
+    entry->pin_len = accelerator_cuda_gdr_pin_len(start, size);
+    if (entry->pin_len > opal_accelerator_cuda_gdrcopy_max_pin) {
+        return false;
+    }
+    pthread_rwlock_wrlock(&accelerator_cuda_gdr_map_lock);
+    pinned = accelerator_cuda_gdr_pin_range(entry);
+    pthread_rwlock_unlock(&accelerator_cuda_gdr_map_lock);
+    return pinned;
+}
+
+/* Copy to a mapping and, if the user asked for it, flush the write so that other GPUs and
+ * kernels already running see it: gdr_copy_to_mapping orders the CPU stores, but a CPU store
+ * through the BAR is a GPUDirect RDMA write, which only work launched afterwards on the owning
+ * GPU is sure to see. Returns 0 only when everything asked for was done. */
+static int accelerator_cuda_gdr_copy_to_device(accelerator_cuda_gdr_mh_t mh, char *map,
+                                               const void *src, size_t size)
+{
+    int rc = accelerator_cuda_gdr_fn.copy_to_mapping(mh, map, src, size);
+
+#if CUDA_VERSION >= 11030
+    if (0 == rc && opal_accelerator_cuda_gdrcopy_flush_writes) {
+        CUresult result = cuFlushGPUDirectRDMAWrites(
+            CU_FLUSH_GPU_DIRECT_RDMA_WRITES_TARGET_CURRENT_CTX,
+            CU_FLUSH_GPU_DIRECT_RDMA_WRITES_TO_ALL_DEVICES);
+        if (CUDA_SUCCESS != result) {
+            if (0 == opal_atomic_swap_32(&accelerator_cuda_gdr_flush_failed, 1)) {
+                opal_show_help("help-accelerator-cuda.txt", "GDRCopy flush failed", true,
+                               OPAL_PROC_MY_HOSTNAME, result);
+            }
+            rc = -1;
+        }
+    }
+#endif
+    return rc;
 }
 
 /* The least recently used entry no copy is using; one with a mapping only when
@@ -1080,6 +1134,11 @@ static int accelerator_cuda_gdr_copy(void *dest, const void *src, size_t size,
                > opal_accelerator_cuda_gdrcopy_max_pin) {
         return OPAL_ERR_NOT_AVAILABLE;
     }
+    /* The flush the user asked for does not work here, so a copy to device memory takes the
+     * stream path, which is a CUDA copy and not a GPUDirect RDMA write. */
+    if (to_device && 0 != accelerator_cuda_gdr_flush_failed) {
+        return OPAL_ERR_NOT_AVAILABLE;
+    }
     /* A device-to-device copy keeps the stream path. When the source is
      * device memory, the destination was already found not to be. */
     if (MCA_ACCELERATOR_TRANSFER_UNSPEC == type && to_device) {
@@ -1087,8 +1146,9 @@ static int accelerator_cuda_gdr_copy(void *dest, const void *src, size_t size,
          * take an error path on host memory */
         CUmemorytype other_type = 0;
         void *other_value[] = {&other_type};
-        if (CUDA_SUCCESS == cuPointerGetAttributes(1, attrs, other_value, (CUdeviceptr) src)
-            && CU_MEMORYTYPE_DEVICE == other_type) {
+        /* If the query fails the source may be device memory, which the CPU cannot read */
+        if (CUDA_SUCCESS != cuPointerGetAttributes(1, attrs, other_value, (CUdeviceptr) src)
+            || CU_MEMORYTYPE_DEVICE == other_type) {
             return OPAL_ERR_NOT_AVAILABLE;
         }
     }
@@ -1103,6 +1163,13 @@ static int accelerator_cuda_gdr_copy(void *dest, const void *src, size_t size,
             return OPAL_ERR_NOT_AVAILABLE;
         }
     }
+#if CUDA_VERSION < 11030
+    if (to_device && 0 != accelerator_cuda_gdr_flush_failed) {
+        /* found out by the open above */
+        OPAL_THREAD_UNLOCK(&accelerator_cuda_gdr_lock);
+        return OPAL_ERR_NOT_AVAILABLE;
+    }
+#endif
     ++accelerator_cuda_gdr_clock;
     for (int i = 0; i < accelerator_cuda_gdr_ncached; ++i) {
         if (accelerator_cuda_gdr_cache[i].buffer_id == buffer_id) {
@@ -1161,20 +1228,13 @@ static int accelerator_cuda_gdr_copy(void *dest, const void *src, size_t size,
         }
     }
     if (0 == copied) {
+        pthread_rwlock_rdlock(&accelerator_cuda_gdr_map_lock);
         if (to_device) {
-            copied = accelerator_cuda_gdr_fn.copy_to_mapping(mh, map, src, size);
-#if CUDA_VERSION >= 11030
-            /* gdr_copy_to_mapping orders the CPU stores, but a CPU store through the BAR is a
-             * GPUDirect RDMA write: the owning GPU sees it from work launched afterwards, other
-             * GPUs and kernels already running need this flush. */
-            if (0 == copied && opal_accelerator_cuda_gdrcopy_flush_writes) {
-                (void) cuFlushGPUDirectRDMAWrites(CU_FLUSH_GPU_DIRECT_RDMA_WRITES_TARGET_CURRENT_CTX,
-                                                  CU_FLUSH_GPU_DIRECT_RDMA_WRITES_TO_ALL_DEVICES);
-            }
-#endif
+            copied = accelerator_cuda_gdr_copy_to_device(mh, map, src, size);
         } else {
             copied = accelerator_cuda_gdr_fn.copy_from_mapping(mh, dest, map, size);
         }
+        pthread_rwlock_unlock(&accelerator_cuda_gdr_map_lock);
     }
     opal_atomic_add_fetch_32(&entry->users, -1);
     /* on failure the caller copies on the stream */
@@ -1195,6 +1255,7 @@ void opal_accelerator_cuda_gdrcopy_finalize(void)
     accelerator_cuda_gdr_clock = 0;
     accelerator_cuda_gdr_backoff_until = 0;
     accelerator_cuda_gdr_miss_score = 0;
+    accelerator_cuda_gdr_flush_failed = 0;
     accelerator_cuda_gdr_state = -1;
 }
 

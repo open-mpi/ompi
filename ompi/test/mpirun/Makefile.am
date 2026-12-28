@@ -339,16 +339,20 @@ check-mpirun:
 	                    echo "      message above for why.";; \
 	            esac; \
 	        done; \
-	        echo "=== accelerator/cuda small copies, GDRCopy driver missing ==="; \
-	        run $(mpirun_runner) --mca pml ob1 --mca btl self,tcp \
-	            --mca accelerator_base_verbose 10 \
-	            -x LD_PRELOAD=`pwd`/accelerator_cuda_gdrcopy_stub.so \
-	            ./accelerator_cuda_gdrcopy; \
-	        case "$$out" in \
-	            *SKIP*|*"gdr_open failed"*) ;; \
-	            *) echo "FAIL: the GDRCopy library without a driver was not detected"; \
-	               exit 1;; \
-	        esac; \
+	        if $(OMPI_INFO) --parsable --config 2>/dev/null | grep -q '^option:dlopen:yes'; then \
+	            echo "=== accelerator/cuda small copies, GDRCopy driver missing ==="; \
+	            run $(mpirun_runner) --mca pml ob1 --mca btl self,tcp \
+	                --mca accelerator_base_verbose 10 \
+	                -x LD_PRELOAD=`pwd`/accelerator_cuda_gdrcopy_stub.so \
+	                ./accelerator_cuda_gdrcopy; \
+	            case "$$out" in \
+	                *SKIP*|*"gdr_open failed"*) ;; \
+	                *) echo "FAIL: the GDRCopy library without a driver was not detected"; \
+	                   exit 1;; \
+	            esac; \
+	        else \
+	            echo "SKIP: GDRCopy driver missing (Open MPI was built without dlopen)"; \
+	        fi; \
 	    else \
 	        echo "SKIP: accelerator/cuda is not built"; \
 	    fi; \

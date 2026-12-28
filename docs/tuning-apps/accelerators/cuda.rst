@@ -527,6 +527,54 @@ reached:
 
    shell$ mpirun --mca mpool_rgpusm_rcache_empty_cache 1 ...
 
+GDRCopy for small copies
+^^^^^^^^^^^^^^^^^^^^^^^^
+
+When Open MPI stages a small GPU buffer through host memory, it copies it
+with `GDRCopy <https://github.com/NVIDIA/gdrcopy>`_ if that is available,
+because a copy on a CUDA stream costs several microseconds even for a few
+bytes.  GDRCopy maps GPU memory into the process through the GPU's BAR.
+Open MPI opens the GDRCopy 2.x library (``libgdrapi``) at run time, so
+nothing has to be configured at build time, but the ``gdrdrv`` kernel
+driver has to be loaded, and Open MPI must not have been built with
+``--disable-dlopen``.  Otherwise the CUDA stream is used.
+
+To see whether GDRCopy is in use and, if it is not, why:
+
+.. code-block:: sh
+
+   shell$ mpirun --mca accelerator_base_verbose 10 ...
+
+These MCA parameters control it:
+
+* ``accelerator_cuda_gdrcopy`` (default: on): set to 0 to always use the
+  CUDA stream.
+* ``accelerator_cuda_gdrcopy_htod_limit`` (32 KiB) and
+  ``accelerator_cuda_gdrcopy_dtoh_limit`` (4 KiB): the largest copy to and
+  from GPU memory done with GDRCopy.  Reading GPU memory from the CPU is
+  slow, so the second is smaller.  The sizes at which a CUDA stream
+  becomes faster depend on the CPU and on how it is connected to the GPU,
+  so these are worth measuring on a new platform.
+* ``accelerator_cuda_gdrcopy_max_pin`` (64 MiB): the largest GPU allocation
+  that is pinned.  Whole allocations are pinned, so buffers inside a larger
+  one, such as the slabs of a pooling allocator, use the CUDA stream.
+* ``accelerator_cuda_gdrcopy_max_pinned`` (1 GiB) and
+  ``accelerator_cuda_gdrcopy_cache_size`` (32): how much GPU memory, and how
+  many allocations, each process keeps pinned.  Pinned memory uses the
+  GPU's BAR space, which all processes using that GPU share and which is
+  only 256 MiB on some GPUs; lower ``max_pinned`` there.  If an application
+  cycles through more small allocations than ``cache_size``, raise it.
+* ``accelerator_cuda_gdrcopy_sync_default_stream`` (on): before each copy,
+  wait for work on the CUDA legacy default stream, as a copy on the CUDA
+  stream does.  It is safe to turn this off only if the application waits
+  for all GPU work that reads or writes a buffer before it passes that
+  buffer to MPI.
+* ``accelerator_cuda_gdrcopy_flush_writes`` (off): after each copy to GPU
+  memory, make the data visible to other GPUs and to kernels that are
+  already running.  It is not needed when a buffer is only read by work
+  launched on its own GPU after the MPI call returns.  If the flush is not
+  possible, Open MPI warns and uses the CUDA stream for these copies.
+
 Verbose output
 ^^^^^^^^^^^^^^
 
