@@ -21,8 +21,11 @@
  */
 
 #include "ompi_config.h"
+
+#include <limits.h>
 #include "opal/align.h"
 #include "opal/util/bit_ops.h"
+#include "opal/util/minmax.h"
 #include "ompi/op/op.h"
 
 #include "nbc_internal.h"
@@ -63,7 +66,7 @@ int NBC_Reduce_args_compare(NBC_Reduce_args *a, NBC_Reduce_args *b, void *param)
 static int nbc_reduce_init(const void* sendbuf, void* recvbuf, size_t count, MPI_Datatype datatype,
                            MPI_Op op, int root, struct ompi_communicator_t *comm, ompi_request_t ** request,
                            mca_coll_base_module_t *module, bool persistent) {
-  int rank, p, res, segsize;
+  int rank, p, res;
   size_t size;
   MPI_Aint ext;
   NBC_Schedule *schedule;
@@ -141,7 +144,6 @@ static int nbc_reduce_init(const void* sendbuf, void* recvbuf, size_t count, MPI
     }
   } else {
     tmpbuf = malloc (span);
-    segsize = 16384/2;
   }
 
   if (OPAL_UNLIKELY(NULL == tmpbuf)) {
@@ -176,7 +178,7 @@ static int nbc_reduce_init(const void* sendbuf, void* recvbuf, size_t count, MPI
           res = red_sched_binomial(rank, p, root, sendbuf, redbuf, tmpredbuf, count, datatype, op, inplace, schedule, tmpbuf);
           break;
         case NBC_RED_CHAIN:
-          res = red_sched_chain(rank, p, root, sendbuf, recvbuf, count, datatype, op, ext, size, schedule, tmpbuf, segsize);
+          res = red_sched_chain(rank, p, root, sendbuf, recvbuf, count, datatype, op, ext, size, schedule, tmpbuf, libnbc_ireduce_chain_segsize);
           break;
         case NBC_RED_REDSCAT_GATHER:
           res = red_sched_redscat_gather(rank, p, root, sendbuf, redbuf, tmpredbuf, count, datatype, op, inplace, schedule, tmpbuf, comm);
@@ -461,31 +463,41 @@ static inline int red_sched_binomial (int rank, int p, int root, const void *sen
 /* chain send ... */
 static inline int red_sched_chain (int rank, int p, int root, const void *sendbuf, void *recvbuf, size_t count, MPI_Datatype datatype,
                                    MPI_Op op, MPI_Aint ext, size_t size, NBC_Schedule *schedule, void *tmpbuf, size_t fragsize) {
-  int res, vrank, rpeer, speer, numfrag, fragcount, thiscount;
-  long offset;
+  /* The most one segment adds to a schedule: a receive, an operation and a send, each followed
+   * by a barrier and the count of the next round. It bounds every rank, not just this one, as
+   * all of them have to cut the message at the same elements. */
+  const size_t seg_bytes = sizeof (NBC_Args_recv) + sizeof (NBC_Args_op) + sizeof (NBC_Args_send)
+                           + 3 * (1 + sizeof (int));
+  /* the size of a schedule is an int; the other half is far more than its fixed part */
+  const size_t max_frags = (INT_MAX / 2) / seg_bytes;
+  int res, vrank, rpeer, speer;
+  size_t numfrag, fragcount, thiscount;
+  MPI_Aint offset;
 
   RANK2VRANK(rank, vrank, root);
   VRANK2RANK(rpeer, vrank+1, root);
   VRANK2RANK(speer, vrank-1, root);
 
-  if (0 == count) {
+  if (0 == count || 0 == size) {
     return OMPI_SUCCESS;
   }
 
-  numfrag = count * size / fragsize;
-  if ((count * size) % fragsize != 0) {
-    numfrag++;
+  if (0 == fragsize) {
+    fragsize = LIBNBC_IREDUCE_CHAIN_SEGSIZE_DEFAULT;
+  }
+  /* whole elements, at least one per segment */
+  fragcount = opal_max (fragsize / size, (size_t) 1);
+  numfrag = 1 + (count - 1) / fragcount;
+  if (numfrag > max_frags) {
+    /* too many segments for a schedule: use the default size, or more if even that is too small */
+    fragcount = opal_max (LIBNBC_IREDUCE_CHAIN_SEGSIZE_DEFAULT / size, 1 + (count - 1) / max_frags);
+    numfrag = 1 + (count - 1) / fragcount;
   }
 
-  fragcount = count / numfrag;
-
-  for (int fragnum = 0 ; fragnum < numfrag ; ++fragnum) {
-    offset = (MPI_Aint) ext * fragnum * fragcount;
-    thiscount = fragcount;
-    if(fragnum == numfrag - 1) {
-      /* last fragment may not be full */
-      thiscount = count - (size_t)fragcount * fragnum;
-    }
+  for (size_t fragnum = 0 ; fragnum < numfrag ; ++fragnum) {
+    offset = ext * (MPI_Aint) (fragnum * fragcount);
+    /* the last segment may not be full */
+    thiscount = opal_min (fragcount, count - fragnum * fragcount);
 
     /* last node does not recv */
     if (vrank != p-1) {
