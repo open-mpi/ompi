@@ -45,8 +45,8 @@ END SUBROUTINE
 END MODULE asynch_mod]])],
              [AS_VAR_SET(asynchronous_var, yes)],
              [AS_VAR_SET(asynchronous_var, no)])
-        touch conftest_foo.mod
-        rm -rf *.mod 2>/dev/null
+        touch conftest_foo.$FC_MODEXT
+        rm -rf *.$FC_MODEXT 2>/dev/null
         AC_LANG_POP([Fortran])
        ])
 
