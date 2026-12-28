@@ -357,6 +357,18 @@ mca_pml_ob1_component_init( int* priority,
             mca_pml_ob1.super.pml_flags |= MCA_PML_BASE_FLAG_REQUIRE_SYNC_INIT;
         }
 
+        /* Resolve the special values of the accelerator limits here rather than only in
+         * add_procs(): add_procs() does not always run before the first message (procs can be
+         * added lazily through the BML), and an unresolved SIZE_MAX would be used as a real
+         * eager limit. SIZE_MAX means "header only", i.e. the size of the PML header; 0 for
+         * the RDMA limit means "no limit". add_procs() still validates the values. */
+        if (SIZE_MAX == btl->btl_accelerator_eager_limit) {
+            btl->btl_accelerator_eager_limit = sizeof(mca_pml_ob1_hdr_t);
+        }
+        if (0 == btl->btl_accelerator_rdma_limit) {
+            btl->btl_accelerator_rdma_limit = SIZE_MAX;
+        }
+
     }
 
     /** this pml supports the extended CID space */

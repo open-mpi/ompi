@@ -280,6 +280,14 @@ static int mca_btl_uct_generate_module(mca_btl_uct_md_t *md)
         }
     }
 
+    /* When the memory domain can register accelerator (GPU) memory, the NIC reads it directly
+     * (GPUDirect RDMA), so RDMA get works on device buffers. Advertise it so the PML picks the
+     * accelerator get protocol instead of staging device data through host memory. */
+    if (NULL != module->rdma_tl && NULL != module->super.btl_get
+        && mca_btl_uct_md_registers_accelerator_memory(md)) {
+        module->super.btl_flags |= MCA_BTL_FLAGS_ACCELERATOR_GET;
+    }
+
     module->super.btl_flags &= btl_flags;
     module->super.btl_atomic_flags &= btl_atomic_flags;
 

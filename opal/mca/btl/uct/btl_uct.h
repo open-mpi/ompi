@@ -37,6 +37,7 @@
 /* Open MPI includes */
 #include "opal/class/opal_fifo.h"
 #include "opal/class/opal_hash_table.h"
+#include "opal/mca/accelerator/accelerator.h"
 #include "opal/mca/btl/base/base.h"
 #include "opal/mca/btl/base/btl_base_error.h"
 #include "opal/mca/mpool/mpool.h"
@@ -115,6 +116,29 @@ struct mca_btl_uct_module_t {
 typedef struct mca_btl_uct_module_t mca_btl_uct_module_t;
 
 extern mca_btl_uct_module_t mca_btl_uct_module_template;
+
+/**
+ * @brief Can the memory domain register accelerator (GPU) memory for the NIC?
+ *
+ * This is what makes GPUDirect RDMA possible: with it the NIC reads and writes device buffers
+ * itself, otherwise they have to be staged through host memory.
+ */
+static inline bool mca_btl_uct_md_registers_accelerator_memory(const mca_btl_uct_md_t *md)
+{
+    const uint64_t accelerator_types = UCS_BIT(UCS_MEMORY_TYPE_CUDA)
+                                       | UCS_BIT(UCS_MEMORY_TYPE_ROCM);
+
+    return 0 != (md->md_attr.cap.reg_mem_types & accelerator_types);
+}
+
+/** Is address device memory (as opposed to host or unified memory)? */
+static inline bool mca_btl_uct_is_device_address(const void *address)
+{
+    uint64_t flags = 0;
+    int device_id = MCA_ACCELERATOR_NO_DEVICE_ID;
+
+    return opal_accelerator.check_addr(address, &device_id, &flags) > 0;
+}
 
 /**
  * @brief UCT BTL component
