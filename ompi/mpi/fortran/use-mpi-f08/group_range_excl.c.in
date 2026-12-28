@@ -1,0 +1,45 @@
+/*
+ * Copyright (c) 2004-2005 The Trustees of Indiana University and Indiana
+ *                         University Research and Technology
+ *                         Corporation.  All rights reserved.
+ * Copyright (c) 2004-2005 The University of Tennessee and The University
+ *                         of Tennessee Research Foundation.  All rights
+ *                         reserved.
+ * Copyright (c) 2004-2005 High Performance Computing Center Stuttgart,
+ *                         University of Stuttgart.  All rights reserved.
+ * Copyright (c) 2004-2005 The Regents of the University of California.
+ *                         All rights reserved.
+ * Copyright (c) 2011-2012 Cisco Systems, Inc.  All rights reserved.
+ * Copyright (c) 2015      Research Organization for Information Science
+ *                         and Technology (RIST). All rights reserved.
+ * $COPYRIGHT$
+ *
+ * Additional copyrights may follow
+ *
+ * $HEADER$
+ * SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+ */
+
+PROTOTYPE VOID group_range_excl(GROUP group, INT n, RANGE_ARRAY ranges:n, GROUP_OUT newgroup)
+{
+    int c_ierr;
+    MPI_Group c_group, c_newgroup;
+    OMPI_2_DIM_ARRAY_NAME_DECL(ranges, 3);
+
+    /* Make the fortran to c representation conversion */
+    c_group = PMPI_Group_f2c(*group);
+
+    OMPI_2_DIM_ARRAY_FINT_2_INT(ranges, *n, 3);
+    c_ierr = @INNER_CALL@(c_group,
+                          OMPI_FINT_2_INT(*n),
+                          OMPI_ARRAY_NAME_CONVERT(ranges),
+                          &c_newgroup);
+    if (NULL != ierr) *ierr = OMPI_INT_2_FINT(c_ierr);
+
+    /* translate the results from c to fortran */
+    if (MPI_SUCCESS == c_ierr) {
+        *newgroup = PMPI_Group_c2f(c_newgroup);
+    }
+
+    OMPI_ARRAY_FINT_2_INT_CLEANUP(ranges);
+}

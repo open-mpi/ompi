@@ -43,8 +43,8 @@ api_f90_generated.c: $(template_files) $(OMPI_BINDINGS_GENERATOR)
 	    --output $(abs_builddir)/$@ \
 	    fortran \
         --pympistd-dir $(abs_top_srcdir)/3rd-party/pympistandard \
-	    --fort-std f90 \
 	    code \
+	    --fort-std f90 \
 	    --lang c \
 	    --prototype-files $(template_files)
 

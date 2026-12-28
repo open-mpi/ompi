@@ -12,6 +12,8 @@
  * Copyright (c) 2011-2012 Cisco Systems, Inc.  All rights reserved.
  * Copyright (c) 2015      Research Organization for Information Science
  *                         and Technology (RIST). All rights reserved.
+ * Copyright (c) 2026      Triad National Security, LLC. All rights
+ *                         reserved.
  * $COPYRIGHT$
  *
  * Additional copyrights may follow
@@ -81,8 +83,13 @@ void ompi_test_f(MPI_Fint *request, ompi_fortran_logical_t *flag,
 
     /* Note that all Fortran compilers have logical FALSE == 0; we
        just need to check for any nonzero value (because TRUE is not
-       always 1). */
-    if (MPI_SUCCESS == c_ierr && *flag) {
+       always 1).  Return the request and the status of a completed
+       request even if it completed with an error: the status then
+       describes the failed request.  Such a request is freed, and c_req
+       is then MPI_REQUEST_NULL, unless it is persistent, in which case
+       it keeps its handle.  With an invalid request handle (c_req is
+       then NULL), flag is not set. */
+    if (NULL != c_req && *flag) {
         *request = OMPI_INT_2_FINT(c_req->req_f_to_c_index);
         if (!OMPI_IS_FORTRAN_STATUS_IGNORE(status)) {
             PMPI_Status_c2f(&c_status, status);
