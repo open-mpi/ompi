@@ -32,7 +32,11 @@ AC_DEFUN([OMPI_GET_FORUM_ABI_VALUES],[
 
     AC_MSG_CHECKING([for the MPI Forum ABI MPI_MAX_OBJECT_NAME value])
 
-    OMPI_MPI_MAX_OBJECT_NAME_ABI=`$PYTHON -c "import json; print(json.load(open('$srcdir/docs/mpi-standard-abi.json')).get('constants').get('mpi_max_object_name').get('abi_value'))"`
+    # Without Python, use the pregenerated abi.h that the probe in
+    # ompi_configure_options.m4 requires to be present.
+    AS_IF([test "$PYTHON" = ":"],
+          [OMPI_MPI_MAX_OBJECT_NAME_ABI=`sed -n 's/^#define MPI_MAX_OBJECT_NAME_ABI_INTERNAL//p' "$srcdir/ompi/mpi/c/abi.h" | tr -cd 0-9`],
+          [OMPI_MPI_MAX_OBJECT_NAME_ABI=`$PYTHON -c "import json; print(json.load(open('$srcdir/docs/mpi-standard-abi.json')).get('constants').get('mpi_max_object_name').get('abi_value'))"`])
     AS_IF([test -z "$OMPI_MPI_MAX_OBJECT_NAME_ABI"],
           [AC_MSG_ERROR([Could not extract the MPI Forum ABI MPI_MAX_OBJECT_NAME value from docs/mpi-standard-abi.json])])
     AC_DEFINE_UNQUOTED([OMPI_MPI_MAX_OBJECT_NAME_ABI], [$OMPI_MPI_MAX_OBJECT_NAME_ABI],

@@ -33,7 +33,7 @@ automake_min_version=1.13.4
 autoconf_min_version=2.69.0
 libtool_min_version=2.4.2
 flex_min_version=2.5.4
-python_min_version=3.6
+python_min_version=3.8
 
 # Exact versions of the GNU tools used to make official distribution
 # tarballs (contrib/dist/make_dist_tarball requires these exact
