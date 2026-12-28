@@ -91,7 +91,6 @@ mcacomponentdir = $(opallibdir)
 mcacomponent_LTLIBRARIES = $(component)
 mca_btl_usnic_la_SOURCES = $(component_sources)
 mca_btl_usnic_la_LDFLAGS = \
-        $(opal_btl_usnic_LDFLAGS) \
         $(btl_usnic_LDFLAGS) \
         -module -avoid-version
 mca_btl_usnic_la_LIBADD = $(top_builddir)/opal/lib@OPAL_LIB_NAME@.la \
@@ -100,7 +99,6 @@ mca_btl_usnic_la_LIBADD = $(top_builddir)/opal/lib@OPAL_LIB_NAME@.la \
 noinst_LTLIBRARIES = $(lib)
 libmca_btl_usnic_la_SOURCES = $(lib_sources)
 libmca_btl_usnic_la_LDFLAGS = \
-        $(opal_btl_usnic_LDFLAGS) \
         $(btl_usnic_LDFLAGS) \
         -module -avoid-version
 libmca_btl_usnic_la_LIBADD = $(btl_usnic_LIBS)

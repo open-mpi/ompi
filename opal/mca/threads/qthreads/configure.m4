@@ -59,7 +59,7 @@ AC_DEFUN([OPAL_CONFIG_QTHREADS],[
     AC_SUBST([opal_qthreads_LDFLAGS])
     AC_SUBST([opal_qthreads_LIBS])
 
-    CPPFLAGS="${opal_check_argo_save_CPPFLAGS} ${opal_qthreads_CPPFLAGS}"
+    CPPFLAGS="${opal_check_qthreads_save_CPPFLAGS} ${opal_qthreads_CPPFLAGS}"
     LDFLAGS=$opal_check_qthreads_save_LDFLAGS
     LIBS=$opal_check_qthreads_save_LIBS
 
