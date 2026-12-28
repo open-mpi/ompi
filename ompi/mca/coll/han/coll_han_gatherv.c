@@ -259,7 +259,7 @@ int mca_coll_han_gatherv_intra(const void *sbuf, size_t scount, struct ompi_data
 
                 ompi_datatype_copy_content_same_ddt(rdtype, ompi_count_array_get(rcounts, w_peer),
                                                     (char *) rbuf + ompi_disp_array_get(displs, w_peer) * rdext,
-                                                    bounce_buf + offset);
+                                                    tmp_rbuf + offset);
                 offset += rdext * ompi_count_array_get(rcounts, w_peer);
             }
         }
