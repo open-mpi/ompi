@@ -7,6 +7,7 @@
  * Copyright (c) 2015      Research Organization for Information Science
  *                         and Technology (RIST). All rights reserved.
  * Copyright (c) 2017      IBM Corporation.  All rights reserved.
+ * Copyright (c) 2026      Jeffrey M. Squyres.  All rights reserved.
  * $COPYRIGHT$
  *
  * Additional copyrights may follow
@@ -37,15 +38,14 @@
 
 #include <portals4.h>
 
+#include "ompi/mca/mtl/portals4/mtl_portals4_datatype.h"
+
 #define MAXTREEFANOUT 32
 
 BEGIN_C_DECLS
 
 #define COLL_PORTALS4_NO_OP ((ptl_op_t)-1)
 extern ptl_op_t ompi_coll_portals4_atomic_op[];
-
-#define COLL_PORTALS4_NO_DTYPE ((ptl_datatype_t)-1)
-extern ptl_datatype_t ompi_coll_portals4_atomic_datatype[];
 
 struct mca_coll_portals4_component_t {
     mca_coll_base_component_t super;
@@ -323,13 +323,6 @@ is_reduce_optimizable(struct ompi_datatype_t *dtype, size_t length, struct ompi_
         return false;
     }
 
-    if (dtype->id >= OMPI_DATATYPE_MPI_MAX_PREDEFINED) {
-        opal_output_verbose(50, ompi_coll_base_framework.framework_output,
-                "not a valid datatype %d\n",
-                dtype->id);
-        return false;
-    }
-
     if (length > mca_coll_portals4_component.ni_limits.max_atomic_size) {
         opal_output_verbose(50, ompi_coll_base_framework.framework_output,
                 "length (%ld) > ni.max_atomic_size (%ld)\n",
@@ -337,8 +330,7 @@ is_reduce_optimizable(struct ompi_datatype_t *dtype, size_t length, struct ompi_
         return false;
     }
 
-    *ptl_dtype = ompi_coll_portals4_atomic_datatype[dtype->id];
-    if (*ptl_dtype == COLL_PORTALS4_NO_DTYPE) {
+    if (!ompi_mtl_portals4_get_datatype(dtype, ptl_dtype)) {
         opal_output_verbose(50, ompi_coll_base_framework.framework_output,
                 "datatype %d not supported\n",
                 dtype->id);

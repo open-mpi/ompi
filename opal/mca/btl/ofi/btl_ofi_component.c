@@ -1042,6 +1042,10 @@ static int mca_btl_ofi_init_device(struct fi_info *info)
     module->use_virt_addr = false;
     module->use_fi_mr_bind = false;
 
+    if (0 != module->super.btl_atomic_flags) {
+        mca_btl_ofi_query_atomics(module);
+    }
+
 #if defined(FI_HMEM)
     if (ofi_info->caps & FI_HMEM) {
         module->super.btl_flags |= MCA_BTL_FLAGS_ACCELERATOR_RDMA;

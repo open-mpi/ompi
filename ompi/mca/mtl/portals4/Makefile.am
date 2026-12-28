@@ -13,6 +13,7 @@
 # Copyright (c) 2010-2012 Sandia National Laboratories.  All rights reserved.
 # Copyright (c) 2014      Intel, Inc. All rights reserved
 # Copyright (c) 2017      IBM Corporation.  All rights reserved.
+# Copyright (c) 2026      Jeffrey M. Squyres.  All rights reserved.
 # $COPYRIGHT$
 #
 # Additional copyrights may follow
@@ -42,6 +43,7 @@ local_sources = \
 	mtl_portals4.h \
 	mtl_portals4_cancel.c \
 	mtl_portals4_component.c \
+	mtl_portals4_datatype.h \
     mtl_portals4_endpoint.h \
 	mtl_portals4_message.c \
 	mtl_portals4_message.h \

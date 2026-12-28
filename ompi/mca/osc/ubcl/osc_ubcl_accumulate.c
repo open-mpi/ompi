@@ -1,7 +1,7 @@
 /* -*- Mode: C; c-basic-offset:4 ; indent-tabs-mode:nil -*- */
 /*
  * Copyright (c) 2025-2026 Bull SAS.  All rights reserved.
- *
+ * Copyright (c) 2026      Jeffrey M. Squyres.  All rights reserved.
  * $COPYRIGHT$
  *
  * Additional copyrights may follow
@@ -27,6 +27,7 @@
 #include "ompi/mca/osc/ubcl/osc_ubcl_sync.h"
 #include "ompi/mca/osc/ubcl/osc_ubcl_request.h"
 #include "ompi/mca/common/ubcl/common_ubcl.h"
+#include "ompi/mca/osc/ubcl/osc_ubcl_op.h"
 
 static int get_ubcl_int_type(size_t size, bool is_signed, ubcl_win_atomic_datatype_t *ubcl_type)
 {
@@ -374,11 +375,7 @@ static int build_ubcl_minmax_op(struct ompi_datatype_t *origin_dt, struct ompi_o
     ubcl_win_atomic_operator_t ubcl_operator;
     ubcl_win_atomic_datatype_t data_type = UBCL_TYPE_NONE;
 
-    if (MPI_MAX == op) {
-        ubcl_operator = UBCL_MAX;
-    } else if (MPI_MIN == op) {
-        ubcl_operator = UBCL_MAX;
-    } else {
+    if (OMPI_SUCCESS != ompi_osc_ubcl_get_minmax_operator(op, &ubcl_operator)) {
         return OMPI_ERR_BAD_PARAM;
     }
 

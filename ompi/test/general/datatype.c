@@ -27,6 +27,7 @@
 #include "support.h"
 
 #include "ompi/datatype/ompi_datatype.h"
+#include "opal/datatype/opal_datatype_internal.h"
 #include "ompi/proc/proc.h"
 
 #include "mpi.h"
@@ -48,6 +49,7 @@ static void test_pack_unpack(void);
 static void test_pack_external(void);
 static void test_get_elements(void);
 static void test_pack_description(void);
+static void test_signed_types(void);
 
 int main(int argc, char *argv[])
 {
@@ -79,6 +81,7 @@ int main(int argc, char *argv[])
     test_pack_external();
     test_get_elements();
     test_pack_description();
+    test_signed_types();
 
     int r = test_finalize();
     MPI_Finalize();
@@ -668,4 +671,22 @@ static void test_pack_description(void)
         MPI_Type_free(&t);
         MPI_Type_free(&base);
     }
+}
+
+/* ------------------------------------------------------------------ */
+
+/* Some components pass the underlying OPAL type of a datatype to an
+ * external library, which then does reductions on it.  Hence, the OPAL
+ * type must have the same signedness as the C type. */
+static void check_signed_type(const char *what, MPI_Datatype t)
+{
+    const uint16_t id = t->super.id;
+    test_verify(what, OPAL_DATATYPE_INT4 == id || OPAL_DATATYPE_INT8 == id);
+}
+
+static void test_signed_types(void)
+{
+    check_signed_type("MPI_AINT is built on a signed type", MPI_AINT);
+    check_signed_type("MPI_OFFSET is built on a signed type", MPI_OFFSET);
+    check_signed_type("MPI_COUNT is built on a signed type", MPI_COUNT);
 }

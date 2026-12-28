@@ -22,6 +22,7 @@ ubcl_sources  = \
     osc_ubcl_datatype.c \
     osc_ubcl_info.c \
     osc_ubcl_info.h \
+    osc_ubcl_op.h \
     osc_ubcl_get.c\
     osc_ubcl_request.c \
     osc_ubcl_request.h \

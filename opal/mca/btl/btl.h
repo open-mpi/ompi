@@ -21,6 +21,7 @@
  * Copyright (c) 2020-2021 Google, LLC. All rights reserved.
  * Copyright (c) 2021      Amazon.com, Inc. or its affiliates.  All Rights
  *                         reserved.
+ * Copyright (c) 2026      Jeffrey M. Squyres.  All rights reserved.
  * $COPYRIGHT$
  *
  * Additional copyrights may follow
@@ -430,10 +431,14 @@ enum {
 };
 
 enum {
-    /** Use 32-bit atomics */
+    /** Use 32-bit atomics. The operands are still passed by value as 64-bit
+     * integers, of which the btl must use the 32 least significant bits. */
     MCA_BTL_ATOMIC_FLAG_32BIT = 0x00000001,
     /** Use floating-point atomics */
     MCA_BTL_ATOMIC_FLAG_FLOAT = 0x00000002,
+    /** The operands are unsigned integers. This only affects min and max:
+     * without this flag, the btl must compare integers as signed values. */
+    MCA_BTL_ATOMIC_FLAG_UNSIGNED = 0x00000004,
 };
 
 enum mca_btl_base_atomic_op_t {
