@@ -121,7 +121,7 @@ int mca_coll_acoll_barrier_shm_h(struct ompi_communicator_t *comm, mca_coll_base
     coll_acoll_data_t *data = subc->data;
 
     if (NULL == data) {
-        return -1;
+        return OMPI_ERR_NOT_AVAILABLE;
     }
 
     int l1_gp_size = data->l1_gp_size;
@@ -196,7 +196,7 @@ int mca_coll_acoll_barrier_shm_f(struct ompi_communicator_t *comm, mca_coll_base
     coll_acoll_data_t *data = subc->data;
 
     if (NULL == data) {
-        return -1;
+        return OMPI_ERR_NOT_AVAILABLE;
     }
 
     /* 16 * 1024 + 2 * 64 * size + 8 * 1024 * size */
@@ -254,7 +254,7 @@ int mca_coll_acoll_barrier_intra(struct ompi_communicator_t *comm, mca_coll_base
     coll_acoll_subcomms_t *subc = NULL;
 
     /* Obtain the subcomms structure */
-    err = check_and_create_subc(comm, acoll_module, &subc);
+    check_and_create_subc(comm, acoll_module, &subc);
 
     /* Fallback to linear if subcomms structure is not obtained */
     if (NULL == subc) {
@@ -263,7 +263,7 @@ int mca_coll_acoll_barrier_intra(struct ompi_communicator_t *comm, mca_coll_base
 
     size = ompi_comm_size(comm);
     if (1 == size) {
-        return err;
+        return MPI_SUCCESS;
     }
     if (!subc->initialized && size > 1) {
         err = mca_coll_acoll_comm_split_init(comm, acoll_module, subc, 0);
@@ -275,11 +275,12 @@ int mca_coll_acoll_barrier_intra(struct ompi_communicator_t *comm, mca_coll_base
 
     /* Default barrier for intra-node case - shared memory hierarchical */
     /* ToDo: Need to check how this works with inter-case */
-    if (1 == num_nodes) {
-        if (0 == subc->barrier_algo) {
-            return mca_coll_acoll_barrier_shm_h(comm, module, subc);
-        } else if (1 == subc->barrier_algo) {
-            return mca_coll_acoll_barrier_shm_f(comm, module, subc);
+    if ((1 == num_nodes) && ((0 == subc->barrier_algo) || (1 == subc->barrier_algo))) {
+        err = (0 == subc->barrier_algo) ? mca_coll_acoll_barrier_shm_h(comm, module, subc)
+                                        : mca_coll_acoll_barrier_shm_f(comm, module, subc);
+        /* Shared memory unavailable on this comm: use the send/recv barrier below */
+        if (OMPI_ERR_NOT_AVAILABLE != err) {
+            return err;
         }
     }
 
@@ -351,5 +352,5 @@ int mca_coll_acoll_barrier_intra(struct ompi_communicator_t *comm, mca_coll_base
 
     /* All done */
     ompi_coll_base_free_reqs(reqs, nreqs);
-    return err;
+    return MPI_SUCCESS;
 }

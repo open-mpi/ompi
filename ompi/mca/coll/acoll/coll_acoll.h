@@ -1,6 +1,6 @@
 /* -*- Mode: C; c-basic-offset:4 ; indent-tabs-mode:nil -*- */
 /*
- * Copyright (c) 2024 - 2025 Advanced Micro Devices, Inc. All rights reserved.
+ * Copyright (c) 2024 - 2026 Advanced Micro Devices, Inc. All rights reserved.
  * Copyright (c) 2026        NVIDIA Corporation.  All rights reserved.
  * $COPYRIGHT$
  *
@@ -149,6 +149,7 @@ typedef struct coll_acoll_data {
 
     opal_shmem_ds_t *allshmseg_id;
     void **allshmmmap_sbuf;
+    bool *allshm_attached;
     coll_acoll_smsc_info_t smsc_info;
 
     int comm_size;
@@ -211,7 +212,7 @@ typedef struct coll_acoll_subcomms {
     int cid;
     coll_acoll_data_t *data;
     bool initialized_data;
-    bool initialized_shm_data;
+    bool shm_init_failed;
     int barrier_algo;
     uint64_t smsc_buf_size;
     int without_smsc;
@@ -267,6 +268,9 @@ struct mca_coll_acoll_module_t {
 typedef struct mca_coll_acoll_module_t mca_coll_acoll_module_t;
 OMPI_DECLSPEC OBJ_CLASS_DECLARATION(mca_coll_acoll_module_t);
 
+static inline void coll_acoll_subc_forget_comm(mca_coll_acoll_module_t *module,
+                                               ompi_communicator_t *comm);
+
 /**
  * Free a sub-communicator that was OBJ_RETAIN'd by the module.
  * Releases the ownership reference safely: ompi_comm_free handles
@@ -274,16 +278,118 @@ OMPI_DECLSPEC OBJ_CLASS_DECLARATION(mca_coll_acoll_module_t);
  * (ownership ref still held), ompi_comm_lookup finds it and
  * OBJ_RELEASE drops it to zero.
  */
-static inline void coll_acoll_subcomm_free(ompi_communicator_t **comm)
+static inline void coll_acoll_subcomm_free(mca_coll_acoll_module_t *module,
+                                           ompi_communicator_t **comm)
 {
-    if (NULL != *comm) {
+    if ((NULL != *comm) && (MPI_COMM_NULL != *comm)) {
         int cid = (*comm)->c_index;
+        coll_acoll_subc_forget_comm(module, *comm);
         ompi_comm_free(comm);
         ompi_communicator_t *tmp = ompi_comm_lookup(cid);
         if (NULL != tmp) {
             OBJ_RELEASE(tmp);
         }
-        *comm = NULL;
+    }
+    *comm = NULL;
+}
+
+/* Free all sub-communicators derived by comm_split_init */
+static inline void coll_acoll_subc_free_comms(mca_coll_acoll_module_t *module,
+                                              coll_acoll_subcomms_t *subc)
+{
+    coll_acoll_subcomm_free(module, &(subc->local_comm));
+    coll_acoll_subcomm_free(module, &(subc->local_r_comm));
+    coll_acoll_subcomm_free(module, &(subc->leader_comm));
+    coll_acoll_subcomm_free(module, &(subc->subgrp_comm));
+    coll_acoll_subcomm_free(module, &(subc->socket_comm));
+    coll_acoll_subcomm_free(module, &(subc->socket_ldr_comm));
+    coll_acoll_subcomm_free(module, &(subc->numa_comm));
+    coll_acoll_subcomm_free(module, &(subc->numa_comm_ldrs));
+    for (int k = 0; k < MCA_COLL_ACOLL_NUM_BASE_LYRS; k++) {
+        for (int j = 0; j < MCA_COLL_ACOLL_NUM_LAYERS; j++) {
+            coll_acoll_subcomm_free(module, &(subc->base_comm[k][j]));
+        }
+    }
+
+    for (int k = 0; k < MCA_COLL_ACOLL_SPLIT_FACTOR_LIST_LEN; ++k) {
+        coll_acoll_subcomm_free(module, &(subc->split_comm[k]));
+    }
+    subc->initialized = 0;
+}
+
+static inline void coll_acoll_subc_destroy(mca_coll_acoll_module_t *module,
+                                           coll_acoll_subcomms_t *subc)
+{
+    for (int i = 0; i < module->num_subc; i++) {
+        if (subc == module->subc[i]) {
+            module->subc[i] = module->subc[module->num_subc - 1];
+            module->subc[module->num_subc - 1] = NULL;
+            module->num_subc--;
+            break;
+        }
+    }
+
+    if (subc->initialized_data) {
+        coll_acoll_data_t *data = subc->data;
+        if (NULL != data) {
+            /* Segments are unlinked in coll_acoll_init; only unmap here.
+             * subc->orig_comm may already be freed. */
+            if ((NULL != data->allshm_attached) && (NULL != data->allshmseg_id)) {
+                for (int j = 0; j < data->comm_size; j++) {
+                    if (data->allshm_attached[j]) {
+                        opal_shmem_segment_detach(&data->allshmseg_id[j]);
+                    }
+                }
+            }
+            free(data->allshm_attached);
+            data->allshm_attached = NULL;
+            free(data->smsc_info.sreg);
+            data->smsc_info.sreg = NULL;
+            free(data->smsc_info.rreg);
+            data->smsc_info.rreg = NULL;
+            free(data->smsc_saddr);
+            data->smsc_saddr = NULL;
+            free(data->smsc_raddr);
+            data->smsc_raddr = NULL;
+            free(data->allshm_sbuf);
+            data->allshm_sbuf = NULL;
+            free(data->allshm_rbuf);
+            data->allshm_rbuf = NULL;
+            free(data->scratch);
+            data->scratch = NULL;
+            free(data->allshmseg_id);
+            data->allshmseg_id = NULL;
+            free(data->allshmmmap_sbuf);
+            data->allshmmmap_sbuf = NULL;
+            free(data->l1_gp);
+            data->l1_gp = NULL;
+            free(data->l2_gp);
+            data->l2_gp = NULL;
+            free(data);
+            data = NULL;
+        }
+    }
+
+    coll_acoll_subc_free_comms(module, subc);
+    free(subc);
+}
+
+/* Drop the subc of a comm acoll is about to free */
+static inline void coll_acoll_subc_forget_comm(mca_coll_acoll_module_t *module,
+                                               ompi_communicator_t *comm)
+{
+    if (NULL == comm) {
+        return;
+    }
+
+
+    for (int i = 0; i < module->num_subc;) {
+        if (comm == module->subc[i]->orig_comm) {
+            coll_acoll_subc_destroy(module, module->subc[i]);
+            i = 0;
+        } else {
+            i++;
+        }
     }
 }
 
