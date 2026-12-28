@@ -46,7 +46,7 @@ static inline void opal_atomic_mb(void)
 
 static inline void opal_atomic_rmb(void)
 {
-    __asm__ __volatile__ ("isync" : : : "memory");
+    __asm__ __volatile__ ("lwsync" : : : "memory");
 }
 
 static inline void opal_atomic_wmb(void)
