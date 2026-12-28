@@ -38,6 +38,17 @@ extern size_t mca_fbtl_posix_max_gap_size;
 extern size_t mca_fbtl_posix_max_tmpbuf_size;
 extern int mca_fbtl_posix_max_aio_reqs;
 
+/* Per-file snapshot of the data-sieving MCA parameters.  Allocated in
+ * mca_fbtl_posix_module_init and stored in ompio_file_t::f_fbtl_data so that
+ * MPI_Info overrides are file-scoped and do not affect concurrent opens. */
+typedef struct {
+    bool   read_datasieving;
+    bool   write_datasieving;
+    size_t max_block_size;
+    size_t max_gap_size;
+    size_t max_tmpbuf_size;
+} mca_fbtl_posix_data_t;
+
 BEGIN_C_DECLS
 
 int mca_fbtl_posix_component_init_query(bool enable_progress_threads,

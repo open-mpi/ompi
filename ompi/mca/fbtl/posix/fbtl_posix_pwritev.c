@@ -58,6 +58,7 @@ ssize_t  mca_fbtl_posix_pwritev(ompio_file_t *fh )
     
     if ( fh->f_num_of_io_entries > 1 ) {
         bool do_data_sieving = true;
+        mca_fbtl_posix_data_t *d = (mca_fbtl_posix_data_t *) fh->f_fbtl_data;
 
         size_t avg_gap_size=0;
         size_t avg_block_size = 0;
@@ -71,12 +72,12 @@ ssize_t  mca_fbtl_posix_pwritev(ompio_file_t *fh )
         avg_block_size = avg_block_size / fh->f_num_of_io_entries;
         avg_gap_size = avg_gap_size / fh->f_num_of_io_entries;
 
-        if ( false == mca_fbtl_posix_write_datasieving      ||
-             0     == avg_gap_size                          ||
-             avg_block_size > mca_fbtl_posix_max_block_size ||
-             avg_gap_size   > mca_fbtl_posix_max_gap_size   ||
-             ompi_mpi_thread_multiple                       ||
-             !(fh->f_flags & OMPIO_COLLECTIVE_OP)            ) {
+        if ( false == d->write_datasieving              ||
+             0     == avg_gap_size                      ||
+             avg_block_size > d->max_block_size         ||
+             avg_gap_size   > d->max_gap_size           ||
+             ompi_mpi_thread_multiple                   ||
+             !(fh->f_flags & OMPIO_COLLECTIVE_OP)        ) {
             do_data_sieving = false;
         }
                 
@@ -140,29 +141,30 @@ ssize_t mca_fbtl_posix_pwritev_datasieving (ompio_file_t *fh, struct flock *lock
     int ret, i, j;
     ssize_t bytes_written=0, ret_code=0;
     char *temp_buf = NULL;
-    
+    mca_fbtl_posix_data_t *d = (mca_fbtl_posix_data_t *) fh->f_fbtl_data;
+
     int startindex = 0;
     int endindex   = 0;
     bool done = false;
     size_t total_bytes = 0;
-    
+
     while (!done) {
         // Break the io_array into chunks such that the size of the temporary
-        // buffer does not exceed mca_fbtl_posix_max_tmpbuf_size bytes.
+        // buffer does not exceed d->max_tmpbuf_size bytes.
         // Each iteration will thus work in the range (startindex, endindex[
         startindex = endindex;
         if ( startindex >= fh->f_num_of_io_entries  ) {
             done = true;
             break;
         }
-        
+
         size_t sstart = (size_t)fh->f_io_array[startindex].offset;
         size_t slen=0;
 
         for ( j = startindex; j < fh->f_num_of_io_entries; j++ ) {
             endindex = j;
-            slen = ((size_t)fh->f_io_array[j].offset + fh->f_io_array[j].length) - sstart;            
-            if (slen > mca_fbtl_posix_max_tmpbuf_size ) {
+            slen = ((size_t)fh->f_io_array[j].offset + fh->f_io_array[j].length) - sstart;
+            if (slen > d->max_tmpbuf_size ) {
                 endindex = j-1;
                 break;
             }

@@ -49,6 +49,77 @@ int ompi_fbtl_posix_max_prd_active_reqs=2048;
 
 #include "ompi/mca/fbtl/fbtl.h"
 #include "ompi/mca/fbtl/posix/fbtl_posix.h"
+#include "ompi/mca/common/ompio/common_ompio.h"
+
+/* Return the per-file data struct from an info-subscriber callback object.
+ * The object is the ompi_file_t whose f_io_selected_data wraps ompio_file_t. */
+static mca_fbtl_posix_data_t *fbtl_posix_data_from_subscriber(opal_infosubscriber_t *object)
+{
+    ompi_file_t *file = (ompi_file_t *) object;
+    mca_common_ompio_data_t *io_data = (mca_common_ompio_data_t *) file->f_io_selected_data;
+    if (NULL == io_data) {
+        return NULL;
+    }
+    return (mca_fbtl_posix_data_t *) io_data->ompio_fh.f_fbtl_data;
+}
+
+static const char *mca_fbtl_posix_read_datasieving_cb(opal_infosubscriber_t *object,
+                                                       const char *key, const char *value)
+{
+    mca_fbtl_posix_data_t *d = fbtl_posix_data_from_subscriber(object);
+    if (NULL == d || NULL == value) return NULL;
+    if (0 == strcasecmp(value, "true") || 0 == strcmp(value, "1")) {
+        d->read_datasieving = true;  return value;
+    }
+    if (0 == strcasecmp(value, "false") || 0 == strcmp(value, "0")) {
+        d->read_datasieving = false; return value;
+    }
+    return NULL;
+}
+
+static const char *mca_fbtl_posix_write_datasieving_cb(opal_infosubscriber_t *object,
+                                                        const char *key, const char *value)
+{
+    mca_fbtl_posix_data_t *d = fbtl_posix_data_from_subscriber(object);
+    if (NULL == d || NULL == value) return NULL;
+    if (0 == strcasecmp(value, "true") || 0 == strcmp(value, "1")) {
+        d->write_datasieving = true;  return value;
+    }
+    if (0 == strcasecmp(value, "false") || 0 == strcmp(value, "0")) {
+        d->write_datasieving = false; return value;
+    }
+    return NULL;
+}
+
+static const char *mca_fbtl_posix_max_block_size_cb(opal_infosubscriber_t *object,
+                                                     const char *key, const char *value)
+{
+    mca_fbtl_posix_data_t *d = fbtl_posix_data_from_subscriber(object);
+    size_t val;
+    if (NULL == d || NULL == value || '\0' == value[0]) return NULL;
+    if (1 == sscanf(value, "%zu", &val)) { d->max_block_size = val; return value; }
+    return NULL;
+}
+
+static const char *mca_fbtl_posix_max_gap_size_cb(opal_infosubscriber_t *object,
+                                                   const char *key, const char *value)
+{
+    mca_fbtl_posix_data_t *d = fbtl_posix_data_from_subscriber(object);
+    size_t val;
+    if (NULL == d || NULL == value || '\0' == value[0]) return NULL;
+    if (1 == sscanf(value, "%zu", &val)) { d->max_gap_size = val; return value; }
+    return NULL;
+}
+
+static const char *mca_fbtl_posix_max_tmpbuf_size_cb(opal_infosubscriber_t *object,
+                                                      const char *key, const char *value)
+{
+    mca_fbtl_posix_data_t *d = fbtl_posix_data_from_subscriber(object);
+    size_t val;
+    if (NULL == d || NULL == value || '\0' == value[0]) return NULL;
+    if (1 == sscanf(value, "%zu", &val) && val > 0) { d->max_tmpbuf_size = val; return value; }
+    return NULL;
+}
 
 /*
  * *******************************************************************
@@ -111,6 +182,28 @@ int mca_fbtl_posix_component_file_unquery (ompio_file_t *file) {
 }
 
 int mca_fbtl_posix_module_init (ompio_file_t *file) {
+
+    mca_fbtl_posix_data_t *d = malloc(sizeof(mca_fbtl_posix_data_t));
+    if (NULL == d) {
+        return OMPI_ERR_OUT_OF_RESOURCE;
+    }
+    d->read_datasieving  = mca_fbtl_posix_read_datasieving;
+    d->write_datasieving = mca_fbtl_posix_write_datasieving;
+    d->max_block_size    = mca_fbtl_posix_max_block_size;
+    d->max_gap_size      = mca_fbtl_posix_max_gap_size;
+    d->max_tmpbuf_size   = mca_fbtl_posix_max_tmpbuf_size;
+    file->f_fbtl_data = d;
+
+    mca_common_ompio_info_subscribe(file, "fbtl_posix_read_datasieving",  NULL,
+                                    mca_fbtl_posix_read_datasieving_cb);
+    mca_common_ompio_info_subscribe(file, "fbtl_posix_write_datasieving", NULL,
+                                    mca_fbtl_posix_write_datasieving_cb);
+    mca_common_ompio_info_subscribe(file, "fbtl_posix_max_block_size",    NULL,
+                                    mca_fbtl_posix_max_block_size_cb);
+    mca_common_ompio_info_subscribe(file, "fbtl_posix_max_gap_size",      NULL,
+                                    mca_fbtl_posix_max_gap_size_cb);
+    mca_common_ompio_info_subscribe(file, "fbtl_posix_max_tmpbuf_size",   NULL,
+                                    mca_fbtl_posix_max_tmpbuf_size_cb);
 
 #if defined (FBTL_POSIX_HAVE_AIO)
     /* An explicit fbtl_posix_max_aio_reqs wins; otherwise ask the system.
@@ -239,6 +332,8 @@ void mca_fbtl_posix_drain_reqs ( mca_fbtl_posix_request_data_t *data,
 
 
 int mca_fbtl_posix_module_finalize (ompio_file_t *file) {
+    free(file->f_fbtl_data);
+    file->f_fbtl_data = NULL;
     return OMPI_SUCCESS;
 }
 
