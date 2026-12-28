@@ -45,6 +45,7 @@ const char *mca_coll_basic_component_version_string =
  * Global variables
  */
 int mca_coll_basic_priority = 10;
+int mca_coll_basic_scatterv_max_requests = 4;
 int mca_coll_basic_crossover = 4;
 
 /*
@@ -105,6 +106,15 @@ basic_register(void)
                                            OPAL_INFO_LVL_9,
                                            MCA_BASE_VAR_SCOPE_ALL,
                                            &mca_coll_basic_crossover);
+    mca_coll_basic_scatterv_max_requests = 4;
+    (void) mca_base_component_var_register(&mca_coll_basic_component.collm_version,
+                                           "scatterv_max_requests",
+                                           "Largest number of sends the root of a scatterv has in "
+                                           "flight at once (0: no limit)",
+                                           MCA_BASE_VAR_TYPE_INT, NULL, 0, MCA_BASE_VAR_FLAG_SETTABLE,
+                                           OPAL_INFO_LVL_6,
+                                           MCA_BASE_VAR_SCOPE_ALL,
+                                           &mca_coll_basic_scatterv_max_requests);
 
     return OMPI_SUCCESS;
 }
