@@ -183,9 +183,13 @@ static int mca_btl_sm_component_register(void)
                                            MCA_BASE_VAR_SCOPE_LOCAL,
                                            &mca_btl_sm_component.fbox_max);
 
-    mca_btl_sm_component.fbox_size = 4096;
+    /* A 4KB fast box holds only a few dozen small messages, so a window of
+     * back-to-back small sends overflows it into the slower FIFO path.  16KB
+     * also lets messages up to 4KB (a quarter of the box) take it.  At most
+     * fbox_max peers get one, 512KB of the 16MB segment. */
+    mca_btl_sm_component.fbox_size = 16384;
     (void) mca_base_component_var_register(&mca_btl_sm_component.super.btl_version, "fbox_size",
-                                           "Size of per-peer fast transfer buffers. Must be a power of two (default: 4k)",
+                                           "Size of per-peer fast transfer buffers. Must be a power of two (default: 16k)",
                                            MCA_BASE_VAR_TYPE_UNSIGNED_INT, NULL, 0,
                                            MCA_BASE_VAR_FLAG_SETTABLE, OPAL_INFO_LVL_5,
                                            MCA_BASE_VAR_SCOPE_LOCAL,
