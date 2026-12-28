@@ -58,7 +58,7 @@ are catalogued below so that follow-up effort can target them directly.
 | errhandler  | 56% | errcode 80-99%; fatal handlers + invoke need runtime |
 | instance    | 50% | Sessions; PMIx-server paths are np>1 |
 | proc        | 49% | proc table is populated by the np>1 modex |
-| request     | 46% | generalized requests high; p2p completion is np>1 |
+| request     | 46% | generalized requests high; p2p completion via `MPI_COMM_SELF` (incl. truncation errors) |
 | group       | 39% | dense ops covered; sparse reps need large/np>1 groups |
 | runtime     | 36% | init covered; finalize/error/SPC paths thin |
 | communicator| 24% | most paths are collective/CID/FT, i.e. np>1 |
@@ -106,9 +106,12 @@ for most of the uncovered lines above.
   actual peer.
 
 ### request (`ompi/request/`)
-- `req_wait.c`, `req_test.c` -- the point-to-point completion paths
-  (waiting/testing on pending sends/receives) need a peer to make
-  progress; only generalized-request and NULL-request paths run here.
+- `req_wait.c`, `req_test.c` -- `request_errors` completes real
+  point-to-point receives over `MPI_COMM_SELF`, including truncated ones,
+  so the completion and error-reporting paths of the
+  `MPI_{Wait,Test}{,any,all,some}` and `MPI_Request_get_status*` families
+  run here, as do the generalized-request and NULL-request paths.  Blocking
+  on requests that only a remote peer can complete still needs `np>1`.
 - `req_ft.c` -- fault-tolerant request handling (multi-rank).
 
 ### instance (`ompi/instance/`)
