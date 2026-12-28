@@ -136,25 +136,42 @@ static int memheap_exchange_base_address(size_t size, void **address)
         return OSHMEM_ERROR;
     }
 
-    if (oshmem_my_proc_id() == 0) {
-        ptr = memheap_mmap_get(NULL, size);
-        base = ptr;
-    }
+    /*
+     * Every process proposes the address that the kernel selects for it, and
+     * the lowest proposal is used. The kernel places a new mapping below the
+     * lowest existing one, and the layout differs between processes (for
+     * example, transports attach peer segments and grow memory pools on
+     * demand). The proposal of one process can therefore be occupied in
+     * another one, while the lowest proposal is below the mappings of all.
+     */
+    ptr = memheap_mmap_get(NULL, size);
 
-    rc = oshmem_shmem_bcast(&base, sizeof(base), 0);
+    rc = oshmem_shmem_allgather(&ptr, bases, sizeof(ptr));
     if (OSHMEM_SUCCESS != rc) {
         MEMHEAP_ERROR("Failed to exchange allocated vma for base segment "
                       "(error %d)", rc);
         goto out;
     }
 
-    if (oshmem_my_proc_id() != 0) {
+    /* A process that failed to allocate reports NULL, which is the lowest */
+    base = bases[0];
+    for (i = 1; i < nprocs; i++) {
+        if (bases[i] < base) {
+            base = bases[i];
+        }
+    }
+
+    if ((base != NULL) && (ptr != base)) {
+        if (ptr != NULL) {
+            (void)munmap(ptr, size);
+        }
+
         ptr = memheap_mmap_get(base, size);
     }
 
     MEMHEAP_VERBOSE(100, "#%d: exchange base address: base %p: %s",
                     oshmem_my_proc_id(), base,
-                    (base == ptr)? "ok" : "unavailable");
+                    ((base != NULL) && (base == ptr))? "ok" : "unavailable");
 
     *address = base;
     if (need_sync) {
@@ -172,7 +189,7 @@ static int memheap_exchange_base_address(size_t size, void **address)
                 break;
             }
         }
-    } else if (ptr != base) {
+    } else if ((base == NULL) || (ptr != base)) {
         /* Any failure terminates the rank and others start teardown */
         rc = OSHMEM_ERROR;
     }
