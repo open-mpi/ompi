@@ -57,6 +57,16 @@ AC_DEFUN([OMPI_MPIEXT_example_NEED_INIT], [1])
 # someday, we may need to split this into multiple macros.
 #AC_DEFUN([OMPI_MPIEXT_example_HAVE_OBJECT], [0])
 
+# By default, extensions are NOT included in the MPI Forum standard
+# ABI library (libmpi_abi.la), because libmpiext_example_c.la is
+# compiled against Open MPI's handle types and cannot accept
+# standard-ABI handles.  If your extension also builds a standard-ABI
+# flavor of its C bindings in
+# $build_dir/ompi/mpiext/example/c/libmpiext_example_abi.la (see
+# ompi/mpiext/xcallbacks for an example), define this macro as 1 so
+# that library is added to the dependency list of libmpi_abi.la.
+#AC_DEFUN([OMPI_MPIEXT_example_HAVE_STANDARD_ABI], [1])
+
 # This is a hook that runs after the CONFIG macro and after the
 # configure system decides if this extension will be built (such
 # as if it was disabled by configure option).  This is a great

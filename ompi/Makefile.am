@@ -235,11 +235,15 @@ if OMPI_REEXPORT_MACOS
 lib@OMPI_LIBMPI_NAME@_la_LDFLAGS += -L$(abs_builddir)/.libs -Wl,-reexport-lopen_mpi
 endif
 
-# The MPI Standard ABI library
+# The MPI Standard ABI library.  Only MPI extensions that provide a
+# standard-ABI flavor of their C bindings (OMPI_MPIEXT_C_ABI_LIBS) are
+# linked in; OMPI_MPIEXT_C_LIBS expects Open MPI handles and must not
+# be used here.
 libmpi_abi_la_SOURCES =
 libmpi_abi_la_LIBADD = \
         libopen_mpi.la \
-	mpi/c/libmpi_c_abi.la \
+        mpi/c/libmpi_c_abi.la \
+        $(OMPI_MPIEXT_C_ABI_LIBS) \
 	mpi/tool/libmpi_mpit_abi.la
 libmpi_abi_la_DEPENDENCIES = $(libmpi_abi_la_LIBADD)
 

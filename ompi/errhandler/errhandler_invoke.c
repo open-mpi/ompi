@@ -126,7 +126,7 @@ int ompi_errhandler_invoke(ompi_errhandler_t *errhandler, void *mpi_object,
 
         /* Invoke the error handler of MPI_COMM_WORLD or MPI_COMM_SELF
            through the same dispatch as any other communicator, so that
-           the ABI converter is honored */
+           the ABI converter and extended (_x) callbacks are honored */
         comm = (ompi_mpi_compat_mpi3)? &ompi_mpi_comm_world.comm: &ompi_mpi_comm_self.comm;
         errhandler = comm->error_handler;
         mpi_object = comm;
@@ -151,7 +151,10 @@ int ompi_errhandler_invoke(ompi_errhandler_t *errhandler, void *mpi_object,
             if (NULL != errhandler->eh_converter_fn) {
                 errhandler->eh_converter_fn((void *)&comm, object_type, eh_err_code);
             }
-            if (NULL != errhandler->eh_comm_fn) {
+            if (NULL != errhandler->eh_comm_fn_x) {
+                /* Extended callback variant - pass extra_state instead of message */
+                errhandler->eh_comm_fn_x(comm, *eh_err_code, errhandler->extra_state);
+            } else if (NULL != errhandler->eh_comm_fn) {
                 errhandler->eh_comm_fn(&comm, eh_err_code, message, NULL);
             }
             break;
@@ -173,7 +176,10 @@ int ompi_errhandler_invoke(ompi_errhandler_t *errhandler, void *mpi_object,
             if (NULL != errhandler->eh_converter_fn) {
                 errhandler->eh_converter_fn((void *)&win, object_type, eh_err_code);
             }
-            if (NULL != errhandler->eh_win_fn) {
+            if (NULL != errhandler->eh_win_fn_x) {
+                /* Extended callback variant - pass extra_state instead of message */
+                errhandler->eh_win_fn_x(win, *eh_err_code, errhandler->extra_state);
+            } else if (NULL != errhandler->eh_win_fn) {
                 errhandler->eh_win_fn(&win, eh_err_code, message, NULL);
             }
             break;
@@ -195,7 +201,10 @@ int ompi_errhandler_invoke(ompi_errhandler_t *errhandler, void *mpi_object,
             if (NULL != errhandler->eh_converter_fn) {
                 errhandler->eh_converter_fn((void *)&file, object_type, eh_err_code);
             }
-            if (NULL != errhandler->eh_file_fn) {
+            if (NULL != errhandler->eh_file_fn_x) {
+                /* Extended callback variant - pass extra_state instead of message */
+                errhandler->eh_file_fn_x(file, *eh_err_code, errhandler->extra_state);
+            } else if (NULL != errhandler->eh_file_fn) {
                 errhandler->eh_file_fn(&file, eh_err_code, message, NULL);
             }
             break;
@@ -217,7 +226,10 @@ int ompi_errhandler_invoke(ompi_errhandler_t *errhandler, void *mpi_object,
             if (NULL != errhandler->eh_converter_fn) {
                 errhandler->eh_converter_fn((void *)&instance, object_type, eh_err_code);
             }
-            if (NULL != errhandler->eh_instance_fn) {
+            if (NULL != errhandler->eh_instance_fn_x) {
+                /* Extended callback variant - pass extra_state instead of message */
+                errhandler->eh_instance_fn_x(instance, *eh_err_code, errhandler->extra_state);
+            } else if (NULL != errhandler->eh_instance_fn) {
                 errhandler->eh_instance_fn(&instance, eh_err_code, message, NULL);
             }
             break;
