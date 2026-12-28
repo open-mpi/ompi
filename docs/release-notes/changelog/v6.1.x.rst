@@ -104,6 +104,10 @@ Open MPI version v6.1.0
   now installs only the agreements it implements, and declines
   communicators it has nothing to offer for.
 
+- Fixed ``MPI_Gather`` silently returning wrong data, or crashing, when
+  the data gathered by the root, or by an intermediate process, exceeds
+  2^31 - 1 elements although the count passed by each process is smaller.
+
 - ``coll/ucc`` now creates a UCC context per family of communicators
   instead of one per process over ``MPI_COMM_WORLD``.  MPI Sessions
   programs that never create ``MPI_COMM_WORLD`` can use UCC, and a
