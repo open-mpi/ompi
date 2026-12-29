@@ -560,11 +560,27 @@ static int get_provider_nic_pci(struct fi_info *provider, struct fi_pci_attr *pc
 }
 #endif /* OPAL_OFI_PCI_DATA_AVAILABLE */
 
+uintptr_t opal_common_ofi_pci_obj_root_id(hwloc_obj_t obj)
+{
+    /* Climb out of the PCI hierarchy.  The last bridge before a non-IO parent
+     * is the host bridge, and every device under it shares a root complex.
+     * The object address identifies it: all callers read the same topology, so
+     * two devices under one root complex return the same pointer.  It is only
+     * a key, never an ordering -- pointer values differ between processes. */
+    while (NULL != obj->parent
+           && (HWLOC_OBJ_BRIDGE == obj->parent->type
+               || HWLOC_OBJ_PCI_DEVICE == obj->parent->type)) {
+        obj = obj->parent;
+    }
+
+    return (uintptr_t) obj;
+}
+
 int opal_common_ofi_pci_root_id(struct fi_info *provider, uintptr_t *root_id)
 {
 #if OPAL_OFI_PCI_DATA_AVAILABLE
     struct fi_pci_attr pci = {0};
-    hwloc_obj_t obj, top;
+    hwloc_obj_t obj;
 
     if (NULL == provider || NULL == root_id) {
         return OPAL_ERR_BAD_PARAM;
@@ -585,20 +601,7 @@ int opal_common_ofi_pci_root_id(struct fi_info *provider, uintptr_t *root_id)
         return OPAL_ERR_NOT_AVAILABLE;
     }
 
-    /* Climb out of the PCI hierarchy.  The last bridge before a non-IO parent
-     * is the host bridge, and every device under it shares a root complex.
-     * The object address identifies it: all callers read the same topology, so
-     * two devices under one root complex return the same pointer.  It is only
-     * a key, never an ordering -- pointer values differ between processes. */
-    top = obj;
-    while (NULL != obj->parent
-           && (HWLOC_OBJ_BRIDGE == obj->parent->type
-               || HWLOC_OBJ_PCI_DEVICE == obj->parent->type)) {
-        obj = obj->parent;
-        top = obj;
-    }
-
-    *root_id = (uintptr_t) top;
+    *root_id = opal_common_ofi_pci_obj_root_id(obj);
     return OPAL_SUCCESS;
 #else
     if (NULL != root_id) {

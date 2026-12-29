@@ -30,6 +30,7 @@
 #include "opal/util/argv.h"
 #include "opal/util/printf.h"
 
+#include "opal/mca/accelerator/accelerator.h"
 #include "opal/mca/btl/base/base.h"
 #include "opal/mca/btl/btl.h"
 #include "opal/mca/common/ofi/common_ofi.h"
@@ -125,6 +126,81 @@ static int mca_btl_ofi_nic_compare(const void *a, const void *b)
     }
     rc = strcmp(x->root_complex, y->root_complex);
     return (0 != rc) ? rc : strcmp(x->domain_name, y->domain_name);
+}
+
+/* Where this process's accelerator sits among the node's accelerators of the same kind. */
+typedef struct {
+    /* key of its root complex, as returned by opal_common_ofi_pci_root_id() */
+    uintptr_t root;
+    /* its position among those under its root complex, and how many there are */
+    int index_in_root;
+    int num_in_root;
+    /* its position among those on the node, and how many there are */
+    int index_in_node;
+    int num_in_node;
+} mca_btl_ofi_accelerator_t;
+
+/* Find the accelerator this process uses. Returns OPAL_ERR_NOT_AVAILABLE when there is none, or
+ * when it is not known yet. */
+static int mca_btl_ofi_my_accelerator(mca_btl_ofi_accelerator_t *accel)
+{
+    opal_accelerator_pci_attr_t pci = {0};
+    hwloc_obj_t mine, obj = NULL;
+    int num_devices = 0, dev_id = 0;
+
+    if (NULL == opal_accelerator.num_devices || NULL == opal_accelerator.get_device
+        || NULL == opal_accelerator.get_device_pci_attr) {
+        return OPAL_ERR_NOT_AVAILABLE;
+    }
+    if (OPAL_SUCCESS != opal_accelerator.num_devices(&num_devices) || 1 > num_devices) {
+        return OPAL_ERR_NOT_AVAILABLE;
+    }
+    if (1 < num_devices) {
+        /* The process sees several devices, so it has to have selected one. Device 0 is also what
+         * a runtime reports when nothing was selected, and taking it at its word would send every
+         * process on the node to the NICs near device 0. */
+        if (OPAL_SUCCESS != opal_accelerator.get_device(&dev_id) || 1 > dev_id) {
+            return OPAL_ERR_NOT_AVAILABLE;
+        }
+    }
+    if (OPAL_SUCCESS != opal_accelerator.get_device_pci_attr(dev_id, &pci)) {
+        return OPAL_ERR_NOT_AVAILABLE;
+    }
+
+    if (0 > opal_hwloc_base_get_topology() || NULL == opal_hwloc_topology) {
+        return OPAL_ERR_NOT_AVAILABLE;
+    }
+    mine = hwloc_get_pcidev_by_busid(opal_hwloc_topology, pci.domain_id, pci.bus_id, pci.device_id,
+                                     pci.function_id);
+    if (NULL == mine) {
+        return OPAL_ERR_NOT_AVAILABLE;
+    }
+
+    memset(accel, 0, sizeof(*accel));
+    accel->root = opal_common_ofi_pci_obj_root_id(mine);
+    while (NULL != (obj = hwloc_get_next_pcidev(opal_hwloc_topology, obj))) {
+        if (obj->attr->pcidev.vendor_id != mine->attr->pcidev.vendor_id
+            || obj->attr->pcidev.class_id != mine->attr->pcidev.class_id) {
+            continue;
+        }
+        if (obj == mine) {
+            accel->index_in_root = accel->num_in_root;
+            accel->index_in_node = accel->num_in_node;
+        }
+        if (opal_common_ofi_pci_obj_root_id(obj) == accel->root) {
+            accel->num_in_root++;
+        }
+        accel->num_in_node++;
+    }
+
+    return OPAL_SUCCESS;
+}
+
+/* The first of num_ranks local ranks in block number block, when they are divided into num_blocks
+ * contiguous blocks. */
+static inline int mca_btl_ofi_block_first(int block, int num_blocks, int num_ranks)
+{
+    return (int) (((long) block * num_ranks + num_blocks - 1) / num_blocks);
 }
 
 #if PMIX_NUMERIC_VERSION >= 0x00060000
@@ -298,6 +374,16 @@ static int mca_btl_ofi_component_register(void)
         "among the local processes. Experimental.",
         MCA_BASE_VAR_TYPE_INT, NULL, 0, 0, OPAL_INFO_LVL_5, MCA_BASE_VAR_SCOPE_READONLY,
         &mca_btl_ofi_component.requested_modules_per_proc);
+
+    mca_btl_ofi_component.accelerator_nics = true;
+    (void) mca_base_component_var_register(
+        &mca_btl_ofi_component.super.btl_version, "accelerator_nics",
+        "Whether each process opens the NICs under the same PCI root complex as the accelerator it "
+        "uses. When false, or when the accelerator is not known, NICs are divided among the local "
+        "processes by local rank, which can use more of the node's NICs when few processes send "
+        "mostly host memory.",
+        MCA_BASE_VAR_TYPE_BOOL, NULL, 0, 0, OPAL_INFO_LVL_5, MCA_BASE_VAR_SCOPE_READONLY,
+        &mca_btl_ofi_component.accelerator_nics);
 
     mca_btl_ofi_component.num_cqe_read = MCA_BTL_OFI_NUM_CQE_READ;
 
@@ -694,6 +780,10 @@ no_hmem:
     int *group_start = NULL;
     int *group_size = NULL;
     int num_groups = 0;
+    /* This process's accelerator, and the group of NICs under the same root complex as it: -1
+     * when the accelerator is not known or has no NIC there. */
+    mca_btl_ofi_accelerator_t accel;
+    int accel_group = -1;
 
     /* An assigned set was already chosen by locality, so it is used as it is. */
     if (1 < num_nics && 0 == num_assigned) {
@@ -738,6 +828,18 @@ no_hmem:
             }
 
             if (0 < resolved) {
+                const char *accel_root_complex = NULL;
+
+                if (mca_btl_ofi_component.accelerator_nics
+                    && OPAL_SUCCESS == mca_btl_ofi_my_accelerator(&accel)) {
+                    for (int i = 0; i < num_nics; i++) {
+                        if (roots[i] == accel.root) {
+                            accel_root_complex = nics[i].root_complex;
+                            break;
+                        }
+                    }
+                }
+
                 qsort(nics, num_nics, sizeof(*nics), mca_btl_ofi_nic_compare);
 
                 group_start = (int *) calloc(num_nics, sizeof(int));
@@ -747,6 +849,10 @@ no_hmem:
                         unique_domains[i] = nics[i].domain_name;
                         if (0 == i || 0 != strcmp(nics[i].root_complex, nics[i - 1].root_complex)) {
                             group_start[num_groups] = i;
+                            if (NULL != accel_root_complex
+                                && 0 == strcmp(nics[i].root_complex, accel_root_complex)) {
+                                accel_group = num_groups;
+                            }
                             num_groups++;
                         }
                         group_size[num_groups - 1]++;
@@ -786,16 +892,44 @@ no_hmem:
         /* Hand each process one root complex, sharing a complex between
          * processes when there are more processes than complexes, and split
          * that complex's NICs among the processes that share it. */
-        /* Contiguous blocks of local ranks share a complex, matching the usual
-         * rank -> accelerator placement (accelerator = local_rank * n / local_size),
-         * where consecutive ranks sit on the same complex. Round-robin
-         * (local_rank % num_groups) hands ranks 0 and 1 different complexes and
-         * puts most of them away from their GPU. */
-        int g = (int) (((long) my_local_rank * num_groups) / num_local_procs);
-        int first = (int) (((long) g * num_local_procs + num_groups - 1) / num_groups);
-        int next = (int) (((long) (g + 1) * num_local_procs + num_groups - 1) / num_groups);
-        int peers_here = (next > first) ? next - first : 1;
-        int rank_here = my_local_rank - first;
+        int g, peers_here, rank_here;
+
+        if (0 <= accel_group) {
+            /* Take the root complex of this process's accelerator. Which accelerators the other
+             * processes use is not known here, so expect them to be spread evenly, and take the
+             * share of the NICs that goes with this accelerator's position under the complex. */
+            int sharing, share;
+
+            g = accel_group;
+            peers_here = (num_local_procs + num_groups - 1) / num_groups;
+            /* When processes outnumber accelerators, tell those on one accelerator apart by local
+             * rank, whether ranks were given to accelerators in blocks or round-robin. */
+            sharing = (peers_here + accel.num_in_root - 1) / accel.num_in_root;
+            if (((long) my_local_rank * accel.num_in_node) / num_local_procs
+                == accel.index_in_node) {
+                share = my_local_rank
+                        - mca_btl_ofi_block_first(accel.index_in_node, accel.num_in_node,
+                                                  num_local_procs);
+            } else {
+                share = my_local_rank / accel.num_in_node;
+            }
+            rank_here = accel.index_in_root * sharing + (share % sharing);
+        } else {
+            /* Contiguous blocks of local ranks share a complex, matching the usual
+             * rank -> accelerator placement (accelerator = local_rank * n / local_size),
+             * where consecutive ranks sit on the same complex. Round-robin
+             * (local_rank % num_groups) hands ranks 0 and 1 different complexes and
+             * puts most of them away from their GPU. */
+            int first, next;
+
+            g = (int) (((long) my_local_rank * num_groups) / num_local_procs);
+            first = mca_btl_ofi_block_first(g, num_groups, num_local_procs);
+            next = mca_btl_ofi_block_first(g + 1, num_groups, num_local_procs);
+            peers_here = (next > first) ? next - first : 1;
+            rank_here = my_local_rank - first;
+        }
+        BTL_VERBOSE(("ofi btl: using NICs under root complex %d, chosen by %s", g,
+                     (0 <= accel_group) ? "this process's accelerator" : "local rank"));
         int per_proc = group_size[g] / peers_here;
 
         if (1 > per_proc) {

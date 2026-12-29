@@ -168,8 +168,19 @@ the ``ofi`` BTL opens several of them, one BTL module per interface, and the
 root complex they sit under, and each process takes its interfaces from one
 root complex: driving concurrent traffic through interfaces under more than one
 root complex can be much slower than using fewer interfaces under one.
-Contiguous blocks of local ranks share a root complex, which with the usual
-placement of one rank per GPU puts each rank on the root complex of its GPU.
+
+A process that uses an accelerator takes its interfaces from the root complex of
+that accelerator, in whatever order accelerators were given to the processes.
+The accelerator is known when it is the only one the process can see, for
+example through ``CUDA_VISIBLE_DEVICES``, or when the process selected one other
+than device 0 before calling ``MPI_Init``.  Otherwise contiguous blocks of local
+ranks share a root complex, which with one rank per GPU in local rank order also
+puts each rank on the root complex of its GPU.
+
+When a node runs few processes and their accelerators share a root complex, the
+processes share its interfaces too, and the others on the node stay idle.  A job
+that sends mostly host memory can get more bandwidth with
+``btl_ofi_accelerator_nics`` set to false.
 
 .. list-table::
    :header-rows: 1
@@ -181,6 +192,10 @@ placement of one rank per GPU puts each rank on the root complex of its GPU.
      - 0
      - Number of interfaces each process opens; 0 divides them among the
        local processes.  Experimental.
+   * - ``btl_ofi_accelerator_nics``
+     - true
+     - Whether each process opens the interfaces near the accelerator it uses.
+       When false, interfaces are divided by local rank.
    * - ``btl_ofi_frag_size``
      - 65536
      - Payload bytes of one fragment, which is also the eager limit and the

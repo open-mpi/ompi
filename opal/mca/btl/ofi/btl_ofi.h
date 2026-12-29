@@ -182,6 +182,10 @@ struct mca_btl_ofi_component_t {
      * computed in mca_btl_ofi_component_init(). */
     int requested_modules_per_proc;
 
+    /** btl_ofi_accelerator_nics: whether to open the NICs near this process's accelerator instead
+     * of dividing them by local rank. */
+    bool accelerator_nics;
+
     /** All BTL OFI modules (1 per tl) */
     mca_btl_ofi_module_t **modules;
     int modules_allocated;
