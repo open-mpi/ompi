@@ -1136,6 +1136,15 @@ static int accelerator_cuda_get_device_pci_attr(int dev_id, opal_accelerator_pci
         return OPAL_ERR_BAD_PARAM;
     }
 
+    /* Avoid delayed initialization when a caller only wants to know
+     * whether this thread already has an accelerator affinity. */
+    if (MCA_ACCELERATOR_NO_DEVICE_ID == dev_id) {
+        CUdevice current;
+        if (CUDA_SUCCESS != cuCtxGetDevice(&current)) {
+            return OPAL_ERR_NOT_AVAILABLE;
+        }
+        dev_id = current;
+    }
     result = cuDeviceGetPCIBusId(pci_bus_id, PCI_BUS_ID_LENGTH, dev_id);
 
     if (CUDA_SUCCESS != result) {

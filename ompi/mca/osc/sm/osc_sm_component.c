@@ -16,6 +16,7 @@
  * Copyright (c) 2020      High Performance Computing Center Stuttgart,
  *                         University of Stuttgart.  All rights reserved.
  * Copyright (c) 2025      Stony Brook University.  All rights reserved.
+ * Copyright (c) 2026      SAI contributors.
  * $COPYRIGHT$
  *
  * Additional copyrights may follow
@@ -34,8 +35,150 @@
 #include "opal/align.h"
 #include "opal/util/printf.h"
 #include "opal/mca/mpool/base/base.h"
+#include "opal/mca/hwloc/base/base.h"
+#include "opal/mca/hwloc/hwloc-internal.h"
+#include "opal/mca/accelerator/base/base.h"
+#include <limits.h>
+#if defined(__linux__)
+#include <linux/magic.h>
+#include <linux/mempolicy.h>
+#include <errno.h>
+#include <unistd.h>
+#include <sys/syscall.h>
+#include <sys/vfs.h>
+#endif
 
 #include "osc_sm.h"
+
+/* The allocation collective exchanges a length and, on supported systems,
+ * the PCI address and NUMA node of the caller's existing CUDA context. */
+enum { SM_LENGTH, SM_DEVICE, SM_NODE, SM_FIELDS };
+typedef unsigned long sm_region_t[SM_FIELDS];
+
+#if defined(SYS_get_mempolicy) && HWLOC_API_VERSION >= 0x00020000
+static void sm_gpu_region(sm_region_t region)
+{
+    opal_accelerator_pci_attr_t attr;
+    hwloc_obj_t pci, ancestor;
+    int mode;
+
+    if (0 != syscall(SYS_get_mempolicy, &mode, NULL, 0UL, NULL, 0UL)
+        || MPOL_DEFAULT != mode
+        || 0 != strcmp("cuda", opal_accelerator_base_selected_component.base_version.mca_component_name)
+        || NULL == opal_accelerator.get_device_pci_attr
+        || OPAL_SUCCESS != opal_accelerator.get_device_pci_attr(MCA_ACCELERATOR_NO_DEVICE_ID, &attr)
+        || OPAL_SUCCESS != opal_hwloc_base_get_topology()
+        || !hwloc_topology_is_thissystem(opal_hwloc_topology)) {
+        return;
+    }
+    pci = hwloc_get_pcidev_by_busid(opal_hwloc_topology, attr.domain_id, attr.bus_id,
+                                   attr.device_id, attr.function_id);
+    if (NULL == pci) {
+        return;
+    }
+    ancestor = hwloc_get_non_io_ancestor_obj(opal_hwloc_topology, pci);
+    if (NULL == ancestor || NULL == ancestor->nodeset || 1 != hwloc_bitmap_weight(ancestor->nodeset)) {
+        return;
+    }
+    region[SM_NODE] = hwloc_bitmap_first(ancestor->nodeset);
+    region[SM_DEVICE] = ((unsigned long) attr.domain_id << 16) |
+                        (attr.bus_id << 8) | (attr.device_id << 3) | attr.function_id;
+}
+
+/* Each peer may have a different mems_allowed. A shared policy affects all
+ * mappings of the object, so every rank must permit all requested nodes. */
+static bool sm_nodes_allowed(const sm_region_t *regions, int count)
+{
+    const unsigned long bits = 8 * sizeof(unsigned long);
+    unsigned long *mask;
+    unsigned long n = 1024;
+    for (;;) {
+        mask = calloc(n / bits, sizeof(unsigned long));
+        if (!mask) {
+            return false;
+        }
+        if (0 == syscall(SYS_get_mempolicy, NULL, mask, n, NULL, MPOL_F_MEMS_ALLOWED)) {
+            break;
+        }
+        int error = errno;
+        free(mask);
+        if (EINVAL != error || n >= 1024 * 1024) {
+            return false;
+        }
+        n *= 2;
+    }
+    bool ok = true;
+    for (int i = 0; i < count; ++i) {
+        unsigned long node = regions[i][SM_NODE];
+        if (node >= n || !(mask[node / bits] & (1UL << (node % bits))) ||
+            !hwloc_bitmap_isset(hwloc_topology_get_allowed_nodeset(opal_hwloc_topology), node)) {
+            ok = false;
+            break;
+        }
+    }
+    free(mask);
+    return ok;
+}
+
+static bool sm_default_pages(const char *file, char *base, size_t size, size_t page)
+{
+    struct statfs fs;
+    int mode;
+    if (!size || !page || size % page || (uintptr_t) base % page || !file || '/' != file[0] ||
+        0 != statfs(file, &fs) || TMPFS_MAGIC != fs.f_type) {
+        return false;
+    }
+    for (size_t off = 0; off < size; off += page) {
+        if (0 != syscall(SYS_get_mempolicy, &mode, NULL, 0UL, base + off, MPOL_F_ADDR) ||
+            MPOL_DEFAULT != mode) {
+            return false;
+        }
+    }
+    return true;
+}
+
+static int sm_localize_window(ompi_osc_sm_module_t *module, const sm_region_t *regions,
+                              int count, size_t offset, size_t page)
+{
+    ompi_communicator_t *comm = module->comm;
+    const int me = ompi_comm_rank(comm);
+    for (int i = 0; i < count; ++i) {
+        if (ULONG_MAX == regions[i][SM_NODE]) {
+            return OMPI_SUCCESS;
+        }
+        for (int j = 0; j < i; ++j) {
+            if (regions[i][SM_DEVICE] == regions[j][SM_DEVICE]) {
+                return OMPI_SUCCESS;
+            }
+        }
+        if (i < me) {
+            offset += regions[i][SM_LENGTH];
+        }
+    }
+    char *base = (char *) module->segment_base + offset;
+    size_t size = regions[me][SM_LENGTH];
+    hwloc_nodeset_t nodes = hwloc_bitmap_alloc();
+    int eligible = nodes && !hwloc_bitmap_only(nodes, regions[me][SM_NODE]) &&
+                   sm_nodes_allowed(regions, count) &&
+                   sm_default_pages(module->seg_ds.seg_name, base, size, page);
+    int rc = comm->c_coll->coll_allreduce(MPI_IN_PLACE, &eligible, 1, MPI_INT, MPI_MIN, comm,
+                                         comm->c_coll->coll_allreduce_module);
+    if (OMPI_SUCCESS == rc && eligible) {
+        int flags = HWLOC_MEMBIND_BYNODESET | HWLOC_MEMBIND_NOCPUBIND;
+        /* Prefer the local node, with normal kernel fallback under pressure.
+         * Leave policy for the calling thread and all resident pages alone. */
+        int result = hwloc_set_area_membind(opal_hwloc_topology, base, size, nodes,
+                                            HWLOC_MEMBIND_BIND, flags);
+        opal_output_verbose(MCA_BASE_VERBOSE_DEBUG, ompi_osc_base_framework.framework_output,
+                            "osc/sm GPU-local window rank %d node %lu size %zu rc %d",
+                            me, regions[me][SM_NODE], size, result);
+    }
+    if (NULL != nodes) {
+        hwloc_bitmap_free(nodes);
+    }
+    return rc;
+}
+#endif
 
 static int component_open(void);
 static int component_init(bool enable_progress_threads, bool enable_mpi_threads);
@@ -253,7 +396,9 @@ component_select(struct ompi_win_t *win, void **base, size_t size, ptrdiff_t dis
         if (NULL == module->posts) return OMPI_ERR_TEMP_OUT_OF_RESOURCE;
         module->posts[0] = (osc_sm_post_atomic_type_t *) (module->posts + 1);
     } else {
-        unsigned long total, *rbuf;
+        unsigned long total;
+        sm_region_t mine = {0, 0, ULONG_MAX};
+        sm_region_t *rbuf;
         int i, flag;
         size_t pagesize;
         size_t state_size;
@@ -266,7 +411,7 @@ component_select(struct ompi_win_t *win, void **base, size_t size, ptrdiff_t dis
         /* get the pagesize */
         pagesize = opal_getpagesize();
 
-        rbuf = malloc(sizeof(unsigned long) * comm_size);
+        rbuf = malloc(sizeof(*rbuf) * comm_size);
         if (NULL == rbuf) return OMPI_ERR_TEMP_OUT_OF_RESOURCE;
 
         /* Note that the alloc_shared_noncontig info key only has
@@ -290,9 +435,18 @@ component_select(struct ompi_win_t *win, void **base, size_t size, ptrdiff_t dis
                                 "allocating window using contiguous strategy");
         }
 
-        total = size;
-        ret = module->comm->c_coll->coll_allgather(&total, 1, MPI_UNSIGNED_LONG,
-                                                  rbuf, 1, MPI_UNSIGNED_LONG,
+        mine[SM_LENGTH] = size;
+#if defined(SYS_get_mempolicy) && HWLOC_API_VERSION >= 0x00020000
+        bool local = false;
+        if (MPI_WIN_FLAVOR_SHARED == flavor && !module->noncontig && size && pagesize
+            && 0 == size % pagesize
+            && OMPI_SUCCESS == opal_info_get_bool(info, "ompi_sm_gpu_locality", &local, &flag)
+            && flag && local) {
+            sm_gpu_region(mine);
+        }
+#endif
+        ret = module->comm->c_coll->coll_allgather(mine, SM_FIELDS, MPI_UNSIGNED_LONG,
+                                                  rbuf, SM_FIELDS, MPI_UNSIGNED_LONG,
                                                   module->comm,
                                                   module->comm->c_coll->coll_allgather_module);
         if (OMPI_SUCCESS != ret) {
@@ -302,7 +456,7 @@ component_select(struct ompi_win_t *win, void **base, size_t size, ptrdiff_t dis
 
         total = 0;
         for (i = 0 ; i < comm_size ; ++i) {
-            total += rbuf[i];
+            total += rbuf[i][SM_LENGTH];
             if (module->noncontig) {
                 total += OPAL_ALIGN_PAD_AMOUNT(total, pagesize);
             }
@@ -350,6 +504,14 @@ component_select(struct ompi_win_t *win, void **base, size_t size, ptrdiff_t dis
             goto error;
         }
 
+#if defined(SYS_get_mempolicy) && HWLOC_API_VERSION >= 0x00020000
+        /* The backing object must still be visible to all ranks. */
+        ret = sm_localize_window(module, rbuf, comm_size, data_base_size, pagesize);
+        if (OMPI_SUCCESS != ret) {
+            free(rbuf);
+            goto error;
+        }
+#endif
         /* wait for all processes to attach */
         ret = module->comm->c_coll->coll_barrier (module->comm, module->comm->c_coll->coll_barrier_module);
         if (OMPI_SUCCESS != ret) {
@@ -379,10 +541,10 @@ component_select(struct ompi_win_t *win, void **base, size_t size, ptrdiff_t dis
                 module->posts[i] = module->posts[i - 1] + post_size;
             }
 
-            module->sizes[i] = rbuf[i];
+            module->sizes[i] = rbuf[i][SM_LENGTH];
             if (module->sizes[i] || !module->noncontig) {
                 module->bases[i] = ((char *) module->segment_base) + total;
-                total += rbuf[i];
+                total += module->sizes[i];
                 if (module->noncontig) {
                     total += OPAL_ALIGN_PAD_AMOUNT(total, pagesize);
                 }
