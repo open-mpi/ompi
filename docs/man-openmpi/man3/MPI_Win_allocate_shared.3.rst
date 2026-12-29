@@ -62,6 +62,16 @@ alloc_shared_noncontig
    implementation to modify the data layout (e.g., padding to reduce
    access latency).
 
+ompi_sm_gpu_locality
+   If all ranks set this Open MPI hint to *true*, the osc/sm component
+   may place each rank's pages near its current CUDA device. This requires
+   a contiguous Linux tmpfs window, page-aligned nonempty regions, distinct
+   devices and one identifiable NUMA node per device. All ranks must
+   permit the selected nodes and use the default memory policy. Placement
+   is a preference and may fail under memory pressure. This hint does
+   not select a device, migrate pages or change CPU affinity. It defaults
+   to *false*.
+
 blocking_fence
    If set to *true*, the osc/sm component will use :ref:`MPI_Barrier` for
    :ref:`MPI_Win_fence`. If set to *false* a condition variable and counter

@@ -613,7 +613,9 @@ typedef int (*opal_accelerator_base_module_get_device_fn_t)(
 /**
  * Retrieves PCI attributes of an accelerator device.
  *
- * @param[int] dev_id        Accelerator device id
+ * @param[in] dev_id         Accelerator device id. The CUDA backend accepts
+ *                           MCA_ACCELERATOR_NO_DEVICE_ID to query an existing
+ *                           current context without creating a context.
  * @param[out] pci_attr      PCI attributes of the requested device
  *
  * @return                   OPAL_SUCCESS or error status on failure

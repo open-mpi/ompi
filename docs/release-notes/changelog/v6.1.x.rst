@@ -8,6 +8,12 @@ Open MPI version v6.1.0
 --------------------------
 :Date: ...fill me in...
 
+- The ``osc/sm`` component now accepts the ``ompi_sm_gpu_locality`` info
+  hint for ``MPI_Win_allocate_shared``.  On Linux, when all ranks request
+  it, Open MPI can prefer a NUMA node near each rank's current CUDA
+  device for that rank's shared window pages.  The hint defaults to
+  false.
+
 - ``coll/tuned``: ``MPI_Allgather`` and ``MPI_Allgatherv`` no longer hang,
   fail or return wrong data when the send and receive counts differ, when
   processes pass different send counts and datatypes for the same data,
