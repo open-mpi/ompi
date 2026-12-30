@@ -294,6 +294,16 @@ OPAL_DECLSPEC int opal_common_ofi_fabric_release(struct fid_fabric *fabric);
 OPAL_DECLSPEC int opal_common_ofi_pci_root_id(struct fi_info *provider, uintptr_t *root_id);
 
 /**
+ * Identify the PCI root complex a PCI device sits under
+ *
+ * @param obj (IN)         PCI device in opal_hwloc_topology
+ *
+ * @return                 The same key opal_common_ofi_pci_root_id() returns for
+ *                         a NIC under that root complex
+ */
+OPAL_DECLSPEC uintptr_t opal_common_ofi_pci_obj_root_id(hwloc_obj_t obj);
+
+/**
  * Release domain reference
  *
  * Decrements domain reference count and closes domain if count reaches zero.
