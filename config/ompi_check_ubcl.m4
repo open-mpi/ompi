@@ -48,7 +48,7 @@ AC_DEFUN([OMPI_CHECK_UBCL],[
     # OPAL_CHECK_WITHDIR prints an error if the given path is invalid
     OPAL_CHECK_WITHDIR([ubcl], [$with_ubcl], [include/ubcl_api.h])
 
-    AS_IF([test "$with_ubcl" == "no"],
+    AS_IF([test "$with_ubcl" = "no"],
           [ompi_check_ubcl_happy="no"],
 
           [test -z "$with_ubcl"],
