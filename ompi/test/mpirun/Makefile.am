@@ -49,6 +49,7 @@ EXTRA_DIST = \
         session_first_touch.c \
         session_partial_batch.c \
         spawn_first_touch.c \
+        tcp_crossed_connect.c \
         tcp_stranger_connect.c \
         thread_sendrecv.c \
         wireup_stress.c
@@ -214,6 +215,9 @@ check-mpirun:
 	    run env $(DIRECT_MODEX) $(tcp_runner) ./async_modex_wireup; \
 	    echo "=== ANY_SOURCE one-way, tcp only ==="; \
 	    run $(tcp_runner) ./any_source_oneway; \
+	    $(MPICC) -g "$(srcdir)/tcp_crossed_connect.c" -o tcp_crossed_connect; \
+	    echo "=== tcp crossed connect ==="; \
+	    run $(tcp_runner) ./tcp_crossed_connect; \
 	    $(MPICC) -g "$(srcdir)/tcp_stranger_connect.c" -o tcp_stranger_connect; \
 	    echo "=== tcp stranger connect ==="; \
 	    run $(tcp_runner) ./tcp_stranger_connect; \
@@ -328,6 +332,7 @@ clean-local:
 	    session_first_touch session_first_touch.dSYM \
 	    session_partial_batch session_partial_batch.dSYM \
 	    spawn_first_touch spawn_first_touch.dSYM \
+	    tcp_crossed_connect tcp_crossed_connect.dSYM \
 	    tcp_stranger_connect tcp_stranger_connect.dSYM \
 	    thread_sendrecv thread_sendrecv.dSYM \
 	    wireup_stress wireup_stress.dSYM

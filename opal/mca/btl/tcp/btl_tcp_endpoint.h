@@ -73,6 +73,7 @@ struct mca_btl_base_endpoint_t {
     opal_event_t endpoint_send_event;   /**< event for async processing of send frags */
     opal_event_t endpoint_recv_event;   /**< event for async processing of recv frags */
     bool endpoint_nbo;                  /**< convert headers to network byte order? */
+    bool endpoint_event_user;           /**< counted as a user of the default progress engine? */
 };
 
 typedef struct mca_btl_base_endpoint_t mca_btl_base_endpoint_t;

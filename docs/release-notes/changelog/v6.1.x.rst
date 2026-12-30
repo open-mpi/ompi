@@ -290,6 +290,11 @@ Open MPI version v6.1.0
   interface that holds it are now excluded when the peer is on another
   node.
 
+- Fixed ``btl/tcp`` taking up to 10 ms to notice each incoming message,
+  for the rest of the job, after two MPI processes first contacted each
+  other at the same time and one of them had to give up its own
+  connection attempt.
+
 - Fixed wrong answers from one-sided (RMA) accumulate operations on a
   window with one MPI process per node, when the network does not
   guarantee that its atomics and CPU atomics are atomic with respect to
