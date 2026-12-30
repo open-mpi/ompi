@@ -31,6 +31,9 @@ dnl
 #   This causes link failures when building shared libraries. We skip the
 #   flag on FreeBSD and rely on config/ompi_check_layering.sh instead.
 #
+# - OpenBSD: Shared libraries are not linked with libc, so every libc
+#   symbol they use is undefined.  We skip the flag there, too.
+#
 # - macOS (ld64): ld64 rejects --no-undefined as an unknown option, so no
 #   flag is found here, and there is deliberately no macOS equivalent.
 #   Although ld64 *by itself* errors on undefined symbols in a dylib,
@@ -44,33 +47,35 @@ dnl
 #   and ld64 warns "-undefined error is deprecated" on every single link,
 #   while Open MPI strives to build with zero warnings.)
 #
-# So on macOS and FreeBSD the linker gives us nothing here, and even on
-# Linux a linker flag is not a sufficient guarantee: it does nothing for
-# static (--disable-shared) archives, which have no link step, and it
-# falls silent if someone puts libmpi on libopen_mpi's link line.  Hence
-# config/ompi_check_layering.sh is the authoritative check, and is what
-# actually enforces the rule on macOS and FreeBSD.  This flag simply
-# fails faster and closer to the mistake on the platforms that support it.
+# So on macOS, FreeBSD, and OpenBSD the linker gives us nothing here, and
+# even on Linux a linker flag is not a sufficient guarantee: it does
+# nothing for static (--disable-shared) archives, which have no link step,
+# and it falls silent if someone puts libmpi on libopen_mpi's link line.
+# Hence config/ompi_check_layering.sh is the authoritative check, and is
+# what actually enforces the rule on those three platforms.  This flag
+# simply fails faster and closer to the mistake on the platforms that
+# support it.
 AC_DEFUN([OMPI_SETUP_LAYERING_CHECKS],[
-    OPAL_VAR_SCOPE_PUSH([ompi_layering_save_LDFLAGS ompi_layering_flag ompi_layering_check_freebsd])
+    OPAL_VAR_SCOPE_PUSH([ompi_layering_save_LDFLAGS ompi_layering_flag ompi_layering_skip])
 
     OMPI_NO_UNDEFINED_LDFLAGS=
     ompi_layering_save_LDFLAGS="$LDFLAGS"
 
     AC_MSG_CHECKING([for linker flag to reject undefined symbols in shared libraries])
     
-    dnl Check if we're on FreeBSD where --no-undefined causes problems with environ
+    dnl Check for platforms where --no-undefined does not work (see above)
+    ompi_layering_skip=
     case "${host}" in
     *freebsd*)
-        ompi_layering_check_freebsd=yes
+        ompi_layering_skip="FreeBSD (environ symbol issue)"
         ;;
-    *)
-        ompi_layering_check_freebsd=no
+    *openbsd*)
+        ompi_layering_skip="OpenBSD (shared libraries are not linked with libc)"
         ;;
     esac
 
-    AS_IF([test "$ompi_layering_check_freebsd" = "yes"],
-          [AC_MSG_RESULT([skipping on FreeBSD (environ symbol issue)])],
+    AS_IF([test -n "$ompi_layering_skip"],
+          [AC_MSG_RESULT([skipping on $ompi_layering_skip])],
           [for ompi_layering_flag in "-Wl,--no-undefined"; do
                LDFLAGS="$ompi_layering_save_LDFLAGS $ompi_layering_flag"
                AC_LINK_IFELSE([AC_LANG_PROGRAM([[]], [[]])],
@@ -81,11 +86,11 @@ AC_DEFUN([OMPI_SETUP_LAYERING_CHECKS],[
            LDFLAGS="$ompi_layering_save_LDFLAGS"])
 
     dnl Be careful not to imply that no flag is *needed* when none is
-    dnl available (e.g., macOS, FreeBSD, where Libtool links with
-    dnl "-undefined dynamic_lookup" or environ causes issues): on those
+    dnl available (e.g., macOS, where Libtool links with "-undefined
+    dnl dynamic_lookup", or the platforms skipped above): on those
     dnl platforms the linker does not enforce the layering rule at all, and
     dnl config/ompi_check_layering.sh is the only thing that does.
-    AS_IF([test "$ompi_layering_check_freebsd" = "no"],
+    AS_IF([test -z "$ompi_layering_skip"],
           [AS_IF([test -n "$OMPI_NO_UNDEFINED_LDFLAGS"],
                  [AC_MSG_RESULT([$OMPI_NO_UNDEFINED_LDFLAGS])],
                  [AC_MSG_RESULT([none available (relying on config/ompi_check_layering.sh)])])])
