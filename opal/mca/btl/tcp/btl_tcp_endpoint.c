@@ -91,6 +91,7 @@ static void mca_btl_tcp_endpoint_construct(mca_btl_tcp_endpoint_t *endpoint)
     endpoint->endpoint_state = MCA_BTL_TCP_CLOSED;
     endpoint->endpoint_retries = 0;
     endpoint->endpoint_nbo = false;
+    endpoint->endpoint_event_user = false;
 #if MCA_BTL_TCP_ENDPOINT_CACHE
     endpoint->endpoint_cache = NULL;
     endpoint->endpoint_cache_pos = NULL;
@@ -349,6 +350,35 @@ static inline void mca_btl_tcp_endpoint_event_init(mca_btl_base_endpoint_t *btl_
 }
 
 /*
+ * Start watching the socket for incoming data. Without a progress thread
+ * the default progress engine has to poll for it, so tell it that it has
+ * one more user. Do that first: once the event is added, another thread
+ * can run the recv handler and close the endpoint.
+ */
+static inline void mca_btl_tcp_endpoint_recv_event_add(mca_btl_base_endpoint_t *btl_endpoint)
+{
+    if (mca_btl_tcp_event_base == opal_sync_event_base) {
+        btl_endpoint->endpoint_event_user = true;
+        opal_progress_event_users_increment();
+    }
+    opal_event_add(&btl_endpoint->endpoint_recv_event, 0);
+}
+
+/*
+ * Stop watching the socket. An endpoint can be closed while its connect()
+ * is still pending, before it was ever counted as a user of the default
+ * progress engine, so only take back what recv_event_add() gave.
+ */
+static inline void mca_btl_tcp_endpoint_recv_event_del(mca_btl_base_endpoint_t *btl_endpoint)
+{
+    opal_event_del(&btl_endpoint->endpoint_recv_event);
+    if (btl_endpoint->endpoint_event_user) {
+        btl_endpoint->endpoint_event_user = false;
+        opal_progress_event_users_decrement();
+    }
+}
+
+/*
  * Attempt to send a fragment using a given endpoint. If the endpoint is not connected,
  * queue the fragment and start the connection as required.
  */
@@ -544,11 +574,7 @@ static void mca_btl_tcp_endpoint_complete_accept(int fd, short flags, void *cont
         }
         mca_btl_tcp_endpoint_event_init(btl_endpoint);
         MCA_BTL_TCP_ENDPOINT_DUMP(10, btl_endpoint, true, "event_add(recv) [endpoint_accept]");
-        opal_event_add(&btl_endpoint->endpoint_recv_event, 0);
-        if (mca_btl_tcp_event_base == opal_sync_event_base) {
-            /* If no progress thread then raise the awarness of the default progress engine */
-            opal_progress_event_users_increment();
-        }
+        mca_btl_tcp_endpoint_recv_event_add(btl_endpoint);
         mca_btl_tcp_endpoint_connected(btl_endpoint);
 
         MCA_BTL_TCP_ENDPOINT_DUMP(10, btl_endpoint, true, "accepted");
@@ -596,11 +622,7 @@ void mca_btl_tcp_endpoint_close(mca_btl_base_endpoint_t *btl_endpoint)
     }
     btl_endpoint->endpoint_retries++;
     MCA_BTL_TCP_ENDPOINT_DUMP(1, btl_endpoint, false, "event_del(recv) [close]");
-    opal_event_del(&btl_endpoint->endpoint_recv_event);
-    if (mca_btl_tcp_event_base == opal_sync_event_base) {
-        /* If no progress thread then lower the awarness of the default progress engine */
-        opal_progress_event_users_decrement();
-    }
+    mca_btl_tcp_endpoint_recv_event_del(btl_endpoint);
     MCA_BTL_TCP_ENDPOINT_DUMP(1, btl_endpoint, false, "event_del(send) [close]");
     opal_event_del(&btl_endpoint->endpoint_send_event);
 
@@ -913,11 +935,7 @@ static int mca_btl_tcp_endpoint_start_connect(mca_btl_base_endpoint_t *btl_endpo
         if ((rc = mca_btl_tcp_endpoint_send_connect_ack(btl_endpoint)) == OPAL_SUCCESS) {
             btl_endpoint->endpoint_state = MCA_BTL_TCP_CONNECT_ACK;
             MCA_BTL_TCP_ENDPOINT_DUMP(10, btl_endpoint, true, "event_add(recv) [start_connect]");
-            opal_event_add(&btl_endpoint->endpoint_recv_event, 0);
-            if (mca_btl_tcp_event_base == opal_sync_event_base) {
-                /* If no progress thread then raise the awarness of the default progress engine */
-                opal_progress_event_users_increment();
-            }
+            mca_btl_tcp_endpoint_recv_event_add(btl_endpoint);
             return OPAL_SUCCESS;
         }
         /* We connected to the peer, but he close the socket before we got a chance to send our guid
@@ -1007,11 +1025,7 @@ static int mca_btl_tcp_endpoint_complete_connect(mca_btl_base_endpoint_t *btl_en
 
     if (mca_btl_tcp_endpoint_send_connect_ack(btl_endpoint) == OPAL_SUCCESS) {
         btl_endpoint->endpoint_state = MCA_BTL_TCP_CONNECT_ACK;
-        opal_event_add(&btl_endpoint->endpoint_recv_event, 0);
-        if (mca_btl_tcp_event_base == opal_sync_event_base) {
-            /* If no progress thread then raise the awarness of the default progress engine */
-            opal_progress_event_users_increment();
-        }
+        mca_btl_tcp_endpoint_recv_event_add(btl_endpoint);
         MCA_BTL_TCP_ENDPOINT_DUMP(10, btl_endpoint, false, "event_add(recv) [complete_connect]");
         return OPAL_SUCCESS;
     }
