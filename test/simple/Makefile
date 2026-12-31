@@ -9,7 +9,7 @@ PROGS = mpi_no_op mpi_barrier hello hello_nodename abort multi_abort comm_abort 
 		no-disconnect nonzero interlib pinterlib add_host ft_intercomm \
 		buffer_attach_detach_f08 fortran_binding_fixes_f08 persistent_coll_free_type \
 		osc_ucx_bottom_accumulate session_osc_rma spawn_osc_rma request_errors \
-		allgather_send_args
+		allgather_send_args mpi_offset_reduce_local
 
 all: $(PROGS)
 
