@@ -292,7 +292,7 @@ int ompi_coll_base_allgather_intra_sparbit(const void *sbuf, size_t scount,
 
            /* Since each process sends several non-contiguos blocks of data, each block sent (and therefore each send and recv call) needs a different tag. */
            /* As base OpenMPI only provides one tag for allgather, we are forced to use a tag space from other components in the send and recv calls */
-           MCA_PML_CALL(isend(tmpsend + (ptrdiff_t) send_disp * scount * rext, scount, rdtype, sendto, MCA_COLL_BASE_TAG_NEIGHBOR_BASE - send_disp, MCA_PML_BASE_SEND_STANDARD, comm, requests + transfer_count));
+           MCA_PML_CALL(isend(tmpsend + (ptrdiff_t) send_disp * rcount * rext, rcount, rdtype, sendto, MCA_COLL_BASE_TAG_NEIGHBOR_BASE - send_disp, MCA_PML_BASE_SEND_STANDARD, comm, requests + transfer_count));
            MCA_PML_CALL(irecv(tmprecv + (ptrdiff_t) recv_disp * rcount * rext, rcount, rdtype, recvfrom, MCA_COLL_BASE_TAG_NEIGHBOR_BASE - recv_disp, comm, requests + data_expected - exclusion + transfer_count));
        }
        ompi_request_wait_all(transfer_count * 2, requests, MPI_STATUSES_IGNORE);
@@ -970,6 +970,9 @@ int ompi_coll_base_allgather_direct_messaging(const void *sbuf, size_t scount,
     }
     else {
         tmpsend = (char*) rbuf + (ptrdiff_t)rank * (ptrdiff_t)rcount * rextent;
+        /* scount and sdtype are not significant with MPI_IN_PLACE */
+        scount = rcount;
+        sdtype = rdtype;
     }
 
     /* Requests for send to AND receive from everyone else */

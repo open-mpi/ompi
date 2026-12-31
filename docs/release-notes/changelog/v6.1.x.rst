@@ -8,6 +8,41 @@ Open MPI version v6.1.0
 --------------------------
 :Date: ...fill me in...
 
+- ``coll/tuned``: ``MPI_Allgather`` and ``MPI_Allgatherv`` no longer hang,
+  fail or return wrong data when the send and receive counts differ, when
+  processes pass different send counts and datatypes for the same data,
+  or when they pass different values for those that ``MPI_IN_PLACE``
+  ignores.  With a rules file, this also fixes ``MPI_Gather`` and
+  ``MPI_Scatter``.  ``MPI_Allgather`` with ``MPI_IN_PLACE`` and a send
+  count of 0 now uses the algorithm for the actual message size, which
+  is faster for large messages.
+
+- The ``coll/tuned`` rules file now compares the ``MPI_Allgatherv``
+  message sizes with the total amount of data received, as documented.
+  Since v5.0.0 it used the average per process, so existing files may
+  need new limits.
+
+- ``MPI_T_pvar_handle_alloc``, ``MPI_T_pvar_start``,
+  ``MPI_T_pvar_stop``, and ``MPI_T_pvar_reset`` no longer crash when
+  given ``MPI_T_PVAR_SESSION_NULL`` or ``MPI_T_PVAR_HANDLE_NULL``.  They
+  now return ``MPI_T_ERR_INVALID_SESSION`` for a null session, and
+  ``MPI_T_ERR_INVALID_HANDLE`` for a null handle or one that belongs to
+  another session.  ``MPI_T_pvar_read``, ``MPI_T_pvar_write``, and
+  ``MPI_T_pvar_readreset`` also now return ``MPI_T_ERR_INVALID_SESSION``
+  for a null session; they returned ``MPI_T_ERR_INVALID_HANDLE``.
+  ``MPI_T_pvar_handle_free`` now checks its session argument in the same
+  way; it ignored it, and so freed a handle that belongs to another
+  session.
+
+- ``MPI_T_pvar_write`` and ``MPI_T_pvar_reset`` now return
+  ``MPI_T_ERR_PVAR_NO_WRITE`` for a read-only performance variable, as
+  MPI-5.0 requires; ``MPI_T_pvar_write`` returned ``MPI_T_ERR_INVALID``.
+  ``MPI_T_pvar_reset`` also no longer resets a read-only counter,
+  aggregate, timer, or watermark, such as the counters of the
+  ``monitoring`` component, which the standard does not allow and which
+  ``MPI_T_pvar_readreset`` already refused.  ``MPI_T_pvar_reset`` with
+  ``MPI_T_PVAR_ALL_HANDLES`` still ignores read-only variables.
+
 - Request completion and status functions now follow the MPI standard
   requirements when reporting errors, including for generalized
   requests whose ``free_fn`` callback fails.

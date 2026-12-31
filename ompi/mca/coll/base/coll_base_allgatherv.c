@@ -304,7 +304,7 @@ int ompi_coll_base_allgatherv_intra_sparbit(const void *sbuf, size_t scount,
     if(MPI_IN_PLACE != sbuf){
         tmpsend = (char *) sbuf; 
         err = ompi_datatype_sndrcv(tmpsend, scount, sdtype, tmprecv + ompi_disp_array_get(rdispls, rank) * rext,
-                                   scount, rdtype);
+                                   ompi_count_array_get(rcounts, rank), rdtype);
         if (MPI_SUCCESS != err) { line = __LINE__; goto err_hndl;  }
     }
     tmpsend = tmprecv;

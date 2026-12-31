@@ -504,9 +504,10 @@ int ompi_coll_tuned_allgather_intra_dec_dynamic(const void *sbuf, size_t scount,
         int alg, faninout, segsize, ignoreme;
         size_t dsize;
 
-        ompi_datatype_type_size (sdtype, &dsize);
+        /* the send arguments may not be significant or may differ between ranks */
+        ompi_datatype_type_size (rdtype, &dsize);
         comsize = ompi_comm_size(comm);
-        dsize *= (ptrdiff_t)comsize * (ptrdiff_t)scount;
+        dsize *= (ptrdiff_t)comsize * (ptrdiff_t)rcount;
 
         alg = ompi_coll_tuned_get_target_method_params (tuned_module->com_rules[ALLGATHER],
                                                         dsize, &faninout, &segsize, &ignoreme);
@@ -564,17 +565,15 @@ int ompi_coll_tuned_allgatherv_intra_dec_dynamic(const void *sbuf, size_t scount
            - calculate message size and other necessary information */
         int comsize, i;
         int alg, faninout, segsize, ignoreme;
-        size_t dsize, total_size, per_rank_size;
+        size_t dsize, total_size;
 
         comsize = ompi_comm_size(comm);
-        ompi_datatype_type_size (sdtype, &dsize);
+        ompi_datatype_type_size (rdtype, &dsize);
         total_size = 0;
         for (i = 0; i < comsize; i++) { total_size += dsize * ompi_count_array_get(rcounts, i); }
 
-        per_rank_size = total_size / comsize;
-
         alg = ompi_coll_tuned_get_target_method_params (tuned_module->com_rules[ALLGATHERV],
-                                                        per_rank_size, &faninout, &segsize, &ignoreme);
+                                                        total_size, &faninout, &segsize, &ignoreme);
         if (alg) {
             /* we have found a valid choice from the file based rules for
                this message size */
@@ -623,8 +622,15 @@ int ompi_coll_tuned_gather_intra_dec_dynamic(const void *sbuf, size_t scount,
         size_t dsize;
 
         comsize = ompi_comm_size(comm);
-        ompi_datatype_type_size (sdtype, &dsize);
-        dsize *= scount * comsize;
+        /* the send arguments are not significant at a root with MPI_IN_PLACE,
+         * and the receive arguments are significant only at the root */
+        if (ompi_comm_rank(comm) == root) {
+            ompi_datatype_type_size (rdtype, &dsize);
+            dsize *= rcount * comsize;
+        } else {
+            ompi_datatype_type_size (sdtype, &dsize);
+            dsize *= scount * comsize;
+        }
 
         alg = ompi_coll_tuned_get_target_method_params (tuned_module->com_rules[GATHER],
                                                         dsize, &faninout, &segsize, &max_requests);
@@ -673,8 +679,15 @@ int ompi_coll_tuned_scatter_intra_dec_dynamic(const void *sbuf, size_t scount,
         size_t dsize;
 
         comsize = ompi_comm_size(comm);
-        ompi_datatype_type_size (sdtype, &dsize);
-        dsize *= scount * comsize;
+        /* the send arguments are significant only at the root, and the receive
+         * arguments are not significant at a root with MPI_IN_PLACE */
+        if (ompi_comm_rank(comm) == root) {
+            ompi_datatype_type_size (sdtype, &dsize);
+            dsize *= scount * comsize;
+        } else {
+            ompi_datatype_type_size (rdtype, &dsize);
+            dsize *= rcount * comsize;
+        }
 
         alg = ompi_coll_tuned_get_target_method_params (tuned_module->com_rules[SCATTER],
                                                         dsize, &faninout, &segsize, &max_requests);
