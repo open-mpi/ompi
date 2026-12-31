@@ -15,6 +15,8 @@
  * Copyright (c) 2011      NVIDIA Corporation.  All rights reserved.
  * Copyright (c) 2015      Los Alamos National Security, LLC. All rights
  *                         reserved.
+ * Copyright (c) 2026      Triad National Security, LLC. All rights
+ *                         reserved.
  * $COPYRIGHT$
  *
  * Additional copyrights may follow
@@ -290,15 +292,17 @@ void *mca_allocator_basic_alloc(mca_allocator_base_module_t *base, size_t size, 
 void *mca_allocator_basic_realloc(mca_allocator_base_module_t *base, void *ptr, size_t size)
 {
     unsigned char *addr = ((unsigned char *) ptr) - sizeof(size_t);
-    size_t alloc_size = *(size_t *) addr;
-    if (size <= alloc_size) {
+    /* the size in the header counts the header itself: take it off to get
+     * what the caller can use */
+    size_t usable_size = *(size_t *) addr - sizeof(size_t);
+    if (size <= usable_size) {
         return ptr;
     }
     addr = (unsigned char *) mca_allocator_basic_alloc(base, size, 0);
-    if (addr == NULL) {
+    if (NULL == addr) {
         return addr;
     }
-    memcpy(addr, ptr, alloc_size);
+    memcpy(addr, ptr, usable_size);
     mca_allocator_basic_free(base, ptr);
     return addr;
 }
