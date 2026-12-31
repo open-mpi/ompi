@@ -34,11 +34,11 @@ AC_DEFUN([MCA_opal_memory_patcher_COMPILE_MODE], [
 #                        [action-if-cant-compile])
 # ------------------------------------------------
 AC_DEFUN([MCA_opal_memory_patcher_CONFIG],[
-    # disable on MacOS/Darwin where it isn't used and the deprecated
-    # syscall interface causes compiler warnings.
+    # Disable on macOS/Darwin where syscall() is deprecated, and
+    # on OpenBSD where it has been removed from libc.
     AC_MSG_CHECKING([if memory patcher supports $host_os])
     case $host_os in
-    darwin*)
+    darwin* | openbsd*)
         opal_memory_patcher_happy=no
     ;;
     *)
