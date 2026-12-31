@@ -588,8 +588,42 @@ OMPI_HIDDEN int ompi_abi_set_fortran_info(ompi_info_t *info)
     }
 
     /*
-     * Validation complete.  Apply the staged changes: all failures above
-     * returned without touching a single global datatype.
+     * Build the stored copy of the user's info before touching any global
+     * datatype, so that a failure here leaves the library unchanged and the
+     * one-shot latch clear.  ompi_info_free() leaves MPI_INFO_NULL, which is
+     * not NULL, so reset the pointer on every failure path.
+     *
+     * MPI_Abi_get_fortran_info must describe the datatypes this library
+     * actually provides, so that its *_supported values agree with
+     * MPI_Type_size().  Downgrade every optional type the application
+     * reported as supported but this build could not realize to "false"
+     * in the stored copy.
+     */
+    abi_fortran_info_from_user = ompi_info_allocate();
+    if (NULL == abi_fortran_info_from_user) {
+        return MPI_ERR_NO_MEM;
+    }
+    ret = ompi_info_dup(info, &abi_fortran_info_from_user);
+    if (MPI_SUCCESS != ret) {
+        ompi_info_free(&abi_fortran_info_from_user);
+        abi_fortran_info_from_user = NULL;
+        return ompi_abi_fortran_mpi_err(ret);
+    }
+    for (i = 0; i < (int)(sizeof(optionals) / sizeof(optionals[0])); i++) {
+        if (!optional_unrealizable[i]) {
+            continue;
+        }
+        ret = ompi_info_set(abi_fortran_info_from_user, optionals[i].key, "false");
+        if (OMPI_SUCCESS != ret) {
+            ompi_info_free(&abi_fortran_info_from_user);
+            abi_fortran_info_from_user = NULL;
+            return ompi_abi_fortran_mpi_err(ret);
+        }
+    }
+
+    /*
+     * Staging is complete and cannot fail from here on.  Apply the
+     * datatype changes.
      */
     for (i = 0; i < (int)(sizeof(defaults) / sizeof(defaults[0])); i++) {
         if (NULL != defaults[i].base) {
@@ -601,41 +635,6 @@ OMPI_HIDDEN int ompi_abi_set_fortran_info(ompi_info_t *info)
         if (optional_set[i]) {
             ompi_abi_fortran_make_available(optionals[i].dt, optional_base[i],
                                             optionals[i].cls);
-        }
-    }
-
-    /*
-     * Remember the info the user supplied so a subsequent
-     * MPI_Abi_get_fortran_info can return it.  ompi_info_dup() copies into
-     * a caller-allocated object, so allocate it first.
-     */
-    abi_fortran_info_from_user = ompi_info_allocate();
-    if (NULL == abi_fortran_info_from_user) {
-        return MPI_ERR_NO_MEM;
-    }
-    ret = ompi_info_dup(info, &abi_fortran_info_from_user);
-    if (MPI_SUCCESS != ret) {
-        ompi_info_free(&abi_fortran_info_from_user);
-        return ompi_abi_fortran_mpi_err(ret);
-    }
-
-    /*
-     * MPI_Abi_get_fortran_info must describe the datatypes this library
-     * actually provides, so that its *_supported values agree with
-     * MPI_Type_size().  Downgrade every optional type the application
-     * reported as supported but this build could not realize to "false"
-     * in the stored copy.
-     */
-    for (i = 0; i < (int)(sizeof(optionals) / sizeof(optionals[0])); i++) {
-        if (!optional_unrealizable[i]) {
-            continue;
-        }
-        ret = ompi_info_set(abi_fortran_info_from_user, optionals[i].key, "false");
-        if (OMPI_SUCCESS != ret) {
-            /* ompi_info_free() leaves MPI_INFO_NULL, which is not NULL */
-            ompi_info_free(&abi_fortran_info_from_user);
-            abi_fortran_info_from_user = NULL;
-            return ompi_abi_fortran_mpi_err(ret);
         }
     }
 
