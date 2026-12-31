@@ -17,6 +17,7 @@ subroutines in one file and the C wraping code in another for all prototypes
 listed.
 """
 from collections import namedtuple
+import io
 import json
 import os
 import re
@@ -294,24 +295,72 @@ def print_f_source_header(out):
     out.dump('#include "ompi/mpi/fortran/configure-fortran-output.h"')
 
 
-def print_profiling_rename_macros(templates, out, args):
+TS_GUARD = 'OMPI_FORTRAN_HAVE_TS'
+
+
+def print_ts_variants(out, print_variant):
+    """Print the output of print_variant(out, needs_ts) for both values.
+
+    The generated Fortran files are distributed, so what they contain must
+    not depend on whether the Fortran compiler of the build supports TS
+    29113: a procedure with choice buffers is the _f08ts or _FTS one with
+    TYPE(*), DIMENSION(..) buffers in a TS build, and the one without the
+    suffix with ignore-TKR buffers otherwise.  Where the two variants
+    differ, print both, and let OMPI_FORTRAN_HAVE_TS from
+    configure-fortran-output.h choose; otherwise print the output once.
+    """
+    variants = []
+    for needs_ts in (True, False):
+        buf = io.StringIO()
+        print_variant(util.OutputFile(buf), needs_ts)
+        variants.append(buf.getvalue())
+    ts, no_ts = variants
+    if ts == no_ts:
+        out.dump(ts, end='')
+        return
+    out.dump(f'#if {TS_GUARD}')
+    out.dump(ts, end='')
+    out.dump('#else')
+    out.dump(no_ts, end='')
+    out.dump(f'#endif /* {TS_GUARD} */')
+
+
+def print_ts_guard_check(out):
+    """Fail the build if OMPI_FORTRAN_HAVE_TS is not defined.
+
+    An undefined macro is 0 in #if, which would silently select the
+    ignore-TKR variants in a TS build, e.g. if configure-fortran-output.h
+    predates OMPI_FORTRAN_HAVE_TS.
+    """
+    out.dump(f'#if !defined({TS_GUARD})')
+    out.dump(f'#error "{TS_GUARD} is not defined: rerun config.status to regenerate '
+             'ompi/mpi/fortran/configure-fortran-output.h"')
+    out.dump('#endif')
+
+
+def print_profiling_rename_macros(templates, out, gen_f90, needs_ts=None):
     """Print macros for renaming functions for the profiling interface.
 
-    Previously hardcoded in mpi-f08-rename.h.
+    Previously hardcoded in mpi-f08-rename.h.  needs_ts=None prints both
+    the TS and the non-TS names (see print_ts_variants()); True or False
+    prints just those.
     """
-    gen_f90 = True if args.fort_std == 'f90' else False
     out.dump('#if OMPI_BUILD_MPI_PROFILING')
     for template in templates:
-        has_buffers = util.prototype_has_buffers(template.prototype)
-        needs_ts = has_buffers and args.generate_ts_suffix
-        names = {util.fortran_name(template.prototype.name, gen_f90=gen_f90, needs_ts=needs_ts)}
-        # Check for bigcount version
-        if util.prototype_has_bigcount(template.prototype):
-            names.add(util.fortran_name(template.prototype.name, gen_f90=gen_f90, bigcount=True, needs_ts=needs_ts))
-        interface_name = util.fortran_generic_interface_name(template.prototype.name)
-        names.add(interface_name)
-        for name in sorted(names):
-            out.dump(f'#define {name} P{name}')
+        def print_names(out, ts, template=template):
+            ts = ts and util.prototype_has_buffers(template.prototype)
+            names = {util.fortran_name(template.prototype.name, gen_f90=gen_f90, needs_ts=ts)}
+            # Check for bigcount version
+            if util.prototype_has_bigcount(template.prototype):
+                names.add(util.fortran_name(template.prototype.name, gen_f90=gen_f90, bigcount=True, needs_ts=ts))
+            interface_name = util.fortran_generic_interface_name(template.prototype.name)
+            names.add(interface_name)
+            for name in sorted(names):
+                out.dump(f'#define {name} P{name}')
+        if needs_ts is None:
+            print_ts_variants(out, print_names)
+        else:
+            print_names(out, needs_ts)
     out.dump('#endif /* OMPI_BUILD_MPI_PROFILING */')
 
 
@@ -371,20 +420,19 @@ def generate_code(args, out):
 
     if args.lang == 'fortran':
         print_f_source_header(out)
+        # Only TS builds compile the use mpi procedures (see below), so they
+        # need no OMPI_FORTRAN_HAVE_TS variants, and thus no check that it
+        # is defined.
+        if not gen_f90:
+            print_ts_guard_check(out)
         out.dump()
-        print_profiling_rename_macros(templates, out, args)
+        print_profiling_rename_macros(templates, out, gen_f90, needs_ts=True if gen_f90 else None)
         out.dump()
     else:
         print_c_source_header(out)
 
-    for template in templates:
-        has_buffers = util.prototype_has_buffers(template.prototype)
-        needs_ts = has_buffers and args.generate_ts_suffix
-
-        # use-mpi needs generated procedure only for the suffixed ts functions
-        # Rest are covered by mpif already
-        if gen_f90 and not needs_ts:
-            continue
+    def print_template(out, needs_ts, template):
+        needs_ts = needs_ts and util.prototype_has_buffers(template.prototype)
         out.dump()
         param_names = std_names.get('mpi_' + template.prototype.name.lower())
         print_binding(template.prototype, args.lang, out, template=template, needs_ts=needs_ts,
@@ -394,28 +442,42 @@ def generate_code(args, out):
             print_binding(template.prototype, args.lang, bigcount=True, out=out, template=template,
                           needs_ts=needs_ts, param_names=param_names)
 
+    for template in templates:
+        if gen_f90:
+            # use mpi needs generated procedures only for the TS 29113 (_FTS)
+            # ones, which only TS builds compile; mpif-h covers the rest.
+            if util.prototype_has_buffers(template.prototype):
+                print_template(out, True, template)
+        elif args.lang == 'fortran':
+            print_ts_variants(out, lambda out, ts, template=template: print_template(out, ts, template))
+        else:
+            # The C wrappers take their buffers as OMPI_CFI_BUFFER, which
+            # use-mpi-f08/base/ts.h defines for either case.
+            print_template(out, False, template)
+
 
 def generate_interface(args, out):
     """Generate the Fortran interface files."""
     out.dump(f'! {consts.GENERATED_MESSAGE}')
 
     templates = load_function_templates(args.prototype_files)
-    print_profiling_rename_macros(templates, out, args)
 
     if args.fort_std == 'f08' or args.fort_std == None:
         gen_f90 = False
     else:
         gen_f90 = True
 
+    print_ts_guard_check(out)
+    print_profiling_rename_macros(templates, out, gen_f90)
+
     # The interface specifications are part of the user-visible use mpi(_f08)
     # modules, so they use the standard MPI dummy-argument names too.
     std_names = standard_parameter_names(args.pympistd_dir, use_f90=gen_f90)
 
-    for template in templates:
+    def print_template(out, needs_ts, template):
         ext_name = util.ext_api_func_name(template.prototype.name)
         out.dump(f'interface {ext_name}')
-        has_buffers = util.prototype_has_buffers(template.prototype)
-        needs_ts = has_buffers and args.generate_ts_suffix
+        needs_ts = needs_ts and util.prototype_has_buffers(template.prototype)
         param_names = std_names.get('mpi_' + template.prototype.name.lower())
         binding = FortranBinding(template.prototype, template=template, needs_ts=needs_ts,
                                  gen_f90=gen_f90, out=out, param_names=param_names)
@@ -426,3 +488,6 @@ def generate_interface(args, out):
                                        needs_ts=needs_ts, bigcount=True, param_names=param_names)
             binding_c.print_interface()
         out.dump(f'end interface {ext_name}')
+
+    for template in templates:
+        print_ts_variants(out, lambda out, ts, template=template: print_template(out, ts, template))

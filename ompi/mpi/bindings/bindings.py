@@ -1,4 +1,4 @@
-# Copyright (c) 2024-2025 Triad National Security, LLC. All rights
+# Copyright (c) 2024-2026 Triad National Security, LLC. All rights
 #                         reserved.
 #
 # Copyright (c) 2026      Jeffrey M. Squyres.  All rights reserved.
@@ -33,8 +33,6 @@ def main():
 
     # Fortran set up code
     parser_fortran = subparsers.add_parser('fortran', help='subcommand for generating Fortran code')
-    parser_fortran.add_argument('--generate-ts-suffix', action="store_true",
-                                help='generate ts suffixes for appropriate routines')
     parser_fortran.add_argument('--fort-std', choices=('f90', 'f08'),
                              help='fortran standard to use for fortran module and code generation')
     parser_fortran.add_argument('--pympistd-dir', default=None,
