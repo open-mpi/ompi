@@ -1,0 +1,48 @@
+/*
+ * Copyright (c) 2026      Triad National Security, LLC. All rights
+ *                         reserved.
+ * $COPYRIGHT$
+ *
+ * Additional copyrights may follow
+ *
+ * $HEADER$
+ * SPDX-License-Identifier: BSD-3-Clause-Open-MPI
+ */
+
+/*
+ * Test intent:
+ *   Define a communicator error-handler callback for an error raised
+ *   without a handle.  Open MPI reports such errors on MPI_COMM_WORLD
+ *   or MPI_COMM_SELF, depending on mpi_compat_mpi3, so the callback
+ *   accepts either, but it must see the standard ABI handle and error
+ *   code rather than Open MPI's internal values.  The error is raised
+ *   as MPI_ERR_WIN, whose value differs between Open MPI's internal
+ *   encoding and the standard ABI, so a missing or doubled conversion is
+ *   caught.  An implementation may pass an error code rather than the
+ *   bare class (MPICH does), so the callback compares the class of the
+ *   code it receives.
+ */
+struct comm_errhandler_nohandle_state {
+    int calls;
+    int failure_code;
+};
+
+static struct comm_errhandler_nohandle_state comm_errhandler_nohandle_state;
+
+static void comm_errhandler_nohandle_callback(MPI_Comm *comm, int *error_code, ...)
+{
+    int error_class = MPI_SUCCESS;
+
+    if (NULL == comm) {
+        comm_errhandler_nohandle_state.failure_code = 101;
+    } else if (MPI_COMM_WORLD != *comm && MPI_COMM_SELF != *comm) {
+        comm_errhandler_nohandle_state.failure_code = 102;
+    } else if (NULL == error_code) {
+        comm_errhandler_nohandle_state.failure_code = 103;
+    } else if (MPI_SUCCESS != MPI_Error_class(*error_code, &error_class) ||
+               MPI_ERR_WIN != error_class) {
+        comm_errhandler_nohandle_state.failure_code = 104;
+    } else {
+        ++comm_errhandler_nohandle_state.calls;
+    }
+}
