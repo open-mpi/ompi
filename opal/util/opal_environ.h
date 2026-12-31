@@ -128,7 +128,8 @@ OPAL_DECLSPEC int opal_setenv(const char *name, const char *value, bool overwrit
 OPAL_DECLSPEC int opal_unsetenv(const char *name, char ***env) __opal_attribute_nonnull__(1);
 
 /* A consistent way to retrieve the home and tmp directory on all supported
- * platforms.
+ * platforms.  opal_home_directory() returns NULL if HOME is not set or is
+ * empty.
  */
 OPAL_DECLSPEC const char *opal_home_directory(void);
 OPAL_DECLSPEC const char *opal_tmp_directory(void);

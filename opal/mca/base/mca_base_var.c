@@ -309,12 +309,8 @@ int mca_base_var_init(void)
             return ret;
         }
 
-        /* We may need this later */
+        /* We may need this later.  It is NULL if there is no home directory. */
         home = (char *) opal_home_directory();
-        if (NULL == home) {
-            opal_output(0, "Error: Unable to get the user home directory\n");
-            return OPAL_ERROR;
-        }
 
         if (NULL == (cwd = getcwd(NULL, 0))) {
             opal_output(0, "Error: Unable to get the current working directory\n");
@@ -457,7 +453,7 @@ int mca_base_var_cache_files(bool rel_path_search)
     int ret;
 
 #if OPAL_WANT_HOME_CONFIG_FILES
-    if (NULL == getenv("OPAL_USER_PARAMS_GIVEN")) {
+    if (NULL != home && NULL == getenv("OPAL_USER_PARAMS_GIVEN")) {
         opal_asprintf(&tmp, "%s" OPAL_PATH_SEP ".openmpi" OPAL_PATH_SEP "mca-params.conf", home);
     }
 #endif
@@ -658,15 +654,11 @@ static int var_set_string(mca_base_var_t *var, char *value)
 
     /* Replace all instances of ~/ in a path-style string with the
        user's home directory. This may be handled by the enumerator
-       in the future. */
-    if (0 == strncmp(value, "~/", 2)) {
-        if (NULL != home) {
-            ret = opal_asprintf(&value, "%s/%s", home, value + 2);
-            if (0 > ret) {
-                return OPAL_ERROR;
-            }
-        } else {
-            value = strdup(value + 2);
+       in the future.  If there is no home directory, leave ~/ as is. */
+    if (NULL != home && 0 == strncmp(value, "~/", 2)) {
+        ret = opal_asprintf(&value, "%s/%s", home, value + 2);
+        if (0 > ret) {
+            return OPAL_ERROR;
         }
     } else {
         value = strdup(value);
@@ -676,11 +668,11 @@ static int var_set_string(mca_base_var_t *var, char *value)
         return OPAL_ERR_OUT_OF_RESOURCE;
     }
 
-    while (NULL != (tmp = strstr(value, ":~/"))) {
+    while (NULL != home && NULL != (tmp = strstr(value, ":~/"))) {
         tmp[0] = '\0';
         tmp += 3;
 
-        ret = opal_asprintf(&tmp, "%s:%s%s%s", value, home ? home : "", home ? "/" : "", tmp);
+        ret = opal_asprintf(&tmp, "%s:%s/%s", value, home, tmp);
 
         free(value);
 
