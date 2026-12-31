@@ -33,10 +33,14 @@ static void test_create(void);
 static void test_allocate(void);
 static void test_allocate_shared(void);
 static void test_create_dynamic(void);
+static void test_info_hints(void);
 
 int main(int argc, char *argv[])
 {
     test_init("ompi win");
+
+    /* test_info_hints() expects this default to be reported */
+    setenv("OMPI_MCA_osc_rdma_acc_single_intrinsic", "true", 1);
 
     int rc = MPI_Init(&argc, &argv);
     test_verify("MPI_Init succeeds", MPI_SUCCESS == rc);
@@ -45,6 +49,7 @@ int main(int argc, char *argv[])
     test_allocate();
     test_allocate_shared();
     test_create_dynamic();
+    test_info_hints();
 
     int r = test_finalize();
     MPI_Finalize();
@@ -52,6 +57,19 @@ int main(int argc, char *argv[])
 }
 
 /* ------------------------------------------------------------------ */
+
+/* Does MPI_Win_get_info report this value for this hint? */
+static bool hint_is(MPI_Win win, const char *key, const char *expected)
+{
+    MPI_Info info;
+    char value[MPI_MAX_INFO_VAL];
+    int len = sizeof(value), flag;
+
+    MPI_Win_get_info(win, &info);
+    MPI_Info_get_string(info, key, &len, value, &flag);
+    MPI_Info_free(&info);
+    return flag && 0 == strcmp(value, expected);
+}
 
 /* Exercise the parts of the window object API that are independent of the
  * creation flavor. */
@@ -92,6 +110,10 @@ static void check_window_common(const char *what, MPI_Win win)
     if (MPI_INFO_NULL != gotinfo) {
         MPI_Info_free(&gotinfo);
     }
+    test_verify("default accumulate_ops is reported",
+                hint_is(win, "accumulate_ops", "same_op_no_op"));
+    test_verify("default accumulate_order is reported",
+                hint_is(win, "accumulate_order", "rar,war,raw,waw"));
 
     /* predefined window attributes */
     int flag = 0;
@@ -205,6 +227,52 @@ static void test_create_dynamic(void)
     MPI_Win_get_attr(win, MPI_WIN_CREATE_FLAVOR, &flavorp, &flag);
     test_verify("dynamic flavor is MPI_WIN_FLAVOR_DYNAMIC",
                 1 == flag && NULL != flavorp && MPI_WIN_FLAVOR_DYNAMIC == *flavorp);
+
+    MPI_Win_free(&win);
+}
+
+/* ------------------------------------------------------------------ */
+
+static void test_info_hints(void)
+{
+    static int buffer[64];
+    MPI_Win win;
+    MPI_Info info;
+    MPI_Info_create(&info);
+    MPI_Info_set(info, "accumulate_ops", "same_op");
+    MPI_Info_set(info, "same_size", "true");
+    MPI_Info_set(info, "same_disp_unit", "bogus");
+    MPI_Win_create(buffer, sizeof(buffer), sizeof(int), info, MPI_COMM_SELF, &win);
+
+    /* these hints are fixed at creation, so none of this may be reported */
+    MPI_Info_set(info, "accumulate_ops", "same_op_no_op");
+    MPI_Info_set(info, "accumulate_order", "none");
+    MPI_Info_set(info, "same_size", "false");
+    MPI_Info_set(info, "same_disp_unit", "true");
+    MPI_Info_set(info, "acc_single_intrinsic", "false");
+    MPI_Win_set_info(win, info);
+    MPI_Info_free(&info);
+
+    test_verify("accumulate_ops is the user's", hint_is(win, "accumulate_ops", "same_op"));
+    test_verify("accumulate_order is the default",
+                hint_is(win, "accumulate_order", "rar,war,raw,waw"));
+
+    /* the remaining hints exist only in some osc components */
+    char name[MPI_MAX_OBJECT_NAME];
+    int len;
+    MPI_Win_get_name(win, name, &len);
+    if (0 == strncmp(name, "rdma", strlen("rdma"))) {
+        test_verify("same_size is the user's", hint_is(win, "same_size", "true"));
+        test_verify("invalid same_disp_unit is the default",
+                    hint_is(win, "same_disp_unit", "false"));
+        test_verify("acc_single_intrinsic is the MCA default",
+                    hint_is(win, "acc_single_intrinsic", "true"));
+
+        /* now without any hints */
+        MPI_Win_free(&win);
+        MPI_Win_create(buffer, sizeof(buffer), sizeof(int), MPI_INFO_NULL, MPI_COMM_SELF, &win);
+        test_verify("default same_size is reported", hint_is(win, "same_size", "false"));
+    }
 
     MPI_Win_free(&win);
 }

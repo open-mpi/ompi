@@ -60,6 +60,7 @@
 #include "opal/mca/mpool/base/base.h"
 
 #include "ompi/info/info.h"
+#include "ompi/info/info_memkind.h"
 #include "ompi/communicator/communicator.h"
 #include "ompi/mca/osc/osc.h"
 #include "ompi/mca/osc/base/base.h"
@@ -168,6 +169,9 @@ static bool check_config_value_bool (char *key, opal_info_t *info)
     if (OMPI_SUCCESS == ret && flag) {
         return result;
     }
+
+    /* do not report an invalid value */
+    opal_info_delete (info, key);
 
     param = mca_base_var_find("ompi", "osc", "rdma", key);
     if (0 <= param) {
@@ -1550,10 +1554,11 @@ static int ompi_osc_rdma_component_select (struct ompi_win_t *win, void **base, 
      */
     opal_infosubscribe_subscribe(&win->super, "no_locks", "false", ompi_osc_rdma_set_no_lock_info);
 
-    /*
-     * TODO: same_size, same_disp_unit have w_flag entries, but do not appear
-     * to be used anywhere.  If that changes, they should be subscribed
-     */
+    /* keep what the user promised, not what the checks below detect */
+    opal_infosubscribe_subscribe(&win->super, "same_size", "false", ompi_info_memkind_cb);
+    opal_infosubscribe_subscribe(&win->super, "same_disp_unit", "false", ompi_info_memkind_cb);
+    opal_infosubscribe_subscribe(&win->super, "acc_single_intrinsic",
+                                 module->acc_single_intrinsic ? "true" : "false", ompi_info_memkind_cb);
 
     /* fill in the function pointer part */
     memcpy(&module->super, &ompi_osc_rdma_module_rdma_template, sizeof(module->super));

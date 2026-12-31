@@ -19,6 +19,7 @@
 
 #include "opal/util/printf.h"
 
+#include "ompi/info/info_memkind.h"
 #include "ompi/mca/osc/osc.h"
 #include "ompi/mca/osc/base/base.h"
 #include "ompi/mca/osc/base/osc_base_obj_convert.h"
@@ -145,6 +146,9 @@ static bool check_config_value_bool (char *key, opal_info_t *info)
     if (OMPI_SUCCESS == ret && flag) {
         return result;
     }
+
+    /* do not report an invalid value */
+    opal_info_delete (info, key);
 
     param = mca_base_var_find("ompi", "osc", "ucx", key);
     if (0 <= param) {
@@ -1098,6 +1102,8 @@ select_unlock:
     win->w_osc_module = &module->super;
 
     opal_infosubscribe_subscribe(&win->super, "no_locks", "false", ompi_osc_ucx_set_no_lock_info);
+    opal_infosubscribe_subscribe(&win->super, "acc_single_intrinsic",
+                                 module->acc_single_intrinsic ? "true" : "false", ompi_info_memkind_cb);
 
     /* sync with everyone */
 
