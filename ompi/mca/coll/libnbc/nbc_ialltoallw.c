@@ -330,6 +330,12 @@ static inline int a2aw_sched_inplace(int rank, int p, NBC_Schedule *schedule,
       if (OPAL_UNLIKELY(OMPI_SUCCESS != res)) {
         return res;
       }
+    } else if (0 != ompi_count_array_get(counts, speer)) {
+      /* no receive to end the round: sbuf must be sent before it is received into */
+      res = NBC_Sched_barrier (schedule);
+      if (OPAL_UNLIKELY(OMPI_SUCCESS != res)) {
+        return res;
+      }
     }
 
     if (0 != ompi_count_array_get(counts, rpeer)) {
@@ -340,6 +346,12 @@ static inline int a2aw_sched_inplace(int rank, int p, NBC_Schedule *schedule,
     }
     if (0 != ompi_count_array_get(counts, speer)) {
       res = NBC_Sched_recv (sbuf, false, ompi_count_array_get(counts, speer), types[speer], speer, schedule, true);
+      if (OPAL_UNLIKELY(OMPI_SUCCESS != res)) {
+        return res;
+      }
+    } else if (0 != ompi_count_array_get(counts, rpeer)) {
+      /* no receive to end the round: the temporary buffer must be sent before it is reused */
+      res = NBC_Sched_barrier (schedule);
       if (OPAL_UNLIKELY(OMPI_SUCCESS != res)) {
         return res;
       }

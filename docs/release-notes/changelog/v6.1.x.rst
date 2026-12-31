@@ -8,6 +8,10 @@ Open MPI version v6.1.0
 --------------------------
 :Date: ...fill me in...
 
+- ``MPI_Ialltoallv``, ``MPI_Ialltoallw`` and their persistent versions no
+  longer return wrong data with ``MPI_IN_PLACE`` when some of the counts
+  are 0.
+
 - ``MPI_Ialltoallw`` and ``MPI_Alltoallw_init`` with ``MPI_IN_PLACE`` no
   longer hang on an even number of processes when all counts of some
   process are 0.
