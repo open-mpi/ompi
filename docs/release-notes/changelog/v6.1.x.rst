@@ -8,6 +8,10 @@ Open MPI version v6.1.0
 --------------------------
 :Date: ...fill me in...
 
+- ``MPI_Ialltoallw`` and ``MPI_Alltoallw_init`` with ``MPI_IN_PLACE`` no
+  longer hang on an even number of processes when all counts of some
+  process are 0.
+
 - ``coll/tuned``: ``MPI_Allgather`` and ``MPI_Allgatherv`` no longer hang,
   fail or return wrong data when the send and receive counts differ, when
   processes pass different send counts and datatypes for the same data,
