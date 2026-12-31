@@ -187,6 +187,12 @@ static void test_error_codes(void)
     test_verify("Add_error_class succeeds", MPI_SUCCESS == rc);
     test_verify("new class is beyond MPI_ERR_LASTCODE", newclass > MPI_ERR_LASTCODE);
 
+    /* an error class is its own class */
+    int c1 = -1;
+    rc = MPI_Error_class(newclass, &c1);
+    test_verify("Error_class(new class) succeeds", MPI_SUCCESS == rc);
+    test_verify("class of the new class is the new class", newclass == c1);
+
     int newcode = -1;
     rc = MPI_Add_error_code(newclass, &newcode);
     test_verify("Add_error_code succeeds", MPI_SUCCESS == rc);
