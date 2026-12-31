@@ -471,13 +471,18 @@ void mca_pml_ob1_recv_frag_callback_match (mca_btl_base_module_t *btl,
 
     /* communicator pointer */
     comm_ptr = ompi_comm_lookup(hdr->hdr_ctx);
-    if(OPAL_UNLIKELY(NULL == comm_ptr)) {
+    if(OPAL_UNLIKELY(NULL == comm_ptr || NULL == comm_ptr->c_pml_comm)) {
         /* This is a special case. A message for a not yet existing
          * communicator can happens. Instead of doing a matching we
          * will temporarily add it the a pending queue in the PML.
          * Later on, when the communicator is completely instantiated,
          * this pending queue will be searched and all matching fragments
          * moved to the right communicator.
+         *
+         * The same holds for a communicator that already exists but
+         * whose mca_pml_ob1_add_comm() has not run yet. BTL listen
+         * sockets are live from PML enable, so a fragment can arrive
+         * during MPI_Init while c_pml_comm is still NULL.
          */
         append_frag_to_list( &mca_pml_ob1.non_existing_communicator_pending, btl,
                              hdr, segments, num_segments, NULL );
@@ -1069,13 +1074,18 @@ static int mca_pml_ob1_recv_frag_match (mca_btl_base_module_t *btl,
 
     /* communicator pointer */
     comm_ptr = ompi_comm_lookup(hdr->hdr_ctx);
-    if(OPAL_UNLIKELY(NULL == comm_ptr)) {
+    if(OPAL_UNLIKELY(NULL == comm_ptr || NULL == comm_ptr->c_pml_comm)) {
         /* This is a special case. A message for a not yet existing
          * communicator can happens. Instead of doing a matching we
          * will temporarily add it the a pending queue in the PML.
          * Later on, when the communicator is completely instantiated,
          * this pending queue will be searched and all matching fragments
          * moved to the right communicator.
+         *
+         * The same holds for a communicator that already exists but
+         * whose mca_pml_ob1_add_comm() has not run yet. BTL listen
+         * sockets are live from PML enable, so a fragment can arrive
+         * during MPI_Init while c_pml_comm is still NULL.
          */
         append_frag_to_list( &mca_pml_ob1.non_existing_communicator_pending, btl,
                              hdr, segments, num_segments, NULL );
@@ -1280,7 +1290,7 @@ void mca_pml_ob1_recv_frag_callback_cid (mca_btl_base_module_t* btl,
 
     /* find the communicator with this extended CID */
     comm = ompi_comm_lookup_cid (hdr->hdr_cid.hdr_cid);
-    if (OPAL_UNLIKELY(NULL == comm)) {
+    if (OPAL_UNLIKELY(NULL == comm || NULL == comm->c_pml_comm)) {
         if (segments->seg_len > 0) {
             /* This is a special case. A message for a not yet existing
              * communicator can happens. Instead of doing a matching we
