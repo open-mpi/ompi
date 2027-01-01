@@ -46,6 +46,7 @@ EXTRA_DIST = \
         coll_accelerator_host_bufs.c \
         comm_idup_overlap.c \
         late_first_contact.c \
+        nbc_reduce_gap.c \
         session_first_touch.c \
         session_partial_batch.c \
         spawn_first_touch.c \
@@ -317,6 +318,16 @@ check-mpirun:
 	    else \
 	        echo "SKIP: coll/accelerator is not built"; \
 	    fi; \
+	    $(MPICC) -g "$(srcdir)/nbc_reduce_gap.c" -o nbc_reduce_gap; \
+	    echo "=== nonblocking reduce, type with a gap, two ranks ==="; \
+	    run $(mpirun_runner) ./nbc_reduce_gap; \
+	    echo "=== nonblocking reduce, type with a gap, three ranks ==="; \
+	    run $(trio_runner) ./nbc_reduce_gap; \
+	    echo "=== nonblocking reduce, type with a gap, four ranks ==="; \
+	    run $(oversub_runner) ./nbc_reduce_gap; \
+	    echo "=== nonblocking reduce, type with a gap, chain and ring ==="; \
+	    run $(oversub_runner) --mca coll_libnbc_ireduce_algorithm 1 \
+	        --mca coll_libnbc_iallreduce_algorithm 1 ./nbc_reduce_gap; \
 	fi
 
 clean-local:
@@ -325,6 +336,7 @@ clean-local:
 	    coll_accelerator_host_bufs coll_accelerator_host_bufs.dSYM \
 	    comm_idup_overlap comm_idup_overlap.dSYM \
 	    late_first_contact late_first_contact.dSYM \
+	    nbc_reduce_gap nbc_reduce_gap.dSYM \
 	    session_first_touch session_first_touch.dSYM \
 	    session_partial_batch session_partial_batch.dSYM \
 	    spawn_first_touch spawn_first_touch.dSYM \
