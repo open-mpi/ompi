@@ -330,6 +330,12 @@ static inline int a2aw_sched_inplace(int rank, int p, NBC_Schedule *schedule,
       if (OPAL_UNLIKELY(OMPI_SUCCESS != res)) {
         return res;
       }
+    } else if (0 != ompi_count_array_get(counts, speer)) {
+      /* no receive to end the round: sbuf must be sent before it is received into */
+      res = NBC_Sched_barrier (schedule);
+      if (OPAL_UNLIKELY(OMPI_SUCCESS != res)) {
+        return res;
+      }
     }
 
     if (0 != ompi_count_array_get(counts, rpeer)) {
@@ -343,26 +349,36 @@ static inline int a2aw_sched_inplace(int rank, int p, NBC_Schedule *schedule,
       if (OPAL_UNLIKELY(OMPI_SUCCESS != res)) {
         return res;
       }
+    } else if (0 != ompi_count_array_get(counts, rpeer)) {
+      /* no receive to end the round: the temporary buffer must be sent before it is reused */
+      res = NBC_Sched_barrier (schedule);
+      if (OPAL_UNLIKELY(OMPI_SUCCESS != res)) {
+        return res;
+      }
     }
   }
   if (0 == (p%2)) {
     int peer = (rank + p/2) % p;
 
     char *tbuf = (char *) buf + ompi_disp_array_get(displs, peer);
-    (void)opal_datatype_span(&types[peer]->super, ompi_count_array_get(counts, peer), &gap);
-    res = NBC_Sched_copy (tbuf, false, ompi_count_array_get(counts, peer), types[peer],
-                          (void *)(-gap), true, ompi_count_array_get(counts, peer), types[peer],
-                          schedule, true);
-    if (OPAL_UNLIKELY(OMPI_SUCCESS != res)) {
-      return res;
-    }
-    res = NBC_Sched_send ((void *)(-gap), true, ompi_count_array_get(counts, peer), types[peer], peer, schedule, false);
-    if (OPAL_UNLIKELY(OMPI_SUCCESS != res)) {
-      return res;
-    }
-    res = NBC_Sched_recv (tbuf, false, ompi_count_array_get(counts, peer), types[peer], peer, schedule, true);
-    if (OPAL_UNLIKELY(OMPI_SUCCESS != res)) {
-      return res;
+
+    /* a process that has no data at all returns early and does not take part in this exchange */
+    if (0 != ompi_count_array_get(counts, peer)) {
+      (void)opal_datatype_span(&types[peer]->super, ompi_count_array_get(counts, peer), &gap);
+      res = NBC_Sched_copy (tbuf, false, ompi_count_array_get(counts, peer), types[peer],
+                            (void *)(-gap), true, ompi_count_array_get(counts, peer), types[peer],
+                            schedule, true);
+      if (OPAL_UNLIKELY(OMPI_SUCCESS != res)) {
+        return res;
+      }
+      res = NBC_Sched_send ((void *)(-gap), true, ompi_count_array_get(counts, peer), types[peer], peer, schedule, false);
+      if (OPAL_UNLIKELY(OMPI_SUCCESS != res)) {
+        return res;
+      }
+      res = NBC_Sched_recv (tbuf, false, ompi_count_array_get(counts, peer), types[peer], peer, schedule, true);
+      if (OPAL_UNLIKELY(OMPI_SUCCESS != res)) {
+        return res;
+      }
     }
   }
 
