@@ -17,6 +17,7 @@
  *                         reserved.
  * Copyright (c) 2024      Advanced Micro Devices, Inc. All rights reserved.
  * Copyright (c) 2026      Stony Brook University.  All rights reserved.
+ * Copyright (c) 2026      Bhavya Bajaj.  All rights reserved.
  * $COPYRIGHT$
  *
  * Additional copyrights may follow
@@ -41,6 +42,7 @@
 #include "ompi/mca/pml/pml.h"
 #include "opal/mca/accelerator/accelerator.h"
 #include <unistd.h>
+#include <sys/stat.h>
 
 #define DEBUG_ON 0
 #define COMMON_OMPIO_SHUFFLE_TAG 123
@@ -104,6 +106,10 @@ mca_common_ompio_base_file_read_all (struct ompio_file_t *fh,
     ptrdiff_t *displs = NULL;
     int base_num_io_procs;
     size_t max_data = 0;
+    size_t bytes_read_for_me = 0;
+    ssize_t bytes_read_in_cycle = 0;
+    size_t *actual_bytes_per_process = NULL;
+    OMPI_MPI_OFFSET_TYPE file_size = -1;
     MPI_Aint *total_bytes_per_process = NULL;
     ompi_datatype_t **sendtype = NULL;
     MPI_Request *send_req = NULL;
@@ -139,7 +145,7 @@ mca_common_ompio_base_file_read_all (struct ompio_file_t *fh,
     }
 
     if ( MPI_STATUS_IGNORE != status ) {
-        status->_ucount = max_data;
+        status->_ucount = 0;
     }
 
     base_num_io_procs = fh->f_get_mca_parameter_value ( "num_aggregators", strlen ("num_aggregators"));
@@ -408,6 +414,13 @@ mca_common_ompio_base_file_read_all (struct ompio_file_t *fh,
 	for(l=0;l<fh->f_procs_per_group;l++){
             sendtype[l] = MPI_DATATYPE_NULL;
 	}
+
+        actual_bytes_per_process = (size_t *) calloc (fh->f_procs_per_group, sizeof(size_t));
+        if (NULL == actual_bytes_per_process) {
+            opal_output (1, "OUT OF MEMORY\n");
+            ret = OMPI_ERR_OUT_OF_RESOURCE;
+            goto exit;
+        }
     }
 
 
@@ -715,9 +728,11 @@ mca_common_ompio_base_file_read_all (struct ompio_file_t *fh,
             start_read_time = ompi_wtime();
 #endif
 
+            bytes_read_in_cycle = 0;
             if (fh->f_num_of_io_entries) {
                 if (use_accelerator_buffer) {
 		    mca_ompio_request_t *ompio_req = NULL;
+                    ompi_status_public_t req_status;
 		    mca_common_ompio_request_alloc (&ompio_req, MCA_OMPIO_REQUEST_READ);
 
                     ret = mca_common_ompio_file_iread_pregen(fh, (ompi_request_t *) ompio_req);
@@ -726,12 +741,16 @@ mca_common_ompio_base_file_read_all (struct ompio_file_t *fh,
                         ompio_req->req_ompi.req_status.MPI_ERROR = ret;
                         ompio_req->req_ompi.req_status._ucount = 0;
                     }
-		    ret = ompi_request_wait ((ompi_request_t**)&ompio_req, MPI_STATUS_IGNORE);
+		    ret = ompi_request_wait ((ompi_request_t**)&ompio_req, &req_status);
 		    if (OMPI_SUCCESS != ret){
 			goto exit;
 		    }
+                    if (MPI_SUCCESS == req_status.MPI_ERROR) {
+                        bytes_read_in_cycle = (ssize_t) req_status._ucount;
+                    }
                 } else {
-                    if ( 0 >  fh->f_fbtl->fbtl_preadv (fh)) {
+                    bytes_read_in_cycle = fh->f_fbtl->fbtl_preadv (fh);
+                    if ( 0 > bytes_read_in_cycle ) {
                         opal_output (1, "READ FAILED\n");
                         ret = OMPI_ERROR;
                         goto exit;
@@ -772,20 +791,114 @@ mca_common_ompio_base_file_read_all (struct ompio_file_t *fh,
                 temp_disp_index = NULL;
             }
 
+            /* Attribute the bytes the fbtl actually read to the processes
+             * whose file regions they belong to.  A short read means the
+             * requested regions extend past end of file; each region is
+             * truncated at EOF, independently of the others (regions may
+             * overlap or repeat the same file offsets). */
+            memset(actual_bytes_per_process, 0,
+                   fh->f_procs_per_group * sizeof(size_t));
+            size_t requested_in_cycle = 0;
+            for (i = 0; i < entries_per_aggregator; i++) {
+                requested_in_cycle +=
+                    (size_t) file_offsets_for_agg[sorted_file_offsets[i]].length;
+            }
+            if ((size_t) bytes_read_in_cycle >= requested_in_cycle) {
+                for (i = 0; i < entries_per_aggregator; i++) {
+                    int entry = sorted_file_offsets[i];
+                    actual_bytes_per_process[file_offsets_for_agg[entry].process_id] +=
+                        (size_t) file_offsets_for_agg[entry].length;
+                }
+            } else {
+                if (0 > file_size) {
+                    struct stat st;
+                    if (0 == fstat(fh->fd, &st) && 0 <= st.st_size) {
+                        file_size = (OMPI_MPI_OFFSET_TYPE) st.st_size;
+                    } else {
+                        file_size = 0;
+                    }
+                }
+                for (i = 0; i < entries_per_aggregator; i++) {
+                    int entry = sorted_file_offsets[i];
+                    OMPI_MPI_OFFSET_TYPE offset = file_offsets_for_agg[entry].offset;
+                    size_t entry_len = (size_t) file_offsets_for_agg[entry].length;
+                    size_t take = 0;
+
+                    if (offset < file_size) {
+                        OMPI_MPI_OFFSET_TYPE available = file_size - offset;
+                        take = ((size_t) available < entry_len) ? (size_t) available : entry_len;
+                    }
+                    actual_bytes_per_process[file_offsets_for_agg[entry].process_id] += take;
+                }
+            }
+
 #if OMPIO_FCOLL_WANT_TIME_BREAKDOWN
             start_rcomm_time = ompi_wtime();
 #endif
             for (i=0;i<fh->f_procs_per_group;i++){
                 size_t datatype_size;
+                size_t requested_bytes = 0;
                 send_req[i] = MPI_REQUEST_NULL;
                 if ( 0 < disp_index[i] ) {
-                    ompi_datatype_create_hindexed(disp_index[i],
-                                                  OMPI_COUNT_ARRAY_CREATE(blocklen_per_process[i]),
-                                                  OMPI_DISP_ARRAY_CREATE(displs_per_process[i]),
+                    for (j = 0; j < disp_index[i]; j++) {
+                        requested_bytes += blocklen_per_process[i][j];
+                    }
+                    if (0 == requested_bytes) {
+                        continue;
+                    }
+
+                    if (actual_bytes_per_process[i] == requested_bytes) {
+                        ompi_datatype_create_hindexed(disp_index[i],
+                                                      OMPI_COUNT_ARRAY_CREATE(blocklen_per_process[i]),
+                                                      OMPI_DISP_ARRAY_CREATE(displs_per_process[i]),
+                                                      MPI_BYTE,
+                                                      &sendtype[i]);
+                        ompi_datatype_commit(&sendtype[i]);
+                        opal_datatype_type_size(&sendtype[i]->super, &datatype_size);
+                    } else if (0 == actual_bytes_per_process[i]) {
+                        /* The receiver posted a receive for the full request,
+                         * so send an empty message to release it. */
+                        ret = MCA_PML_CALL (isend(global_buf,
+                                                  0,
                                                   MPI_BYTE,
-                                                  &sendtype[i]);
-                    ompi_datatype_commit(&sendtype[i]);
-                    opal_datatype_type_size(&sendtype[i]->super, &datatype_size);
+                                                  fh->f_procs_in_group[i],
+                                                  COMMON_OMPIO_SHUFFLE_TAG,
+                                                  MCA_PML_BASE_SEND_STANDARD,
+                                                  fh->f_comm,
+                                                  &send_req[i]));
+                        if(OMPI_SUCCESS != ret){
+                            goto exit;
+                        }
+                        continue;
+                    } else {
+                        /* Short read: send only the bytes that were actually
+                         * read for this process, dropping the rest. */
+                        size_t bytes_left = actual_bytes_per_process[i];
+                        int blocks_used = 0;
+                        int *clipped_blocklen = (int *) calloc (disp_index[i], sizeof(int));
+                        if (NULL == clipped_blocklen) {
+                            opal_output (1, "OUT OF MEMORY\n");
+                            ret = OMPI_ERR_OUT_OF_RESOURCE;
+                            goto exit;
+                        }
+                        for (j = 0; j < disp_index[i]; j++) {
+                            size_t block_len = blocklen_per_process[i][j];
+                            size_t take = (bytes_left < block_len) ? bytes_left : block_len;
+                            clipped_blocklen[j] = (int) take;
+                            if (0 < take) {
+                                blocks_used = j + 1;
+                            }
+                            bytes_left -= take;
+                        }
+                        ompi_datatype_create_hindexed(blocks_used,
+                                                      OMPI_COUNT_ARRAY_CREATE(clipped_blocklen),
+                                                      OMPI_DISP_ARRAY_CREATE(displs_per_process[i]),
+                                                      MPI_BYTE,
+                                                      &sendtype[i]);
+                        free(clipped_blocklen);
+                        ompi_datatype_commit(&sendtype[i]);
+                        opal_datatype_type_size(&sendtype[i]->super, &datatype_size);
+                    }
 
                     if(datatype_size) {
                         ret = MCA_PML_CALL (isend(global_buf,
@@ -895,9 +1008,19 @@ mca_common_ompio_base_file_read_all (struct ompio_file_t *fh,
             }
         }
 
-        ret = ompi_request_wait (&recv_req, MPI_STATUS_IGNORE);
-        if (OMPI_SUCCESS != ret){
-            goto exit;
+        if (bytes_received) {
+            ompi_status_public_t recv_status;
+
+            ret = ompi_request_wait (&recv_req, &recv_status);
+            if (OMPI_SUCCESS != ret){
+                goto exit;
+            }
+            bytes_read_for_me += recv_status._ucount;
+        } else {
+            ret = ompi_request_wait (&recv_req, MPI_STATUS_IGNORE);
+            if (OMPI_SUCCESS != ret){
+                goto exit;
+            }
         }
 
 #if OMPIO_FCOLL_WANT_TIME_BREAKDOWN
@@ -907,6 +1030,10 @@ mca_common_ompio_base_file_read_all (struct ompio_file_t *fh,
         }
 #endif
     } /* end for (index=0; index < cycles; index ++) */
+
+    if (MPI_STATUS_IGNORE != status) {
+        status->_ucount = bytes_read_for_me;
+    }
 
 #if OMPIO_FCOLL_WANT_TIME_BREAKDOWN
     end_rexch = ompi_wtime();
@@ -1024,6 +1151,10 @@ exit:
         if ( NULL != send_req ) {
             free ( send_req );
             send_req = NULL;
+        }
+        if ( NULL != actual_bytes_per_process ) {
+            free ( actual_bytes_per_process );
+            actual_bytes_per_process = NULL;
         }
     }
     return ret;

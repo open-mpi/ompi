@@ -1,5 +1,6 @@
 /*
  * Copyright (c) 2024      Advanced Micro Devices, Inc. All rights reserved.
+ * Copyright (c) 2026      Bhavya Bajaj.  All rights reserved.
  * $COPYRIGHT$
  *
  * Additional copyrights may follow
@@ -27,6 +28,8 @@ typedef struct mca_io_ompio_aggregator_data {
     size_t *fview_count;
     int *max_disp_index;
     int **blocklen_per_process;
+    size_t *actual_bytes_per_process;
+    OMPI_MPI_OFFSET_TYPE file_size;
     MPI_Aint **displs_per_process, total_bytes, bytes_per_cycle, total_bytes_written;
     MPI_Comm comm;
     char *global_buf, *prev_global_buf;

@@ -17,6 +17,7 @@
  *                         reserved.
  * Copyright (c) 2024      Advanced Micro Devices, Inc. All rights reserved.
  * Copyright (c) 2026      Stony Brook University.  All rights reserved.
+ * Copyright (c) 2026      Bhavya Bajaj.  All rights reserved.
  * $COPYRIGHT$
  *
  * Additional copyrights may follow
@@ -42,6 +43,7 @@
 #include "ompi/mca/pml/pml.h"
 #include "opal/mca/accelerator/accelerator.h"
 #include <unistd.h>
+#include <sys/stat.h>
 
 #define DEBUG_ON 0
 #define NOT_AGGR_INDEX -1
@@ -86,6 +88,9 @@ int mca_fcoll_vulcan_file_read_all (struct ompio_file_t *fh,
     int aggr_index = NOT_AGGR_INDEX;
     int read_sync_type = 2;
     int *result_counts=NULL;
+    size_t bytes_read_for_me = 0;
+    ompi_status_public_t *wait_statuses = NULL;
+    size_t num_reqs = 0;
 
     ompi_count_array_t fview_count_desc;
     ompi_disp_array_t displs_desc;
@@ -133,13 +138,14 @@ int mca_fcoll_vulcan_file_read_all (struct ompio_file_t *fh,
     }
 
     if (MPI_STATUS_IGNORE != status) {
-        status->_ucount = max_data;
+        status->_ucount = 0;
     }
 
     ret = mca_fcoll_vulcan_get_configuration (fh, vulcan_num_io_procs, max_data);
     if (OMPI_SUCCESS != ret){
         goto exit;
     }
+    num_reqs = (size_t) (fh->f_procs_per_group + 1) * fh->f_num_aggrs;
     opal_output_verbose(10, ompi_fcoll_base_framework.framework_output,
                         "Using %d aggregators for the read_all operation \n", fh->f_num_aggrs);
 
@@ -155,6 +161,7 @@ int mca_fcoll_vulcan_file_read_all (struct ompio_file_t *fh,
         // number of aggregators and number of IO nodes, we know how many aggr_data arrays we need
         // to allocate.
         aggr_data[i] = (mca_io_ompio_aggregator_data *) calloc (1, sizeof(mca_io_ompio_aggregator_data));
+        aggr_data[i]->file_size = -1;
         aggr_data[i]->procs_per_group = fh->f_procs_per_group;
         aggr_data[i]->procs_in_group  = fh->f_procs_in_group;
         aggr_data[i]->comm = fh->f_comm;
@@ -394,6 +401,13 @@ int mca_fcoll_vulcan_file_read_all (struct ompio_file_t *fh,
                 goto exit;
             }
 
+            aggr_data[i]->actual_bytes_per_process = (size_t *)calloc (fh->f_procs_per_group, sizeof(size_t));
+            if (NULL == aggr_data[i]->actual_bytes_per_process) {
+                opal_output (1, "OUT OF MEMORY\n");
+                ret = OMPI_ERR_OUT_OF_RESOURCE;
+                goto exit;
+            }
+
             if (use_accelerator_buffer) {
                 opal_output_verbose(10, ompi_fcoll_base_framework.framework_output,
                                     "Allocating GPU device buffer for aggregation\n");
@@ -453,6 +467,13 @@ int mca_fcoll_vulcan_file_read_all (struct ompio_file_t *fh,
             reqs[l] = MPI_REQUEST_NULL;
             l++;
         }
+    }
+
+    wait_statuses = (ompi_status_public_t *)calloc (num_reqs, sizeof(ompi_status_public_t));
+    if (NULL == wait_statuses) {
+        opal_output (1, "OUT OF MEMORY\n");
+        ret = OMPI_ERR_OUT_OF_RESOURCE;
+        goto exit;
     }
 
     if( (1 == mca_fcoll_vulcan_async_io) ||
@@ -521,9 +542,13 @@ int mca_fcoll_vulcan_file_read_all (struct ompio_file_t *fh,
 	read_time += end_read_time - start_read_time;
 #endif
 	ret = ompi_request_wait_all (((size_t)fh->f_procs_per_group + 1 )*fh->f_num_aggrs,
-                                     reqs, MPI_STATUS_IGNORE);
+                                     reqs, wait_statuses);
         if (OMPI_SUCCESS != ret){
             goto exit;
+        }
+        for (i = 0; i < fh->f_num_aggrs; i++) {
+            bytes_read_for_me += wait_statuses[(size_t)i * (fh->f_procs_per_group + 1) +
+                                              fh->f_procs_per_group]._ucount;
         }
 
         if (NOT_AGGR_INDEX != aggr_index) {
@@ -543,9 +568,13 @@ int mca_fcoll_vulcan_file_read_all (struct ompio_file_t *fh,
             }
         }
 	ret = ompi_request_wait_all (((size_t)fh->f_procs_per_group + 1 )*fh->f_num_aggrs,
-                                     reqs, MPI_STATUS_IGNORE);
+                                     reqs, wait_statuses);
         if (OMPI_SUCCESS != ret){
             goto exit;
+        }
+        for (i = 0; i < fh->f_num_aggrs; i++) {
+            bytes_read_for_me += wait_statuses[(size_t)i * (fh->f_procs_per_group + 1) +
+                                              fh->f_procs_per_group]._ucount;
         }
     }
 
@@ -601,6 +630,7 @@ exit :
 
                 free (aggr_data[i]->blocklen_per_process);
                 free (aggr_data[i]->displs_per_process);
+                free (aggr_data[i]->actual_bytes_per_process);
             }
             free (aggr_data[i]->sorted);
             free (aggr_data[i]->global_iov_array);
@@ -630,6 +660,11 @@ exit :
     fh->f_aggr_list=NULL;
     free(result_counts);
     free(reqs);
+    free(wait_statuses);
+
+    if (MPI_STATUS_IGNORE != status) {
+        status->_ucount = bytes_read_for_me;
+    }
 
     return ret;
 }
@@ -656,6 +691,8 @@ static int read_init (ompio_file_t *fh, int index, int cycles, int aggregator, i
     data->bytes_sent = 0;
 
     if (aggregator == rank) {
+        memset (data->actual_bytes_per_process, 0,
+                data->procs_per_group * sizeof(size_t));
 	if (NULL != data->recvtype){
 	    for (i = 0; i < data->procs_per_group; i++) {
 		if (MPI_DATATYPE_NULL != data->recvtype[i]) {
@@ -745,6 +782,31 @@ static int read_init (ompio_file_t *fh, int index, int cycles, int aggregator, i
 	if (OMPI_SUCCESS != ret) {
 	  goto exit;
 	}
+
+        /* Attribute the bytes actually available in the file to the
+         * processes whose requested regions they cover.  Each region is
+         * truncated at EOF independently, since regions may overlap. */
+        if (aggregator == rank) {
+            if (0 > data->file_size) {
+                struct stat st;
+                if (0 == fstat(fh->fd, &st) && 0 <= st.st_size) {
+                    data->file_size = (OMPI_MPI_OFFSET_TYPE) st.st_size;
+                } else {
+                    data->file_size = 0;
+                }
+            }
+            for (i = 0; i < entries_per_aggregator; i++) {
+                OMPI_MPI_OFFSET_TYPE offset = file_offsets_for_agg[i].offset;
+                size_t entry_len = (size_t) file_offsets_for_agg[i].length;
+                size_t take = 0;
+
+                if (offset < data->file_size) {
+                    OMPI_MPI_OFFSET_TYPE available = data->file_size - offset;
+                    take = ((size_t) available < entry_len) ? (size_t) available : entry_len;
+                }
+                data->actual_bytes_per_process[file_offsets_for_agg[i].process_id] += take;
+            }
+        }
 
 	/**********************************************************
 	 *** 7f. Create the io array
@@ -840,15 +902,67 @@ static int shuffle_init (int index, int cycles, int aggregator, int rank, mca_io
     if (aggregator == rank ) {
 	for (i = 0; i < data->procs_per_group; i++) {
 	    size_t datatype_size;
+            size_t requested_bytes = 0;
+            int j;
             reqs[i] = MPI_REQUEST_NULL;
 	    if (0 < data->disp_index[i]) {
-		ompi_datatype_create_hindexed (data->disp_index[i],
-					       OMPI_COUNT_ARRAY_CREATE(data->blocklen_per_process[i]),
-					       OMPI_DISP_ARRAY_CREATE(data->displs_per_process[i]),
-					       MPI_BYTE,
-					       &data->recvtype[i]);
-		ompi_datatype_commit (&data->recvtype[i]);
-		opal_datatype_type_size (&data->recvtype[i]->super, &datatype_size);
+                for (j = 0; j < data->disp_index[i]; j++) {
+                    requested_bytes += data->blocklen_per_process[i][j];
+                }
+                if (0 == requested_bytes) {
+                    continue;
+                }
+
+                if (data->actual_bytes_per_process[i] == requested_bytes) {
+                    ompi_datatype_create_hindexed (data->disp_index[i],
+                                                   OMPI_COUNT_ARRAY_CREATE(data->blocklen_per_process[i]),
+                                                   OMPI_DISP_ARRAY_CREATE(data->displs_per_process[i]),
+                                                   MPI_BYTE,
+                                                   &data->recvtype[i]);
+                    ompi_datatype_commit (&data->recvtype[i]);
+                    opal_datatype_type_size (&data->recvtype[i]->super, &datatype_size);
+                } else if (0 == data->actual_bytes_per_process[i]) {
+                    /* The receiver posted a receive for the full request,
+                     * so send an empty message to release it. */
+                    ret = MCA_PML_CALL(isend(data->global_buf,
+                                             0, MPI_BYTE,
+                                             data->procs_in_group[i],
+                                             FCOLL_VULCAN_SHUFFLE_TAG+index,
+                                             MCA_PML_BASE_SEND_STANDARD,
+                                             data->comm, &reqs[i]));
+                    if (OMPI_SUCCESS != ret){
+                        goto exit;
+                    }
+                    continue;
+                } else {
+                    /* Short read: send only the bytes that were actually
+                     * read for this process, dropping the rest. */
+                    size_t bytes_left = data->actual_bytes_per_process[i];
+                    int blocks_used = 0;
+                    int *clipped_blocklen = (int *) calloc (data->disp_index[i], sizeof(int));
+                    if (NULL == clipped_blocklen) {
+                        opal_output (1, "OUT OF MEMORY\n");
+                        ret = OMPI_ERR_OUT_OF_RESOURCE;
+                        goto exit;
+                    }
+                    for (j = 0; j < data->disp_index[i]; j++) {
+                        size_t block_len = data->blocklen_per_process[i][j];
+                        size_t take = (bytes_left < block_len) ? bytes_left : block_len;
+                        clipped_blocklen[j] = (int) take;
+                        if (0 < take) {
+                            blocks_used = j + 1;
+                        }
+                        bytes_left -= take;
+                    }
+                    ompi_datatype_create_hindexed (blocks_used,
+                                                   OMPI_COUNT_ARRAY_CREATE(clipped_blocklen),
+                                                   OMPI_DISP_ARRAY_CREATE(data->displs_per_process[i]),
+                                                   MPI_BYTE,
+                                                   &data->recvtype[i]);
+                    free(clipped_blocklen);
+                    ompi_datatype_commit (&data->recvtype[i]);
+                    opal_datatype_type_size (&data->recvtype[i]->super, &datatype_size);
+                }
 
 		if (datatype_size){
 		    ret = MCA_PML_CALL(isend(data->global_buf,
