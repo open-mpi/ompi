@@ -14,6 +14,7 @@
  *                         and Technology (RIST). All rights reserved.
  * Copyright (c) 2024      Triad National Security, LLC. All rights
  *                         reserved.
+ * Copyright (c) 2026      Bhavya Bajaj.  All rights reserved.
  * $COPYRIGHT$
  *
  * Additional copyrights may follow
@@ -146,12 +147,6 @@ int mca_io_ompio_file_read_all (ompi_file_t *fh,
                                           datatype,
                                           status);
     OPAL_THREAD_UNLOCK(&fh->f_lock);
-    if ( MPI_STATUS_IGNORE != status ) {
-	size_t size;
-
-	opal_datatype_type_size (&datatype->super, &size);
-	status->_ucount = count * size;
-    }
 
     return ret;
 }

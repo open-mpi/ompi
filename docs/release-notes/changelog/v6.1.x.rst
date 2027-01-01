@@ -357,6 +357,14 @@ Open MPI version v6.1.0
   too, like ``"NATIVE"`` and ``"EXTERNAL32"``.  Unrecognized names still
   return ``MPI_ERR_UNSUPPORTED_DATAREP``.
 
+- The blocking collective file reads ``MPI_File_read_all`` and
+  ``MPI_File_read_at_all`` now report in the status the number of bytes
+  actually transferred.  When the request extended past end of file they
+  reported the requested byte count instead of the short count, so a
+  program relying on the short read to detect end of file could not see
+  it.  This covers the ``dynamic``, ``dynamic_gen2`` and ``vulcan``
+  collective I/O components.
+
 - Fixed the ``INTENT`` for the ``info_used`` parameter of ``MPI_Win_get_info``,
   the ``errhandler`` parameter of ``MPI_Session_set_errhandler`` and the
   ``flag`` parameter of ``MPI_Parrived`` in the ``use mpi`` Fortran
