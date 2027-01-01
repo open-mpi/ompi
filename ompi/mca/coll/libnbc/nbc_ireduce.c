@@ -37,7 +37,7 @@ static inline int red_sched_linear (int rank, int rsize, int root, const void *s
 static inline int red_sched_redscat_gather(
     int rank, int comm_size, int root, const void *sbuf, void *rbuf,
     char tmpredbuf, size_t count, MPI_Datatype datatype, MPI_Op op, char inplace,
-    NBC_Schedule *schedule, void *tmp_buf, struct ompi_communicator_t *comm);
+    NBC_Schedule *schedule, void *tmpbuf, struct ompi_communicator_t *comm);
 
 #ifdef NBC_CACHE_SCHEDULE
 /* tree comparison function for schedule cache */
@@ -463,6 +463,8 @@ static inline int red_sched_chain (int rank, int p, int root, const void *sendbu
                                    MPI_Op op, MPI_Aint ext, size_t size, NBC_Schedule *schedule, void *tmpbuf, size_t fragsize) {
   int res, vrank, rpeer, speer, numfrag, fragcount, thiscount;
   long offset;
+  ptrdiff_t gap;
+  (void)opal_datatype_span(&datatype->super, count, &gap);
 
   RANK2VRANK(rank, vrank, root);
   VRANK2RANK(rpeer, vrank+1, root);
@@ -492,7 +494,7 @@ static inline int red_sched_chain (int rank, int p, int root, const void *sendbu
       if (vrank == 0 && sendbuf != recvbuf) {
           res = NBC_Sched_recv ((char *)recvbuf+offset, false, thiscount, datatype, rpeer, schedule, true);
         } else {
-          res = NBC_Sched_recv ((char *)offset, true, thiscount, datatype, rpeer, schedule, true);
+          res = NBC_Sched_recv ((char *)offset - gap, true, thiscount, datatype, rpeer, schedule, true);
         }
       if (OPAL_UNLIKELY(OMPI_SUCCESS != res)) {
         return res;
@@ -504,11 +506,11 @@ static inline int red_sched_chain (int rank, int p, int root, const void *sendbu
             res = NBC_Sched_op ((char *) sendbuf + offset, false, (char *) recvbuf + offset, false,
                                  thiscount, datatype, op, schedule, true);
         } else {
-            res = NBC_Sched_op ((char *)offset, true, (char *) recvbuf + offset, false,
+            res = NBC_Sched_op ((char *)offset - gap, true, (char *) recvbuf + offset, false,
                                  thiscount, datatype, op, schedule, true);
         }
       } else {
-        res = NBC_Sched_op ((char *) sendbuf + offset, false, (char *) offset, true, thiscount,
+        res = NBC_Sched_op ((char *) sendbuf + offset, false, (char *) offset - gap, true, thiscount,
                              datatype, op, schedule, true);
       }
 
@@ -524,7 +526,7 @@ static inline int red_sched_chain (int rank, int p, int root, const void *sendbu
       if (vrank == p-1) {
         res = NBC_Sched_send ((char *) sendbuf + offset, false, thiscount, datatype, speer, schedule, true);
       } else {
-        res = NBC_Sched_send ((char *) offset, true, thiscount, datatype, speer, schedule, true);
+        res = NBC_Sched_send ((char *) offset - gap, true, thiscount, datatype, speer, schedule, true);
       }
 
       if (OPAL_UNLIKELY(OMPI_SUCCESS != res)) {
@@ -650,10 +652,13 @@ static inline int red_sched_linear (int rank, int rsize, int root, const void *s
 static inline int red_sched_redscat_gather(
     int rank, int comm_size, int root, const void *sbuf, void *rbuf,
     char tmpredbuf, size_t count, MPI_Datatype datatype, MPI_Op op, char inplace,
-    NBC_Schedule *schedule, void *tmp_buf, struct ompi_communicator_t *comm)
+    NBC_Schedule *schedule, void *tmpbuf, struct ompi_communicator_t *comm)
 {
     int res = OMPI_SUCCESS;
     int *rindex = NULL, *rcount = NULL, *sindex = NULL, *scount = NULL;
+    ptrdiff_t gap;
+    (void)opal_datatype_span(&datatype->super, count, &gap);
+    char *tmp_buf = (char *)tmpbuf - gap;
 
     /* Find nearest power-of-two less than or equal to comm_size */
     int nsteps = opal_hibit(comm_size, comm->c_cube_dim + 1);   /* ilog2(comm_size) */

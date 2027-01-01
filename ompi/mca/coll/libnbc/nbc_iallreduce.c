@@ -32,7 +32,7 @@ static inline int allred_sched_diss(int rank, int p, size_t count, MPI_Datatype 
 static inline int allred_sched_recursivedoubling(int rank, int p, const void *sendbuf, void *recvbuf,
                                                  size_t count, MPI_Datatype datatype, ptrdiff_t gap, MPI_Op op,
                                                  char inplace, NBC_Schedule *schedule, void *tmpbuf);
-static inline int allred_sched_ring(int rank, int p, size_t count, MPI_Datatype datatype, const void *sendbuf,
+static inline int allred_sched_ring(int rank, int p, size_t count, MPI_Datatype datatype, ptrdiff_t gap, const void *sendbuf,
                                     void *recvbuf, MPI_Op op, int size, int ext, NBC_Schedule *schedule,
                                     void *tmpbuf);
 static inline int allred_sched_linear(int rank, int p, const void *sendbuf, void *recvbuf, size_t count,
@@ -160,7 +160,7 @@ static int nbc_allreduce_init(const void* sendbuf, void* recvbuf, size_t count, 
           res = allred_sched_redscat_allgather(rank, p, count, datatype, gap, sendbuf, recvbuf, op, inplace, schedule, tmpbuf, comm);
           break;
         case NBC_ARED_RING:
-          res = allred_sched_ring(rank, p, count, datatype, sendbuf, recvbuf, op, size, ext, schedule, tmpbuf);
+          res = allred_sched_ring(rank, p, count, datatype, gap, sendbuf, recvbuf, op, size, ext, schedule, tmpbuf);
           break;
         case NBC_ARED_RDBL:
           res = allred_sched_recursivedoubling(rank, p, sendbuf, recvbuf, count, datatype, gap, op, inplace, schedule, tmpbuf);
@@ -633,7 +633,7 @@ static inline int allred_sched_recursivedoubling(int rank, int p, const void *se
 
 static inline int
 allred_sched_ring(int r, int p,
-                  size_t count, MPI_Datatype datatype, const void *sendbuf, void *recvbuf,
+                  size_t count, MPI_Datatype datatype, ptrdiff_t gap, const void *sendbuf, void *recvbuf,
                   MPI_Op op, int size, int ext, NBC_Schedule *schedule, void *tmpbuf)
 {
   int segsize, *segsizes, *segoffsets; /* segment sizes and offsets per segment (number of segments == number of nodes */
@@ -794,12 +794,12 @@ allred_sched_ring(int r, int p,
         res = NBC_Sched_op ((char *) sendbuf + roffset, false, (char *) recvbuf + roffset, false,
                              segsizes[relement], datatype, op, schedule, true);
     } else {
-        res = NBC_Sched_recv ((char *) tmpbuf, false, segsizes[relement], datatype, rpeer,
+        res = NBC_Sched_recv ((char *) tmpbuf - gap, false, segsizes[relement], datatype, rpeer,
                               schedule, true);
         if (OPAL_UNLIKELY(OMPI_SUCCESS != res)) {
           goto free_and_return;
         }
-        res = NBC_Sched_op ((char *) tmpbuf, false, (char *) recvbuf + roffset, false,
+        res = NBC_Sched_op ((char *) tmpbuf - gap, false, (char *) recvbuf + roffset, false,
                              segsizes[relement], datatype, op, schedule, true);
     }
     if (OPAL_UNLIKELY(OMPI_SUCCESS != res)) {
