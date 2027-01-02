@@ -45,6 +45,7 @@ EXTRA_DIST = \
         any_source_oneway.c \
         coll_accelerator_host_bufs.c \
         comm_idup_overlap.c \
+        inter_scatterv_datatypes.c \
         late_first_contact.c \
         session_first_touch.c \
         session_partial_batch.c \
@@ -260,6 +261,11 @@ check-mpirun:
 	    run $(mpirun_runner) ./comm_idup_overlap; \
 	    echo "=== comm idup overlap, four ranks ==="; \
 	    run $(oversub_runner) ./comm_idup_overlap; \
+	    $(MPICC) -g "$(srcdir)/inter_scatterv_datatypes.c" -o inter_scatterv_datatypes; \
+	    echo "=== inter scatterv datatypes, three ranks ==="; \
+	    run $(trio_runner) ./inter_scatterv_datatypes; \
+	    echo "=== inter scatterv datatypes, four ranks ==="; \
+	    run $(oversub_runner) ./inter_scatterv_datatypes; \
 	    $(MPICC) -g "$(srcdir)/thread_sendrecv.c" -o thread_sendrecv -lpthread; \
 	    echo "=== threads sharing a communicator, shared memory only ==="; \
 	    run $(mpirun_runner) --mca btl self,sm ./thread_sendrecv; \
@@ -324,6 +330,7 @@ clean-local:
 	    any_source_oneway any_source_oneway.dSYM \
 	    coll_accelerator_host_bufs coll_accelerator_host_bufs.dSYM \
 	    comm_idup_overlap comm_idup_overlap.dSYM \
+	    inter_scatterv_datatypes inter_scatterv_datatypes.dSYM \
 	    late_first_contact late_first_contact.dSYM \
 	    session_first_touch session_first_touch.dSYM \
 	    session_partial_batch session_partial_batch.dSYM \
