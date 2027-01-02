@@ -36,6 +36,10 @@
 #include "ompi/mca/coll/base/coll_tags.h"
 
 #include "ompi/mca/bml/base/base.h"
+#if OPAL_ENABLE_HETEROGENEOUS_SUPPORT
+#include "opal/util/arch.h"
+#include "ompi/proc/proc.h"
+#endif
 
 
 #if 0
@@ -142,6 +146,32 @@ mca_coll_inter_comm_query(struct ompi_communicator_t *comm, int *priority)
     inter_module->super.coll_scan       = NULL;
     inter_module->super.coll_scatter    = mca_coll_inter_scatter_inter;
     inter_module->super.coll_scatterv   = mca_coll_inter_scatterv_inter;
+#if OPAL_ENABLE_HETEROGENEOUS_SUPPORT
+    {
+        /*
+         * mca_coll_inter_scatterv_inter brokers payloads as MPI_PACKED through
+         * local rank 0, which requires homogeneous data representations across
+         * the intercommunicator.  Fall back to the lower-priority scatterv
+         * component (coll/basic) on heterogeneous intercommunicators.
+         */
+        bool is_heterogeneous = false;
+        for (int i = 0; i < size && !is_heterogeneous; i++) {
+            ompi_proc_t *proc = ompi_comm_peer_lookup(comm->c_local_comm, i);
+            if (proc->super.proc_arch != opal_local_arch) {
+                is_heterogeneous = true;
+            }
+        }
+        for (int i = 0; i < rsize && !is_heterogeneous; i++) {
+            ompi_proc_t *proc = ompi_comm_peer_lookup(comm, i);
+            if (proc->super.proc_arch != opal_local_arch) {
+                is_heterogeneous = true;
+            }
+        }
+        if (is_heterogeneous) {
+            inter_module->super.coll_scatterv = NULL;
+        }
+    }
+#endif
     inter_module->super.coll_reduce_local = mca_coll_base_reduce_local;
 
     return &(inter_module->super);
@@ -180,7 +210,9 @@ mca_coll_inter_module_enable(mca_coll_base_module_t *module,
     INTER_INSTALL_COLL_API(comm, inter_module, gatherv);
     INTER_INSTALL_COLL_API(comm, inter_module, reduce);
     INTER_INSTALL_COLL_API(comm, inter_module, scatter);
-    INTER_INSTALL_COLL_API(comm, inter_module, scatterv);
+    if (NULL != inter_module->super.coll_scatterv) {
+        INTER_INSTALL_COLL_API(comm, inter_module, scatterv);
+    }
     return OMPI_SUCCESS;
 }
 
