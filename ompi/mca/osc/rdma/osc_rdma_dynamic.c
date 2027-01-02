@@ -210,6 +210,7 @@ int ompi_osc_rdma_attach (struct ompi_win_t *win, void *base, size_t len)
     region_id    = module->state->region_count >> 32;
 
     if (region_count == mca_osc_rdma_component.max_attach) {
+        ompi_osc_rdma_lock_release_exclusive (module, my_peer, offsetof (ompi_osc_rdma_state_t, regions_lock));
         OPAL_THREAD_UNLOCK(&module->lock);
         OSC_RDMA_VERBOSE(MCA_BASE_VERBOSE_TRACE, "attach: could not attach. max attachment count reached.");
         return OMPI_ERR_RMA_ATTACH;
@@ -392,6 +393,22 @@ int ompi_osc_rdma_detach (struct ompi_win_t *win, const void *base)
     return OMPI_SUCCESS;
 }
 
+/* copy a part of a peer's state, from the shared segment if it is on this node */
+static int ompi_osc_rdma_read_peer_state (ompi_osc_rdma_module_t *module, ompi_osc_rdma_peer_t *peer,
+                                          size_t offset, void *data, size_t len)
+{
+    uint64_t source_address = (uint64_t)(intptr_t) peer->state + offset;
+
+    if (ompi_osc_rdma_peer_local_state (peer)) {
+        memcpy (data, (void *)(intptr_t) source_address, len);
+        opal_atomic_rmb ();
+        return OMPI_SUCCESS;
+    }
+
+    return ompi_osc_get_data_blocking (module, peer->state_btl_index, peer->state_endpoint, source_address,
+                                       peer->state_handle, data, len);
+}
+
 /**
  * @brief refresh the local view of the dynamic memory region
  *
@@ -403,81 +420,74 @@ int ompi_osc_rdma_detach (struct ompi_win_t *win, const void *base)
  * detect that the attached regions have changed. To reduce the amount of data read we first read the
  * region count (which contains an id). If that hasn't changed the region data is not updated. If the
  * list of attached regions has changed then all valid regions are read from the peer while holding
- * their region lock.
+ * their region lock. The caller must hold the module lock.
  */
 static int ompi_osc_rdma_refresh_dynamic_region (ompi_osc_rdma_module_t *module, ompi_osc_rdma_peer_dynamic_t *peer) {
-    osc_rdma_counter_t region_count, region_id;
-    uint64_t source_address;
+    osc_rdma_counter_t remote_value;
+    uint32_t region_count, region_id;
     int ret;
 
     OSC_RDMA_VERBOSE(MCA_BASE_VERBOSE_TRACE, "refreshing dynamic memory regions for target %d", peer->super.rank);
 
-    /* this loop is meant to prevent us from reading data while the remote side is in attach */
-    do {
-        osc_rdma_counter_t remote_value;
-
-        source_address = (uint64_t)(intptr_t) peer->super.state + offsetof (ompi_osc_rdma_state_t, region_count);
-        ret = ompi_osc_get_data_blocking (module, peer->super.state_btl_index, peer->super.state_endpoint,
-                                          source_address, peer->super.state_handle, &remote_value,
-                                          sizeof (remote_value));
-        if (OPAL_UNLIKELY(OMPI_SUCCESS != ret)) {
-            return ret;
-        }
-
-        region_id = remote_value >> 32;
-        region_count = remote_value & 0xffffffffl;
-        /* check if the region is changing */
-    } while (0xffffffffl == region_count);
-
-    OSC_RDMA_VERBOSE(MCA_BASE_VERBOSE_DEBUG, "target region: id 0x%lx, count 0x%lx (cached: 0x%x, 0x%x)",
-                     (unsigned long) region_id, (unsigned long) region_count, peer->region_id, peer->region_count);
-
-    if (0 == region_count) {
-        return OMPI_ERR_RMA_RANGE;
+    ret = ompi_osc_rdma_read_peer_state (module, &peer->super, offsetof (ompi_osc_rdma_state_t, region_count),
+                                         &remote_value, sizeof (remote_value));
+    if (OPAL_UNLIKELY(OMPI_SUCCESS != ret)) {
+        return ret;
     }
 
-    /* check if the cached copy is out of date */
-    OPAL_THREAD_LOCK(&module->lock);
+    if (peer->region_id == (uint32_t) (remote_value >> 32)) {
+        /* the cached copy is up to date */
+        return peer->region_count ? OMPI_SUCCESS : OMPI_ERR_RMA_RANGE;
+    }
 
-    if (peer->region_id != region_id) {
-        unsigned region_len = module->region_size * region_count;
-        void *temp;
+    OSC_RDMA_VERBOSE(MCA_BASE_VERBOSE_DEBUG, "dynamic memory cache is out of data. reloading from peer");
 
-        OSC_RDMA_VERBOSE(MCA_BASE_VERBOSE_DEBUG, "dynamic memory cache is out of data. reloading from peer");
+    /* attach and detach move the regions around before they update the count. keep the peer from
+     * doing so while the count and the regions are read. */
+    ret = ompi_osc_rdma_lock_acquire_shared (module, &peer->super, 1, offsetof (ompi_osc_rdma_state_t, regions_lock),
+                                             OMPI_OSC_RDMA_LOCK_EXCLUSIVE);
+    if (OPAL_UNLIKELY(OMPI_SUCCESS != ret)) {
+        return ret;
+    }
 
+    ret = ompi_osc_rdma_read_peer_state (module, &peer->super, offsetof (ompi_osc_rdma_state_t, region_count),
+                                         &remote_value, sizeof (remote_value));
+    region_id = (uint32_t) (remote_value >> 32);
+    region_count = (uint32_t) (remote_value & 0xffffffffl);
+
+    if (OPAL_LIKELY(OMPI_SUCCESS == ret && region_count)) {
+        size_t region_len = module->region_size * region_count;
         /* allocate only enough space for the remote regions */
-        temp = realloc (peer->regions, region_len);
-        if (NULL == temp) {
-            OPAL_THREAD_UNLOCK(&module->lock);
-            return OMPI_ERR_OUT_OF_RESOURCE;
+        void *temp = realloc (peer->regions, region_len);
+
+        if (OPAL_LIKELY(NULL != temp)) {
+            peer->regions = temp;
+            ret = ompi_osc_rdma_read_peer_state (module, &peer->super, offsetof (ompi_osc_rdma_state_t, regions),
+                                                 peer->regions, region_len);
+        } else {
+            ret = OMPI_ERR_OUT_OF_RESOURCE;
         }
-        peer->regions = temp;
-
-        /* lock the region */
-        ompi_osc_rdma_lock_acquire_shared (module, &peer->super, 1, offsetof (ompi_osc_rdma_state_t, regions_lock),
-                                           OMPI_OSC_RDMA_LOCK_EXCLUSIVE);
-
-        source_address = (uint64_t)(intptr_t) peer->super.state + offsetof (ompi_osc_rdma_state_t, regions);
-        ret = ompi_osc_get_data_blocking (module, peer->super.state_btl_index, peer->super.state_endpoint,
-                                          source_address, peer->super.state_handle, peer->regions, region_len);
-        if (OPAL_UNLIKELY(OMPI_SUCCESS != ret)) {
-            OPAL_THREAD_UNLOCK(&module->lock);
-            return ret;
-        }
-
-        /* release the region lock */
-        ompi_osc_rdma_lock_release_shared (module, &peer->super, -1, offsetof (ompi_osc_rdma_state_t, regions_lock));
-
-        /* update cached region ids */
-        peer->region_id = region_id;
-        peer->region_count = region_count;
     }
 
-    OPAL_THREAD_UNLOCK(&module->lock);
+    ompi_osc_rdma_lock_release_shared (module, &peer->super, -1, offsetof (ompi_osc_rdma_state_t, regions_lock));
+
+    if (OPAL_UNLIKELY(OMPI_SUCCESS != ret)) {
+        /* the cached regions may be gone. reload them the next time. */
+        peer->region_id = 0;
+        peer->region_count = 0;
+        return ret;
+    }
+
+    OSC_RDMA_VERBOSE(MCA_BASE_VERBOSE_DEBUG, "target region: id 0x%x, count 0x%x (cached: 0x%x, 0x%x)",
+                     region_id, region_count, peer->region_id, peer->region_count);
+
+    /* update cached region ids */
+    peer->region_id = region_id;
+    peer->region_count = region_count;
 
     OSC_RDMA_VERBOSE(MCA_BASE_VERBOSE_TRACE, "finished refreshing dynamic memory regions for target %d", peer->super.rank);
 
-    return OMPI_SUCCESS;
+    return region_count ? OMPI_SUCCESS : OMPI_ERR_RMA_RANGE;
 }
 
 int ompi_osc_rdma_find_dynamic_region (ompi_osc_rdma_module_t *module, ompi_osc_rdma_peer_t *peer, uint64_t base, size_t len,
@@ -485,28 +495,20 @@ int ompi_osc_rdma_find_dynamic_region (ompi_osc_rdma_module_t *module, ompi_osc_
 {
     ompi_osc_rdma_peer_dynamic_t *dy_peer = (ompi_osc_rdma_peer_dynamic_t *) peer;
     intptr_t bound = (intptr_t) base + len;
-    ompi_osc_rdma_region_t *regions;
-    int ret = OMPI_SUCCESS, region_count;
+    int ret;
 
     OSC_RDMA_VERBOSE(MCA_BASE_VERBOSE_TRACE, "locating dynamic memory region matching: {%" PRIx64 ", %" PRIx64 "}"
                      " (len %lu)", base, base + len, (unsigned long) len);
 
     OPAL_THREAD_LOCK(&module->lock);
-    if (!ompi_osc_rdma_peer_local_state (peer)) {
-        ret = ompi_osc_rdma_refresh_dynamic_region (module, dy_peer);
-        if (OMPI_SUCCESS != ret) {
-            return ret;
-        }
-
-        regions = dy_peer->regions;
-        region_count = dy_peer->region_count;
-    } else {
-        ompi_osc_rdma_state_t *peer_state = (ompi_osc_rdma_state_t *) peer->state;
-        regions = (ompi_osc_rdma_region_t *) peer_state->regions;
-        region_count = peer_state->region_count;
+    ret = ompi_osc_rdma_refresh_dynamic_region (module, dy_peer);
+    if (OMPI_SUCCESS != ret) {
+        OPAL_THREAD_UNLOCK(&module->lock);
+        return ret;
     }
 
-    *region = ompi_osc_rdma_find_region_containing (regions, 0, region_count - 1, (intptr_t) base, bound, module->region_size, NULL);
+    *region = ompi_osc_rdma_find_region_containing (dy_peer->regions, 0, dy_peer->region_count - 1, (intptr_t) base, bound,
+                                                    module->region_size, NULL);
     if (!*region) {
         ret = OMPI_ERR_RMA_RANGE;
     }

@@ -419,6 +419,7 @@ ompi/test/mpirun/session_partial_batch
 ompi/test/mpirun/spawn_first_touch
 ompi/test/mpirun/tcp_stranger_connect
 ompi/test/mpirun/thread_sendrecv
+ompi/test/mpirun/win_attach_race
 ompi/test/mpirun/wireup_stress
 
 test/rcache/rcache_grdma_reuse
