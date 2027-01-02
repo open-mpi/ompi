@@ -435,6 +435,24 @@ do {                                                                            
  * This macro will never be called directly from the upper level, as it should
  * only be an internal call to the PML.
  */
+/*
+ * The request goes back to the free list once both the PML completed it and the user freed
+ * it, which may happen on different threads at the same time (MPI_THREAD_MULTIPLE: the
+ * completion runs in the progress of whichever thread calls into MPI, the free in the
+ * MPI_Test of the thread that owns the request, which may see the request complete as soon
+ * as ompi_request_complete() ran). Each side sets its flag, then a full barrier, then reads
+ * the other's: at least one of them sees both set, and whoever moves req_free_called from 1
+ * to 2 returns the request, so it is returned exactly once.
+ */
+static inline bool mca_pml_cm_send_request_claim_return(mca_pml_cm_request_t *req)
+{
+    int32_t expected = 1;
+    opal_atomic_mb();
+    if (!req->req_pml_complete) return false;
+    return opal_atomic_compare_exchange_strong_32((opal_atomic_int32_t *) &req->req_free_called,
+                                                 &expected, 2);
+}
+
 #define MCA_PML_CM_HVY_SEND_REQUEST_PML_COMPLETE(sendreq)                          \
 do {                                                                               \
     assert( false == sendreq->req_send.req_base.req_pml_complete );                \
@@ -446,21 +464,22 @@ do {                                                                            
         mca_pml_base_bsend_request_free(comm, sendreq->req_buff);                  \
     }                                                                              \
                                                                                    \
+    if( !sendreq->req_send.req_base.req_free_called &&                             \
+        sendreq->req_send.req_base.req_ompi.req_persistent) {                      \
+        /* rewind convertor, before the request can be restarted */                \
+        size_t offset = 0;                                                         \
+        opal_convertor_set_position(&sendreq->req_send.req_base.req_convertor,     \
+                                    &offset);                                      \
+    }                                                                              \
+    /* done at the PML level before the MPI level: a thread that sees the request  \
+     * complete and frees it finds req_pml_complete set */                         \
+    sendreq->req_send.req_base.req_pml_complete = true;                            \
     if( !REQUEST_COMPLETE(&sendreq->req_send.req_base.req_ompi)) {                 \
         /* the request may have already been marked complete by the MTL */         \
         ompi_request_complete(&(sendreq->req_send.req_base.req_ompi), true);       \
     }                                                                              \
-    sendreq->req_send.req_base.req_pml_complete = true;                            \
-                                                                                   \
-    if( sendreq->req_send.req_base.req_free_called ) {                             \
+    if( mca_pml_cm_send_request_claim_return(&sendreq->req_send.req_base) ) {      \
         MCA_PML_CM_HVY_SEND_REQUEST_RETURN( sendreq );                             \
-    } else {                                                                       \
-        if(sendreq->req_send.req_base.req_ompi.req_persistent) {                   \
-            /* rewind convertor */                                                 \
-            size_t offset = 0;                                                     \
-            opal_convertor_set_position(&sendreq->req_send.req_base.req_convertor, \
-                                        &offset);                                  \
-        }                                                                          \
     }                                                                              \
  } while (0)
 
@@ -490,13 +509,14 @@ do {                                                                            
 do {                                                                         \
     assert( false == sendreq->req_send.req_base.req_pml_complete );          \
                                                                              \
+    /* done at the PML level before the MPI level (see                     \
+     * mca_pml_cm_send_request_claim_return) */                             \
+    sendreq->req_send.req_base.req_pml_complete = true;                      \
     if( !REQUEST_COMPLETE(&sendreq->req_send.req_base.req_ompi)) {           \
         /* Should only be called for long messages (maybe synchronous) */    \
         ompi_request_complete(&(sendreq->req_send.req_base.req_ompi), true); \
     }                                                                        \
-    sendreq->req_send.req_base.req_pml_complete = true;                      \
-                                                                             \
-    if( sendreq->req_send.req_base.req_free_called ) {                       \
+    if( mca_pml_cm_send_request_claim_return(&sendreq->req_send.req_base) ) { \
         MCA_PML_CM_THIN_SEND_REQUEST_RETURN( sendreq );                      \
     }                                                                        \
  } while (0)

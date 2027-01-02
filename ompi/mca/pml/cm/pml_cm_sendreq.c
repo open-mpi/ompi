@@ -36,8 +36,10 @@ mca_pml_cm_send_request_free(struct ompi_request_t** request)
     mca_pml_cm_send_request_t* sendreq = *(mca_pml_cm_send_request_t**)request;
     assert( false == sendreq->req_base.req_free_called );
 
-    sendreq->req_base.req_free_called = true;
-    if( true == sendreq->req_base.req_pml_complete ) {
+    sendreq->req_base.req_free_called = 1;
+    /* the PML may complete the request on another thread right now: returned exactly once,
+     * see mca_pml_cm_send_request_claim_return */
+    if( mca_pml_cm_send_request_claim_return(&sendreq->req_base) ) {
         if( MCA_PML_CM_REQUEST_SEND_THIN == sendreq->req_base.req_pml_type ) {
             MCA_PML_CM_THIN_SEND_REQUEST_RETURN( ((mca_pml_cm_thin_send_request_t*)  sendreq) );
         } else {
