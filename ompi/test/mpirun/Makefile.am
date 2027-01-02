@@ -46,6 +46,7 @@ EXTRA_DIST = \
         coll_accelerator_host_bufs.c \
         comm_idup_overlap.c \
         late_first_contact.c \
+        libnbc_comm_free.c \
         session_first_touch.c \
         session_partial_batch.c \
         spawn_first_touch.c \
@@ -260,6 +261,11 @@ check-mpirun:
 	    run $(mpirun_runner) ./comm_idup_overlap; \
 	    echo "=== comm idup overlap, four ranks ==="; \
 	    run $(oversub_runner) ./comm_idup_overlap; \
+	    $(MPICC) -g "$(srcdir)/libnbc_comm_free.c" -o libnbc_comm_free; \
+	    echo "=== libnbc comm free, two ranks ==="; \
+	    run $(mpirun_runner) --mca coll_libnbc_priority 100 ./libnbc_comm_free; \
+	    echo "=== libnbc comm free, four ranks ==="; \
+	    run $(oversub_runner) --mca coll_libnbc_priority 100 ./libnbc_comm_free; \
 	    $(MPICC) -g "$(srcdir)/thread_sendrecv.c" -o thread_sendrecv -lpthread; \
 	    echo "=== threads sharing a communicator, shared memory only ==="; \
 	    run $(mpirun_runner) --mca btl self,sm ./thread_sendrecv; \
@@ -325,6 +331,7 @@ clean-local:
 	    coll_accelerator_host_bufs coll_accelerator_host_bufs.dSYM \
 	    comm_idup_overlap comm_idup_overlap.dSYM \
 	    late_first_contact late_first_contact.dSYM \
+	    libnbc_comm_free libnbc_comm_free.dSYM \
 	    session_first_touch session_first_touch.dSYM \
 	    session_partial_batch session_partial_batch.dSYM \
 	    spawn_first_touch spawn_first_touch.dSYM \

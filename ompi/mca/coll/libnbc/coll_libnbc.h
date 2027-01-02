@@ -123,6 +123,7 @@ OBJ_CLASS_DECLARATION(NBC_Schedule);
 struct ompi_coll_libnbc_request_t {
     ompi_coll_base_nbc_request_t super;
     MPI_Comm comm;
+    MPI_Comm local_comm;
     long row_offset;
     bool nbc_complete; /* status in libnbc level */
     int tag;
@@ -142,18 +143,39 @@ typedef ompi_coll_libnbc_request_t NBC_Handle;
 
 #define OMPI_COLL_LIBNBC_REQUEST_ALLOC(comm, persistent, req)           \
     do {                                                                \
-        opal_free_list_item_t *item;                                    \
-        item = opal_free_list_wait (&mca_coll_libnbc_component.requests); \
-        req = (ompi_coll_libnbc_request_t*) item;                       \
-        OMPI_REQUEST_INIT(&req->super.super, persistent);               \
-        req->super.super.req_mpi_object.comm = comm;                    \
+        ompi_communicator_t *_nbc_comm = (comm);                        \
+        opal_free_list_item_t *_nbc_item;                               \
+        ompi_coll_libnbc_request_t *_nbc_req;                           \
+        _nbc_item = opal_free_list_wait (&mca_coll_libnbc_component.requests); \
+        _nbc_req = (ompi_coll_libnbc_request_t *) _nbc_item;            \
+        if (OPAL_LIKELY(NULL != _nbc_req)) {                            \
+            OMPI_REQUEST_INIT(&_nbc_req->super.super, (persistent));    \
+            OBJ_RETAIN(_nbc_comm);                                      \
+            _nbc_req->super.super.req_mpi_object.comm = _nbc_comm;      \
+            if (OMPI_COMM_IS_INTER(_nbc_comm) &&                        \
+                NULL != _nbc_comm->c_local_comm) {                      \
+                OBJ_RETAIN(_nbc_comm->c_local_comm);                    \
+                _nbc_req->local_comm = _nbc_comm->c_local_comm;         \
+            } else {                                                    \
+                _nbc_req->local_comm = NULL;                            \
+            }                                                           \
+        }                                                               \
+        (req) = _nbc_req;                                               \
     } while (0)
 
 #define OMPI_COLL_LIBNBC_REQUEST_RETURN(req)                            \
     do {                                                                \
-        OMPI_REQUEST_FINI(&(req)->super.super);                         \
+        ompi_coll_libnbc_request_t *_nbc_req = (req);                   \
+        OMPI_REQUEST_FINI(&_nbc_req->super.super);                      \
+        if (NULL != _nbc_req->local_comm) {                             \
+            OBJ_RELEASE(_nbc_req->local_comm);                          \
+            _nbc_req->local_comm = NULL;                                \
+        }                                                               \
+        OBJ_RELEASE(_nbc_req->super.super.req_mpi_object.comm);         \
+        _nbc_req->super.super.req_mpi_object.comm = NULL;               \
+        _nbc_req->comm = NULL;                                          \
         opal_free_list_return (&mca_coll_libnbc_component.requests,     \
-                               (opal_free_list_item_t*) (req));         \
+                               (opal_free_list_item_t *) _nbc_req);     \
     } while (0)
 
 int ompi_coll_libnbc_progress(void);
